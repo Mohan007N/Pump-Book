@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Share2, Star, MapPin, Clock, ShieldCheck, Check, Fuel, Phone, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Share2, Star, MapPin, Check } from 'lucide-react';
 import { PumpStation, FuelType, TimeSlot, SlotGroup } from '../../types';
 import { Button } from '../common/Button';
 
@@ -30,7 +30,6 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   const [selectedFuel, setSelectedFuel] = React.useState<FuelType>('petrol');
   const [selectedSlotTime, setSelectedSlotTime] = React.useState<string>('07:30 PM – 07:45 PM');
 
-  // Realistic mock slots for the pump
   const slots: TimeSlot[] = [
     // Morning
     { id: 's1', pumpId: pump.id, time: '08:00 AM – 08:15 AM', group: 'morning', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
@@ -57,7 +56,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     const groupSlots = slots.filter(s => s.group === groupKey);
     return (
       <div className="space-y-2">
-        <h4 className="text-xs uppercase font-bold tracking-wider text-slate-400">{groupName}</h4>
+        <h4 className="text-xs uppercase font-bold tracking-wider text-slate-500">{groupName}</h4>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {groupSlots.map(slot => {
             const isSelected = selectedSlotTime === slot.time;
@@ -69,35 +68,32 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                 key={slot.id}
                 disabled={isBooked}
                 onClick={() => setSelectedSlotTime(slot.time)}
-                className={`touch-target p-2.5 rounded-xl text-left border transition-all flex flex-col justify-between ${
+                className={`touch-target p-3 rounded-lg text-left border transition-all cursor-pointer flex flex-col justify-between ${
                   isSelected
-                    ? 'bg-sky-600/20 border-sky-500 text-white shadow-md ring-1 ring-sky-500'
+                    ? 'bg-blue-50 border-blue-600 text-blue-900 ring-1 ring-blue-600 shadow-xs'
                     : isBooked
-                    ? 'bg-slate-900/30 border-slate-800/40 text-slate-600 cursor-not-allowed'
+                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                     : isAlmostFull
-                    ? 'bg-slate-900/90 border-amber-500/40 text-slate-200 hover:border-amber-400'
-                    : 'bg-slate-900/90 border-slate-800 text-slate-200 hover:border-slate-700'
+                    ? 'bg-white border-amber-300 text-slate-800 hover:border-amber-500 shadow-xs'
+                    : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300 shadow-xs'
                 }`}
               >
                 <div className="flex items-center justify-between w-full">
                   <span className="text-xs font-bold font-mono-nums">{slot.time.split(' – ')[0]}</span>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
-                  {isAlmostFull && !isSelected && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Filling Fast" />
-                  )}
+                  {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                 </div>
-                <div className="flex items-center justify-between w-full mt-1 text-[10px]">
-                  <span className="text-slate-400">15 min slot</span>
+                <div className="flex items-center justify-between w-full mt-1 text-[11px]">
+                  <span className="text-slate-500">15 min window</span>
                   <span
                     className={`font-semibold ${
                       isBooked
-                        ? 'text-slate-600'
+                        ? 'text-slate-400'
                         : isAlmostFull
-                        ? 'text-amber-400'
-                        : 'text-emerald-400'
+                        ? 'text-amber-600'
+                        : 'text-emerald-600'
                     }`}
                   >
-                    {isBooked ? 'Booked' : isAlmostFull ? '1 Left' : 'Available'}
+                    {isBooked ? 'Booked' : isAlmostFull ? '1 Bay Left' : 'Available'}
                   </span>
                 </div>
               </button>
@@ -109,162 +105,167 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   };
 
   return (
-    <div className="space-y-5 pb-32 max-w-3xl mx-auto px-4 pt-3">
-      {/* Top Action Bar */}
+    <div className="space-y-6 pb-32 max-w-4xl mx-auto px-4 pt-5">
+      {/* Top Breadcrumb Header */}
       <div className="flex items-center justify-between">
         <button
           onClick={onBack}
-          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white transition-colors touch-target"
+          className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer flex items-center gap-1.5 text-xs font-medium"
         >
           <ArrowLeft className="w-4 h-4" />
+          <span>All Stations</span>
         </button>
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Station Overview</span>
         <button
           onClick={() => {
             if (navigator.share) {
               navigator.share({ title: pump.name, text: pump.address, url: window.location.href });
             }
           }}
-          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white transition-colors touch-target"
+          className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer"
         >
           <Share2 className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Hero Card */}
-      <div className="surface-card overflow-hidden rounded-2xl border-slate-800 shadow-xl">
-        <div className="relative h-44 sm:h-52 w-full bg-slate-800">
-          <img
-            src={pump.imageUrl}
-            alt={pump.name}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent" />
-          <div className="absolute top-3 left-3 bg-slate-900/90 backdrop-blur-md px-2.5 py-1 rounded-lg border border-slate-700 text-xs font-bold text-sky-400">
-            {pump.brand} Partner Station
-          </div>
-          <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between">
+      {/* Station Overview Hero */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-4">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative flex items-center justify-center font-bold text-slate-700 text-base">
+              <span>{pump.brand.slice(0, 2).toUpperCase()}</span>
+              {pump.imageUrl && (
+                <img
+                  src={pump.imageUrl}
+                  alt={pump.name}
+                  className="absolute inset-0 w-full h-full object-cover"
+                  onError={(e) => {
+                    (e.target as HTMLElement).style.display = 'none';
+                  }}
+                />
+              )}
+            </div>
             <div>
-              <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight">{pump.name}</h1>
-              <p className="text-xs text-slate-300 flex items-center gap-1.5 mt-0.5">
-                <MapPin className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span className="truncate">{pump.address}</span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                  {pump.brand} Partner
+                </span>
+                <span className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                  Open Now
+                </span>
+              </div>
+              <h1 className="text-xl font-bold text-slate-900 mt-1">{pump.name}</h1>
+              <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>{pump.address}</span>
               </p>
             </div>
           </div>
+
+          <div className="flex items-center gap-4 text-xs text-slate-600 sm:text-right border-t sm:border-t-0 pt-2 sm:pt-0 w-full sm:w-auto font-mono-nums">
+            <div>
+              <span className="text-[10px] text-slate-400 block uppercase font-semibold">Rating</span>
+              <span className="font-bold text-amber-600 flex items-center gap-1">
+                <Star className="w-3.5 h-3.5 fill-amber-500" />
+                {pump.rating} ({pump.totalReviews})
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] text-slate-400 block uppercase font-semibold">Distance</span>
+              <span className="font-bold text-slate-900">{pump.distanceKm} km</span>
+            </div>
+            <div>
+              <span className="text-[10px] text-slate-400 block uppercase font-semibold">Hours</span>
+              <span className="font-bold text-slate-900 font-sans">{pump.openHours}</span>
+            </div>
+          </div>
         </div>
 
-        {/* Station Stats Row */}
-        <div className="grid grid-cols-3 gap-2 p-3 bg-slate-900 border-t border-slate-800 text-center text-xs">
-          <div className="p-2 rounded-lg bg-slate-950/50">
-            <span className="text-[10px] text-slate-400 uppercase font-semibold">Rating</span>
-            <div className="font-bold text-amber-400 flex items-center justify-center gap-1 mt-0.5">
-              <Star className="w-3.5 h-3.5 fill-amber-400" />
-              <span>{pump.rating}</span>
-              <span className="text-slate-500 text-[10px]">({pump.totalReviews})</span>
-            </div>
-          </div>
-
-          <div className="p-2 rounded-lg bg-slate-950/50">
-            <span className="text-[10px] text-slate-400 uppercase font-semibold">Distance</span>
-            <div className="font-bold text-white mt-0.5 font-mono-nums">{pump.distanceKm} km</div>
-          </div>
-
-          <div className="p-2 rounded-lg bg-slate-950/50">
-            <span className="text-[10px] text-slate-400 uppercase font-semibold">Status</span>
-            <div className="font-bold text-emerald-400 mt-0.5 flex items-center justify-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Open 24/7</span>
-            </div>
-          </div>
+        {/* Amenities Pill Bar */}
+        <div className="px-5 py-2.5 bg-slate-50 border-t border-slate-100 flex flex-wrap gap-2 text-xs text-slate-600">
+          {pump.amenities.map(a => (
+            <span key={a} className="bg-white px-2.5 py-1 rounded border border-slate-200 shadow-2xs font-medium">
+              ✓ {a}
+            </span>
+          ))}
         </div>
       </div>
 
-      {/* Available Fuels & Live Rates */}
-      <div className="surface-card p-4 rounded-2xl border-slate-800 space-y-2.5">
-        <h3 className="text-xs uppercase font-bold tracking-wider text-slate-400">Available Fuel & Current Rates</h3>
-        <div className="grid grid-cols-3 gap-2">
+      {/* Available Fuel Products & Pricing */}
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+        <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">
+          Select Fuel Product & View Daily Rate
+        </h3>
+        <div className="grid grid-cols-3 gap-3">
           {[
-            { type: 'petrol' as FuelType, name: 'Petrol (MS)', price: pump.prices.petrol, color: 'text-sky-400', border: 'border-sky-500/40' },
-            { type: 'diesel' as FuelType, name: 'Diesel (HSD)', price: pump.prices.diesel, color: 'text-emerald-400', border: 'border-emerald-500/40' },
-            { type: 'premium' as FuelType, name: 'XP95 Premium', price: pump.prices.premium, color: 'text-amber-400', border: 'border-amber-500/40' },
+            { type: 'petrol' as FuelType, name: 'Petrol (MS)', price: pump.prices.petrol },
+            { type: 'diesel' as FuelType, name: 'Diesel (HSD)', price: pump.prices.diesel },
+            { type: 'premium' as FuelType, name: 'XP95 Premium', price: pump.prices.premium },
           ].map(f => (
             <button
               key={f.type}
               onClick={() => setSelectedFuel(f.type)}
-              className={`p-3 rounded-xl border text-left transition-all ${
+              className={`p-3.5 rounded-lg border text-left cursor-pointer transition-all ${
                 selectedFuel === f.type
-                  ? `bg-slate-800 ${f.border} ring-1 ring-sky-500/40 shadow`
-                  : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                  ? 'bg-blue-50 border-blue-600 text-blue-900 ring-1 ring-blue-600 shadow-xs'
+                  : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800'
               }`}
             >
-              <span className="text-[10px] uppercase font-bold block text-slate-400">{f.name}</span>
-              <span className={`text-base font-bold font-mono-nums mt-0.5 block ${f.color}`}>
-                ₹{f.price}
-              </span>
-              <span className="text-[10px] text-slate-500">per litre</span>
+              <span className="text-xs font-semibold text-slate-500 block">{f.name}</span>
+              <span className="text-lg font-bold font-mono-nums text-slate-900 mt-0.5 block">₹{f.price}</span>
+              <span className="text-[10px] text-slate-400">per litre</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Amenities */}
-      <div className="flex flex-wrap gap-2 text-xs">
-        {pump.amenities.map(a => (
-          <span key={a} className="px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-300 font-medium">
-            ✓ {a}
-          </span>
-        ))}
-      </div>
-
-      {/* Date Selector */}
+      {/* Date Tabs */}
       <div className="space-y-2">
-        <h3 className="text-xs uppercase font-bold tracking-wider text-slate-400">Select Date</h3>
-        <div className="grid grid-cols-4 gap-2">
+        <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">Select Booking Date</h3>
+        <div className="grid grid-cols-4 gap-2.5">
           {dates.map((d, index) => {
             const isSelected = selectedDateIndex === index;
             return (
               <button
                 key={d.dateStr}
                 onClick={() => setSelectedDateIndex(index)}
-                className={`touch-target p-2.5 rounded-xl border text-center transition-all ${
+                className={`touch-target p-2.5 rounded-lg border text-center cursor-pointer transition-all ${
                   isSelected
-                    ? 'bg-sky-600 text-white border-sky-500 shadow-md'
-                    : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700'
+                    ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-semibold'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                <div className="text-[10px] uppercase font-semibold opacity-80">{d.day}</div>
-                <div className="text-sm font-bold mt-0.5">{d.label}</div>
+                <span className="text-[10px] uppercase block opacity-80">{d.day}</span>
+                <span className="text-xs font-bold mt-0.5 block">{d.label}</span>
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Slot Selection Section */}
-      <div className="surface-card p-4 rounded-2xl border-slate-800 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+      {/* Time Slot Selection Grid */}
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
-            <h3 className="text-sm font-bold text-white">Select Express Slot</h3>
-            <p className="text-xs text-slate-400">Guaranteed bay reservation for {dates[selectedDateIndex].dateStr}</p>
+            <h3 className="text-sm font-bold text-slate-900">Available Time Slots</h3>
+            <p className="text-xs text-slate-500">Reserve a dedicated express bay for {dates[selectedDateIndex].dateStr}</p>
           </div>
-          <span className="text-xs font-mono-nums text-sky-400 font-bold bg-sky-950/60 px-2 py-1 rounded border border-sky-800/40">
-            {pump.availableSlotsCount} slots open
+          <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
+            {pump.availableSlotsCount} slots available
           </span>
         </div>
 
-        {renderSlotGroup('Morning (08:00 AM – 12:00 PM)', 'morning')}
-        {renderSlotGroup('Afternoon (12:00 PM – 05:00 PM)', 'afternoon')}
-        {renderSlotGroup('Evening (05:00 PM – 10:00 PM)', 'evening')}
+        {renderSlotGroup('Morning Hours (08:00 AM – 12:00 PM)', 'morning')}
+        {renderSlotGroup('Afternoon Hours (12:00 PM – 05:00 PM)', 'afternoon')}
+        {renderSlotGroup('Evening Hours (05:00 PM – 10:00 PM)', 'evening')}
       </div>
 
-      {/* Sticky Bottom Bar with CTA */}
-      <div className="fixed bottom-0 inset-x-0 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 p-4 z-40">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
+      {/* Sticky Bottom Action Bar */}
+      <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-4 z-40 shadow-lg">
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
           <div>
-            <div className="text-[10px] uppercase text-slate-400 font-semibold">Selected Slot</div>
-            <div className="text-sm font-bold text-white font-mono-nums">{selectedSlotTime}</div>
-            <div className="text-xs text-amber-400 font-medium capitalize">
+            <span className="text-[10px] uppercase font-semibold text-slate-500 block">Selected Slot</span>
+            <div className="text-sm font-bold text-slate-900 font-mono-nums">{selectedSlotTime}</div>
+            <div className="text-xs text-slate-600 capitalize">
               {dates[selectedDateIndex].dateStr} · {selectedFuel}
             </div>
           </div>
@@ -280,7 +281,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               })
             }
           >
-            Continue to Fuel
+            Continue to Fuel & Payment
           </Button>
         </div>
       </div>

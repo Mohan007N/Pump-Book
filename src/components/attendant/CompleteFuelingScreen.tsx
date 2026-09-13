@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Fuel, CheckCircle2, AlertCircle, RefreshCw, Printer, ArrowRight } from 'lucide-react';
+import { ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';
 import { Button } from '../common/Button';
@@ -38,22 +38,21 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
       storageService.completeFueling(booking.id, actualAmount, 'Ramesh Babu (Bay 1)');
       setIsDispensing(false);
       setIsCompleted(true);
-    }, 1000);
+    }, 800);
   };
 
   return (
-    <div className="space-y-5 pb-28 max-w-lg mx-auto px-4 pt-3">
+    <div className="space-y-5 pb-28 max-w-lg mx-auto px-4 pt-5">
       {/* Top Bar */}
       <div className="flex items-center justify-between">
         <button
           onClick={onBack}
-          className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white touch-target"
+          className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
-        <div className="text-center">
-          <span className="text-xs uppercase font-bold text-amber-400">Forecourt Dispenser</span>
-          <div className="text-xs text-white font-mono-nums font-bold">{booking.id}</div>
+        <div className="text-center font-mono-nums">
+          <span className="text-xs font-bold text-slate-900">{booking.id}</span>
         </div>
         <div className="w-8" />
       </div>
@@ -61,48 +60,48 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
       {!isCompleted ? (
         <div className="space-y-4">
           {/* Customer & Vehicle Header Card */}
-          <div className="surface-card p-4 rounded-2xl border-slate-800 space-y-3">
+          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
             <div className="flex items-start justify-between">
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400">Vehicle in Bay</span>
-                <h2 className="text-lg font-extrabold text-white font-mono-nums uppercase">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Vehicle in Bay 1</span>
+                <h2 className="text-lg font-bold text-slate-900 font-mono-nums uppercase">
                   {booking.vehicleNumber}
                 </h2>
-                <p className="text-xs text-slate-300">{booking.customerName} · {booking.customerPhone}</p>
+                <p className="text-xs text-slate-600">{booking.customerName} · {booking.customerPhone}</p>
               </div>
-              <span className="px-2.5 py-1 rounded-full bg-sky-500/10 text-sky-400 border border-sky-500/30 text-xs font-bold capitalize">
+              <span className="px-2.5 py-1 rounded bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold capitalize">
                 {booking.fuelType} (₹{fuelRate}/L)
               </span>
             </div>
 
-            <div className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 flex items-center justify-between text-xs">
+            <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-100 flex items-center justify-between text-xs">
               <div>
                 <span className="text-slate-400 text-[10px] uppercase font-semibold">Prepaid Value</span>
-                <div className="text-base font-bold text-white font-mono-nums">₹{booking.estimatedAmount}</div>
+                <div className="text-base font-bold text-slate-900 font-mono-nums">₹{booking.estimatedAmount}</div>
               </div>
               <div className="text-right">
-                <span className="text-slate-400 text-[10px] uppercase font-semibold">Estimated Litres</span>
-                <div className="text-base font-bold text-sky-400 font-mono-nums">~{booking.estimatedLitres} L</div>
+                <span className="text-slate-400 text-[10px] uppercase font-semibold">Estimated Volume</span>
+                <div className="text-base font-bold text-blue-700 font-mono-nums">~{booking.estimatedLitres} L</div>
               </div>
             </div>
           </div>
 
           {/* Actual Dispenser Reading Input */}
-          <div className="surface-card p-5 rounded-2xl border-slate-800 space-y-4 shadow-xl">
+          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
-              <label className="text-xs uppercase font-bold tracking-wider text-slate-300">
+              <label className="text-xs uppercase font-bold tracking-wider text-slate-700">
                 Actual Dispensed Amount
               </label>
-              <span className="text-xs text-slate-400">Enter reading from nozzle meter</span>
+              <span className="text-xs text-slate-400">Read from dispenser meter</span>
             </div>
 
             <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-xl font-extrabold text-slate-400">₹</span>
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-bold text-slate-400">₹</span>
               <input
                 type="number"
                 value={amountInputStr}
                 onChange={(e) => handleAmountChange(e.target.value)}
-                className="w-full bg-slate-950 border-2 border-sky-500/60 rounded-xl pl-9 pr-4 py-3.5 text-2xl font-black text-white font-mono-nums focus:outline-none focus:border-sky-400"
+                className="w-full bg-slate-50 border border-slate-300 rounded-lg pl-9 pr-4 py-3 text-2xl font-bold text-slate-900 font-mono-nums focus:outline-none focus:border-blue-600 focus:bg-white"
               />
             </div>
 
@@ -116,42 +115,41 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
                     setAmountInputStr(amt.toString());
                     setActualAmount(amt);
                   }}
-                  className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono-nums text-slate-300 hover:text-white"
+                  className="px-3 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-xs font-mono-nums text-slate-700 cursor-pointer shadow-2xs"
                 >
                   ₹{amt}
                 </button>
               ))}
             </div>
 
-            {/* Live Calculations: Dispensed Litres & Refund */}
-            <div className="bg-slate-950/80 p-4 rounded-xl border border-slate-800 space-y-2 text-xs">
-              <div className="flex justify-between text-slate-300">
-                <span>Total Fuel Dispensed:</span>
-                <span className="font-bold text-white font-mono-nums text-sm">{actualLitres} Litres</span>
+            {/* Live Calculations */}
+            <div className="bg-slate-50 p-4 rounded-lg border border-slate-100 space-y-2 text-xs">
+              <div className="flex justify-between text-slate-600">
+                <span>Fuel Volume Dispensed:</span>
+                <strong className="text-slate-900 font-mono-nums">{actualLitres} Litres</strong>
               </div>
-              <div className="flex justify-between text-slate-300">
+              <div className="flex justify-between text-slate-600">
                 <span>Customer Prepaid:</span>
-                <span className="font-mono-nums font-semibold">₹{booking.estimatedAmount}.00</span>
+                <span className="font-mono-nums">₹{booking.estimatedAmount}.00</span>
               </div>
-              <div className="flex justify-between text-slate-300">
+              <div className="flex justify-between text-slate-600">
                 <span>Actual Dispensed:</span>
-                <span className="font-mono-nums font-semibold text-white">₹{actualAmount}.00</span>
+                <span className="font-mono-nums font-bold text-slate-900">₹{actualAmount}.00</span>
               </div>
 
               {/* Automatic Refund Callout */}
-              <div className="border-t border-slate-800 pt-2 flex justify-between items-center">
+              <div className="border-t border-slate-200 pt-2 flex justify-between items-center">
                 <div>
-                  <span className="text-emerald-400 font-bold block">Automated Customer Refund:</span>
-                  <span className="text-[10px] text-slate-500">Credited back immediately to UPI/source</span>
+                  <span className="text-emerald-700 font-bold block">Automated Customer Refund:</span>
+                  <span className="text-[11px] text-slate-500">Credited back immediately to customer</span>
                 </div>
-                <span className="text-base font-extrabold text-emerald-400 font-mono-nums">
+                <span className="text-base font-bold text-emerald-700 font-mono-nums">
                   ₹{refundAmount}.00
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Complete Fueling Action */}
           <Button
             size="lg"
             fullWidth
@@ -163,48 +161,46 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
           </Button>
         </div>
       ) : (
-        /* SUCCESS CONFIRMATION STATE */
-        <div className="surface-card p-6 rounded-2xl border-emerald-500/50 space-y-5 text-center animate-in zoom-in-95">
-          <div className="w-16 h-16 rounded-full bg-emerald-500/20 border-2 border-emerald-500/60 flex items-center justify-center text-emerald-400 mx-auto shadow-xl shadow-emerald-500/20">
-            <CheckCircle2 className="w-10 h-10" />
+        /* Confirmation State */
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5 text-center animate-in zoom-in-95">
+          <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto shadow-xs">
+            <CheckCircle2 className="w-8 h-8" />
           </div>
 
           <div>
-            <span className="text-xs uppercase font-extrabold text-emerald-400 tracking-wider">
+            <span className="text-xs uppercase font-bold text-emerald-700 tracking-wider">
               Transaction Finalized
             </span>
-            <h2 className="text-xl font-extrabold text-white mt-1">Fueling Completed Successfully</h2>
-            <p className="text-xs text-slate-400 mt-1">
+            <h2 className="text-xl font-bold text-slate-900 mt-1">Fueling Completed Successfully</h2>
+            <p className="text-xs text-slate-500 mt-1">
               Dispensed {actualLitres}L of {booking.fuelType}. Digital invoice sent to customer.
             </p>
           </div>
 
-          <div className="bg-slate-950/80 p-4 rounded-xl border border-slate-800 text-xs space-y-2 text-left">
+          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs space-y-2 text-left">
             <div className="flex justify-between">
-              <span className="text-slate-400">Customer:</span>
-              <strong className="text-white">{booking.customerName}</strong>
+              <span className="text-slate-500">Customer:</span>
+              <strong className="text-slate-900">{booking.customerName}</strong>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Vehicle:</span>
-              <strong className="text-white font-mono-nums uppercase">{booking.vehicleNumber}</strong>
+              <span className="text-slate-500">Vehicle:</span>
+              <strong className="text-slate-900 font-mono-nums uppercase">{booking.vehicleNumber}</strong>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Total Billed:</span>
-              <strong className="text-white font-mono-nums">₹{actualAmount}</strong>
+              <span className="text-slate-500">Total Billed:</span>
+              <strong className="text-slate-900 font-mono-nums">₹{actualAmount}</strong>
             </div>
             {refundAmount > 0 && (
-              <div className="flex justify-between text-emerald-400 font-bold border-t border-slate-800 pt-1.5">
+              <div className="flex justify-between text-emerald-700 font-bold border-t border-slate-200 pt-2">
                 <span>Instant Refund:</span>
                 <span className="font-mono-nums">₹{refundAmount}</span>
               </div>
             )}
           </div>
 
-          <div className="space-y-2">
-            <Button fullWidth size="lg" onClick={onDone}>
-              Back to Service Queue
-            </Button>
-          </div>
+          <Button fullWidth size="lg" onClick={onDone}>
+            Return to Service Queue
+          </Button>
         </div>
       )}
     </div>

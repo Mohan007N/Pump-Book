@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ArrowRight, Navigation, Calendar, ExternalLink, Zap } from 'lucide-react';
+import { Check, ArrowRight, Navigation, Calendar, Zap } from 'lucide-react';
 import { Booking } from '../../types';
 import { QRCodeTicket } from '../common/QRCodeTicket';
 import { Button } from '../common/Button';
@@ -18,44 +18,44 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
   onSwitchToAttendant,
 }) => {
   return (
-    <div className="space-y-6 pb-28 max-w-lg mx-auto px-4 pt-4">
-      {/* Top Confirmation Header */}
+    <div className="space-y-6 pb-28 max-w-lg mx-auto px-4 pt-6">
+      {/* Top Confirmation */}
       <div className="text-center space-y-2">
-        <div className="w-14 h-14 rounded-full bg-emerald-500/20 border-2 border-emerald-500/50 flex items-center justify-center text-emerald-400 mx-auto shadow-lg shadow-emerald-500/20 animate-in zoom-in-75">
-          <Check className="w-8 h-8" />
+        <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto shadow-xs">
+          <Check className="w-6 h-6" />
         </div>
-        <span className="text-xs uppercase font-extrabold tracking-wider text-emerald-400 block">
+        <span className="text-xs uppercase font-bold tracking-wider text-emerald-700 block">
           Booking Confirmed
         </span>
-        <h1 className="text-2xl font-extrabold text-white tracking-tight">Your Fuel Slot is Reserved</h1>
-        <p className="text-xs text-slate-400 max-w-xs mx-auto">
-          Arrive at the express lane during your designated time window. Forecourt staff is notified.
+        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Your Fuel Slot is Reserved</h1>
+        <p className="text-xs text-slate-500 max-w-xs mx-auto">
+          Please arrive at the express lane during your scheduled slot window.
         </p>
       </div>
 
-      {/* Digital QR Boarding Pass */}
+      {/* Digital Boarding Pass */}
       <QRCodeTicket booking={booking} />
 
       {/* Action Buttons */}
-      <div className="space-y-2.5">
-        <div className="grid grid-cols-2 gap-2">
+      <div className="space-y-3">
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             onClick={() => {
               window.open(`https://maps.google.com/?q=${encodeURIComponent(booking.pumpAddress)}`, '_blank');
             }}
-            className="touch-target p-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-800 flex items-center justify-center gap-2 transition-colors"
+            className="p-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
           >
-            <Navigation className="w-4 h-4 text-sky-400" />
+            <Navigation className="w-4 h-4 text-blue-600" />
             <span>Get Directions</span>
           </button>
 
           <button
             onClick={() => {
-              alert(`Reminder set for ${booking.timeSlot} on ${booking.date}`);
+              alert(`Calendar reminder set for ${booking.timeSlot} on ${booking.date}`);
             }}
-            className="touch-target p-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-semibold border border-slate-800 flex items-center justify-center gap-2 transition-colors"
+            className="p-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
           >
-            <Calendar className="w-4 h-4 text-amber-400" />
+            <Calendar className="w-4 h-4 text-slate-500" />
             <span>Add Reminder</span>
           </button>
         </div>
@@ -66,18 +66,16 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
           onClick={() => onViewBookingDetails(booking.id)}
           rightIcon={<ArrowRight className="w-4 h-4" />}
         >
-          View Full Booking Status
+          View Booking Details & Receipt
         </Button>
 
-        {/* Demo Fast-Track Button */}
         {onSwitchToAttendant && (
-          <div className="pt-2">
+          <div className="pt-2 text-center">
             <button
               onClick={onSwitchToAttendant}
-              className="w-full py-2.5 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center justify-center gap-2 transition-colors"
+              className="text-xs text-blue-700 hover:underline font-semibold cursor-pointer"
             >
-              <Zap className="w-4 h-4 text-amber-400" />
-              <span>Attendant Mode: Scan & Verify this Pass Now</span>
+              → Test Attendant Scanner with this pass
             </button>
           </div>
         )}

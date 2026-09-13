@@ -112,7 +112,7 @@ export const App: React.FC = () => {
   const selectedPump = selectedPumpId ? storageService.getPumpById(selectedPumpId) : undefined;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-sky-500 selection:text-white">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col selection:bg-blue-600 selection:text-white">
       {/* Top Bar (Hidden on landing page) */}
       {currentRoute !== '/' && (
         <TopBar

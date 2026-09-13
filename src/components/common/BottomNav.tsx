@@ -23,7 +23,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     },
     {
       id: 'pumps',
-      label: 'Pumps',
+      label: 'Stations',
       route: '/customer/pumps',
       icon: <Fuel className="w-5 h-5" />,
     },
@@ -50,30 +50,27 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-lg border-t border-slate-800/80 px-2 py-1 pb-safe md:max-w-md md:mx-auto md:bottom-2 md:rounded-2xl md:border shadow-2xl transition-all">
-      <div className="flex items-center justify-around">
+    <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 px-2 py-1.5 pb-safe md:hidden shadow-md">
+      <div className="flex items-center justify-around max-w-md mx-auto">
         {navItems.map((item) => {
           const isActive = currentRoute === item.route || currentRoute.startsWith(item.route + '/');
           return (
             <button
               key={item.id}
               onClick={() => onNavigate(item.route)}
-              className={`flex flex-col items-center justify-center py-1.5 px-3 rounded-xl transition-all relative touch-target ${
-                isActive ? 'text-sky-400 font-semibold' : 'text-slate-400 hover:text-slate-200'
+              className={`flex flex-col items-center justify-center py-1 px-3 rounded-lg transition-colors cursor-pointer ${
+                isActive ? 'text-blue-600 font-semibold' : 'text-slate-500 hover:text-slate-800'
               }`}
             >
               <div className="relative">
                 {item.icon}
                 {item.badge !== undefined && (
-                  <span className="absolute -top-1 -right-2 bg-sky-500 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] text-center border-2 border-slate-950">
+                  <span className="absolute -top-1 -right-2 bg-blue-600 text-white text-[10px] font-bold px-1.5 py-0.2 rounded-full min-w-[16px] text-center border-2 border-white">
                     {item.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[11px] mt-1 tracking-tight">{item.label}</span>
-              {isActive && (
-                <span className="absolute bottom-0 w-5 h-0.5 bg-sky-400 rounded-full" />
-              )}
+              <span className="text-[11px] mt-1">{item.label}</span>
             </button>
           );
         })}

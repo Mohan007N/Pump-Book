@@ -28,17 +28,17 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm">
-      <div className="surface-card w-full max-w-md rounded-t-3xl sm:rounded-2xl border-slate-700 bg-slate-900 shadow-2xl overflow-hidden animate-in slide-in-from-bottom-5">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-xs">
+      <div className="surface-card w-full max-w-md rounded-t-3xl sm:rounded-2xl border-slate-200 bg-white shadow-2xl overflow-hidden animate-in slide-in-from-bottom-5">
         {/* Header */}
-        <div className="p-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+        <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-sky-400" />
-            <h3 className="text-sm font-bold text-white">Select Location</h3>
+            <MapPin className="w-4 h-4 text-blue-600" />
+            <h3 className="text-sm font-bold text-slate-900">Select Location</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+            className="p-1 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-800"
           >
             <X className="w-4 h-4" />
           </button>
@@ -52,19 +52,19 @@ export const LocationModal: React.FC<LocationModalProps> = ({
               onSelectLocation('Anna Nagar West, Chennai (GPS Detected)');
               onClose();
             }}
-            className="w-full p-3 rounded-xl bg-sky-950/40 hover:bg-sky-950/70 border border-sky-500/40 text-left flex items-center gap-3 transition-colors"
+            className="w-full p-3 rounded-xl bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200 text-left flex items-center gap-3 transition-colors"
           >
-            <div className="p-2 rounded-lg bg-sky-500/20 text-sky-400">
-              <Navigation className="w-4 h-4 animate-pulse" />
+            <div className="p-2 rounded-lg bg-blue-600 text-white">
+              <Navigation className="w-4 h-4" />
             </div>
             <div>
-              <div className="text-xs font-bold text-sky-300">Use Exact GPS Location</div>
-              <div className="text-[11px] text-slate-400">Anna Nagar West, Chennai (Accurate to 15m)</div>
+              <div className="text-xs font-bold text-blue-900">Use Exact GPS Location</div>
+              <div className="text-[11px] text-slate-500">Anna Nagar West, Chennai (Accurate to 15m)</div>
             </div>
           </button>
 
           <div className="pt-2">
-            <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+            <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
               Popular Fuel Hubs
             </span>
             <div className="space-y-1 mt-1.5">
@@ -79,12 +79,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                     }}
                     className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-colors ${
                       isSelected
-                        ? 'bg-slate-800 text-white font-bold'
-                        : 'text-slate-300 hover:bg-slate-800/60'
+                        ? 'bg-blue-50 text-blue-700 font-bold border border-blue-100'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     <span>{loc}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-sky-400" />}
+                    {isSelected && <Check className="w-3.5 h-3.5 text-blue-600" />}
                   </button>
                 );
               })}

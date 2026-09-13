@@ -18,108 +18,108 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
       case 'CONFIRMED':
         return {
           label: 'Confirmed',
-          icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-          styles: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+          icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+          styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
       case 'ARRIVING':
         return {
           label: 'Arriving',
-          icon: <Clock className="w-3.5 h-3.5 animate-pulse" />,
-          styles: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+          icon: <Clock className="w-3.5 h-3.5 text-amber-600" />,
+          styles: 'bg-amber-50 text-amber-700 border-amber-200',
         };
       case 'FUELING':
         return {
           label: 'Fueling Now',
-          icon: <Fuel className="w-3.5 h-3.5 animate-bounce" />,
-          styles: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
+          icon: <Fuel className="w-3.5 h-3.5 text-blue-600" />,
+          styles: 'bg-blue-50 text-blue-700 border-blue-200',
         };
       case 'COMPLETED':
         return {
           label: 'Completed',
-          icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-          styles: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+          icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+          styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
       case 'CANCELLED':
         return {
           label: 'Cancelled',
-          icon: <XCircle className="w-3.5 h-3.5" />,
-          styles: 'bg-red-500/15 text-red-400 border-red-500/30',
+          icon: <XCircle className="w-3.5 h-3.5 text-red-600" />,
+          styles: 'bg-red-50 text-red-700 border-red-200',
         };
       case 'EXPIRED':
         return {
           label: 'Expired',
-          icon: <AlertTriangle className="w-3.5 h-3.5" />,
-          styles: 'bg-slate-500/15 text-slate-400 border-slate-500/30',
+          icon: <AlertTriangle className="w-3.5 h-3.5 text-slate-500" />,
+          styles: 'bg-slate-100 text-slate-700 border-slate-200',
         };
       case 'APPROVED':
         return {
           label: 'Approved',
-          icon: <ShieldCheck className="w-3.5 h-3.5" />,
-          styles: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+          icon: <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />,
+          styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
       case 'PENDING':
         return {
           label: 'Under Review',
-          icon: <Clock className="w-3.5 h-3.5" />,
-          styles: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+          icon: <Clock className="w-3.5 h-3.5 text-amber-600" />,
+          styles: 'bg-amber-50 text-amber-700 border-amber-200',
         };
       case 'REJECTED':
         return {
           label: 'Rejected',
-          icon: <ShieldAlert className="w-3.5 h-3.5" />,
-          styles: 'bg-red-500/15 text-red-400 border-red-500/30',
+          icon: <ShieldAlert className="w-3.5 h-3.5 text-red-600" />,
+          styles: 'bg-red-50 text-red-700 border-red-200',
         };
       case 'OPEN':
         return {
           label: 'Open Now',
-          icon: <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />,
-          styles: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+          icon: <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 inline-block" />,
+          styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
       case 'CLOSED':
         return {
           label: 'Closed',
-          icon: <span className="w-2 h-2 rounded-full bg-red-400 inline-block" />,
-          styles: 'bg-red-500/15 text-red-400 border-red-500/30',
+          icon: <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" />,
+          styles: 'bg-red-50 text-red-700 border-red-200',
         };
       case 'AVAILABLE':
         return {
           label: 'Available',
           icon: null,
-          styles: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
+          styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
       case 'ALMOST_FULL':
         return {
           label: 'Fast Filling',
           icon: null,
-          styles: 'bg-amber-500/15 text-amber-400 border-amber-500/30',
+          styles: 'bg-amber-50 text-amber-700 border-amber-200',
         };
       case 'BOOKED':
         return {
           label: 'Booked',
           icon: null,
-          styles: 'bg-slate-700/40 text-slate-400 border-slate-700',
+          styles: 'bg-slate-100 text-slate-500 border-slate-200',
         };
       case 'BLOCKED':
         return {
           label: 'Blocked',
           icon: null,
-          styles: 'bg-red-950/40 text-red-400 border-red-900/40',
+          styles: 'bg-red-50 text-red-700 border-red-200',
         };
       default:
         return {
           label: status,
           icon: null,
-          styles: 'bg-slate-800 text-slate-300 border-slate-700',
+          styles: 'bg-slate-100 text-slate-700 border-slate-200',
         };
     }
   };
 
   const config = getStatusConfig();
-  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs font-semibold';
+  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs font-medium';
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border ${config.styles} ${sizeClasses} select-none tracking-wide`}
+      className={`inline-flex items-center gap-1.5 rounded-full border ${config.styles} ${sizeClasses} select-none font-medium`}
     >
       {showIcon && config.icon}
       <span>{config.label}</span>

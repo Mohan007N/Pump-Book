@@ -1,22 +1,15 @@
 import React from 'react';
 import {
   LayoutDashboard,
-  Calendar,
   Clock,
   Users,
   DollarSign,
   Settings,
-  Fuel,
-  TrendingUp,
   Plus,
   Trash2,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
   Lock,
   Unlock,
   Building2,
-  ChevronRight
 } from 'lucide-react';
 import { Booking, PumpStation, StaffMember, SettlementRecord } from '../../types';
 import { storageService } from '../../services/storage';
@@ -69,7 +62,6 @@ export const OwnerDashboard: React.FC = () => {
     address: 'Plot 1204, 2nd Avenue, Anna Nagar West, Chennai',
   };
 
-  // KPIs
   const totalRevenue = bookings.reduce((sum, b) => sum + (b.actualAmount || b.estimatedAmount), 0);
   const completedCount = bookings.filter(b => b.bookingStatus === 'COMPLETED').length;
   const pendingCount = bookings.filter(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING').length;
@@ -107,37 +99,35 @@ export const OwnerDashboard: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col md:flex-row text-slate-100">
-      {/* Desktop / Tablet Sidebar */}
-      <aside className="w-full md:w-64 bg-slate-900 border-r border-slate-800 p-4 shrink-0 flex flex-col justify-between">
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-800">
+      {/* Sidebar */}
+      <aside className="w-full md:w-64 bg-white border-r border-slate-200 p-5 shrink-0 flex flex-col justify-between">
         <div className="space-y-6">
-          {/* Station Banner */}
-          <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-sky-500/20 text-sky-400 flex items-center justify-center font-bold">
-              <Building2 className="w-5 h-5" />
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
+              <Building2 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-amber-400 block">Station Portal</span>
-              <h2 className="text-xs font-bold text-white truncate">{currentPump.name}</h2>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Station Portal</span>
+              <h2 className="text-xs font-bold text-slate-900 truncate">{currentPump.name}</h2>
             </div>
           </div>
 
-          {/* Navigation Links */}
           <nav className="space-y-1">
             {[
               { id: 'overview', label: 'Overview & KPIs', icon: <LayoutDashboard className="w-4 h-4" /> },
-              { id: 'slots', label: 'Slot Management', icon: <Clock className="w-4 h-4" /> },
+              { id: 'slots', label: 'Slot Capacity', icon: <Clock className="w-4 h-4" /> },
               { id: 'staff', label: 'Forecourt Staff', icon: <Users className="w-4 h-4" /> },
-              { id: 'earnings', label: 'Earnings & Payouts', icon: <DollarSign className="w-4 h-4" /> },
-              { id: 'settings', label: 'Pump Settings', icon: <Settings className="w-4 h-4" /> },
+              { id: 'earnings', label: 'Daily Settlements', icon: <DollarSign className="w-4 h-4" /> },
+              { id: 'settings', label: 'Station Settings', icon: <Settings className="w-4 h-4" /> },
             ].map(item => (
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id as any)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   activeTab === item.id
-                    ? 'bg-sky-600 text-white shadow-md'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
                 {item.icon}
@@ -147,69 +137,67 @@ export const OwnerDashboard: React.FC = () => {
           </nav>
         </div>
 
-        {/* Operating status footer */}
-        <div className="pt-4 border-t border-slate-800/80 text-xs text-slate-400 space-y-1">
+        <div className="pt-4 border-t border-slate-100 text-xs text-slate-500">
           <div className="flex items-center justify-between">
-            <span>Station Status</span>
-            <span className="text-emerald-400 font-bold flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> Open
+            <span>Operating State</span>
+            <span className="text-emerald-700 font-bold flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Active
             </span>
           </div>
-          <div className="text-[11px] text-slate-500">Express Lane Bay 1 Active</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Express Bay 1 Operational</div>
         </div>
       </aside>
 
-      {/* Main Workspace Area */}
-      <main className="flex-1 p-4 sm:p-6 overflow-y-auto max-w-6xl space-y-6 pb-24">
-        {/* OVERVIEW TAB */}
+      {/* Main Content Area */}
+      <main className="flex-1 p-5 sm:p-8 overflow-y-auto max-w-6xl space-y-6 pb-24">
+        {/* OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
             <div>
-              <h1 className="text-xl font-extrabold text-white">Forecourt Management Dashboard</h1>
-              <p className="text-xs text-slate-400">Real-time express slot reservations and revenue tracking</p>
+              <h1 className="text-xl font-bold text-slate-900">Station Overview</h1>
+              <p className="text-xs text-slate-500">Real-time express slot reservations and revenue performance</p>
             </div>
 
-            {/* Metric Stat Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="surface-card p-4 rounded-xl border-slate-800">
-                <span className="text-[11px] uppercase font-bold text-slate-400">Today's Bookings</span>
-                <div className="text-2xl font-extrabold text-white font-mono-nums mt-1">{bookings.length}</div>
-                <div className="text-[11px] text-sky-400 font-semibold mt-1">12 scheduled for evening</div>
+            {/* KPI Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <span className="text-[11px] uppercase font-bold text-slate-400 block">Total Bookings</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">{bookings.length}</div>
+                <span className="text-xs text-blue-700 font-medium mt-1 block">12 scheduled for evening</span>
               </div>
 
-              <div className="surface-card p-4 rounded-xl border-slate-800">
-                <span className="text-[11px] uppercase font-bold text-emerald-400">Completed Visits</span>
-                <div className="text-2xl font-extrabold text-emerald-400 font-mono-nums mt-1">{completedCount}</div>
-                <div className="text-[11px] text-slate-400 mt-1">Avg 6.2 mins turnaround</div>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <span className="text-[11px] uppercase font-bold text-slate-400 block">Completed Visits</span>
+                <div className="text-2xl font-bold text-emerald-700 font-mono-nums mt-1">{completedCount}</div>
+                <span className="text-xs text-slate-500 mt-1 block">Avg 6.2 mins turnaround</span>
               </div>
 
-              <div className="surface-card p-4 rounded-xl border-slate-800">
-                <span className="text-[11px] uppercase font-bold text-amber-400">Pending / Arriving</span>
-                <div className="text-2xl font-extrabold text-amber-400 font-mono-nums mt-1">{pendingCount}</div>
-                <div className="text-[11px] text-slate-400 mt-1">Bay 1 & 2 assigned</div>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <span className="text-[11px] uppercase font-bold text-slate-400 block">Pending / Arriving</span>
+                <div className="text-2xl font-bold text-amber-600 font-mono-nums mt-1">{pendingCount}</div>
+                <span className="text-xs text-slate-500 mt-1 block">Bay 1 & 2 assigned</span>
               </div>
 
-              <div className="surface-card p-4 rounded-xl border-slate-800">
-                <span className="text-[11px] uppercase font-bold text-sky-400">Gross Revenue</span>
-                <div className="text-2xl font-extrabold text-white font-mono-nums mt-1">₹{totalRevenue}</div>
-                <div className="text-[11px] text-emerald-400 font-semibold mt-1">100% prepaid & settled</div>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <span className="text-[11px] uppercase font-bold text-slate-400 block">Gross Revenue</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹{totalRevenue}</div>
+                <span className="text-xs text-emerald-700 font-medium mt-1 block">100% prepaid</span>
               </div>
             </div>
 
-            {/* Peak Hours Visual Distribution Chart */}
-            <div className="surface-card p-5 rounded-2xl border-slate-800 space-y-3">
+            {/* Hourly Peak Demand */}
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-white">Peak Slot Demand (Hourly Volume)</h3>
-                  <p className="text-xs text-slate-400">Forecourt traffic distribution throughout the day</p>
+                  <h3 className="text-sm font-bold text-slate-900">Hourly Demand Distribution</h3>
+                  <p className="text-xs text-slate-500">Peak forecourt booking volume</p>
                 </div>
-                <span className="text-xs text-amber-400 font-semibold bg-amber-950/40 px-2.5 py-1 rounded border border-amber-800/40">
+                <span className="text-xs text-blue-800 font-semibold bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
                   Peak: 07:00 PM – 08:30 PM
                 </span>
               </div>
 
-              {/* Bar visualization */}
-              <div className="grid grid-cols-8 gap-2 items-end h-32 pt-4 border-b border-slate-800">
+              <div className="grid grid-cols-8 gap-2 items-end h-32 pt-4 border-b border-slate-100">
                 {[
                   { time: '8 AM', count: 4, height: '40%' },
                   { time: '10 AM', count: 6, height: '55%' },
@@ -220,51 +208,47 @@ export const OwnerDashboard: React.FC = () => {
                   { time: '8 PM', count: 12, height: '100%' },
                   { time: '10 PM', count: 4, height: '35%' },
                 ].map(col => (
-                  <div key={col.time} className="flex flex-col items-center gap-1.5 h-full justify-end group">
+                  <div key={col.time} className="flex flex-col items-center gap-1.5 h-full justify-end">
                     <div
                       style={{ height: col.height }}
-                      className="w-full bg-gradient-to-t from-sky-600 to-sky-400 rounded-t-md group-hover:from-sky-500 group-hover:to-sky-300 transition-all relative"
-                    >
-                      <span className="absolute -top-6 inset-x-0 text-center text-[10px] font-bold text-white opacity-0 group-hover:opacity-100 transition-opacity font-mono-nums">
-                        {col.count}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-medium font-mono-nums">{col.time}</span>
+                      className="w-full bg-blue-600 rounded-t hover:bg-blue-700 transition-colors"
+                    />
+                    <span className="text-[11px] text-slate-500 font-mono-nums">{col.time}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Upcoming Forecourt Bookings Table */}
-            <div className="surface-card p-5 rounded-2xl border-slate-800 space-y-4">
+            {/* Bookings Queue */}
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-white">Upcoming Forecourt Queue</h3>
-                <span className="text-xs text-slate-400 font-mono-nums">{bookings.length} reservations</span>
+                <h3 className="text-sm font-bold text-slate-900">Upcoming Forecourt Queue</h3>
+                <span className="text-xs text-slate-500 font-mono-nums">{bookings.length} reservations</span>
               </div>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
-                      <th className="pb-2.5">Booking ID</th>
+                    <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
+                      <th className="pb-2.5">ID</th>
                       <th className="pb-2.5">Customer & Vehicle</th>
-                      <th className="pb-2.5">Slot Time</th>
-                      <th className="pb-2.5">Fuel & Value</th>
+                      <th className="pb-2.5">Slot Window</th>
+                      <th className="pb-2.5">Product & Value</th>
                       <th className="pb-2.5">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60 font-mono-nums">
+                  <tbody className="divide-y divide-slate-100 font-mono-nums">
                     {bookings.map(b => (
-                      <tr key={b.id} className="hover:bg-slate-900/50">
-                        <td className="py-3 font-bold text-sky-400">{b.id}</td>
+                      <tr key={b.id} className="hover:bg-slate-50">
+                        <td className="py-3 font-bold text-blue-700">{b.id}</td>
                         <td className="py-3">
-                          <div className="font-sans font-semibold text-white">{b.customerName}</div>
-                          <div className="text-[11px] text-slate-400 uppercase">{b.vehicleNumber}</div>
+                          <div className="font-sans font-semibold text-slate-900">{b.customerName}</div>
+                          <div className="text-[11px] text-slate-500 uppercase">{b.vehicleNumber}</div>
                         </td>
-                        <td className="py-3 text-amber-400 font-semibold">{b.timeSlot}</td>
+                        <td className="py-3 text-slate-800 font-medium">{b.timeSlot}</td>
                         <td className="py-3">
-                          <span className="capitalize font-sans font-medium text-slate-300">{b.fuelType}</span>
-                          <span className="font-bold text-white ml-2">₹{b.actualAmount || b.estimatedAmount}</span>
+                          <span className="capitalize font-sans text-slate-600">{b.fuelType}</span>
+                          <span className="font-bold text-slate-900 ml-2">₹{b.actualAmount || b.estimatedAmount}</span>
                         </td>
                         <td className="py-3">
                           <StatusBadge status={b.bookingStatus} size="sm" />
@@ -278,25 +262,24 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* SLOTS MANAGEMENT TAB (SECTION 19) */}
+        {/* SLOTS */}
         {activeTab === 'slots' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h1 className="text-xl font-extrabold text-white">Forecourt Slot Management</h1>
-                <p className="text-xs text-slate-400">Configure express slot capacities, durations, and block intervals</p>
+                <h1 className="text-xl font-bold text-slate-900">Forecourt Slot Capacity</h1>
+                <p className="text-xs text-slate-500">Configure duration, concurrent capacity, and block intervals</p>
               </div>
 
-              {/* Date Selector */}
               <div className="flex items-center gap-2">
                 {['13 Sep 2026', '14 Sep 2026', '15 Sep 2026'].map(d => (
                   <button
                     key={d}
                     onClick={() => setSelectedSlotDate(d)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
                       selectedSlotDate === d
-                        ? 'bg-sky-600 text-white border-sky-500'
-                        : 'bg-slate-900 text-slate-400 border-slate-800'
+                        ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
                     {d}
@@ -305,10 +288,9 @@ export const OwnerDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Operating Parameters Configuration Bar */}
-            <div className="surface-card p-4 rounded-2xl border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
               <div>
-                <label className="text-slate-400 uppercase font-bold text-[10px] block mb-1">
+                <label className="text-slate-500 uppercase font-bold text-[10px] block mb-1">
                   Slot Interval Duration
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -316,10 +298,10 @@ export const OwnerDashboard: React.FC = () => {
                     <button
                       key={mins}
                       onClick={() => setSlotDuration(mins as any)}
-                      className={`px-2.5 py-1.5 rounded-lg font-bold border ${
+                      className={`px-2.5 py-1.5 rounded-lg font-bold border cursor-pointer ${
                         slotDuration === mins
-                          ? 'bg-sky-600 text-white border-sky-400'
-                          : 'bg-slate-950 text-slate-400 border-slate-800'
+                          ? 'bg-blue-600 text-white border-blue-700'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                       }`}
                     >
                       {mins}m
@@ -329,8 +311,8 @@ export const OwnerDashboard: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-slate-400 uppercase font-bold text-[10px] block mb-1">
-                  Vehicles Capacity per Slot
+                <label className="text-slate-500 uppercase font-bold text-[10px] block mb-1">
+                  Vehicles per Slot
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -339,40 +321,27 @@ export const OwnerDashboard: React.FC = () => {
                     max="10"
                     value={slotCapacity}
                     onChange={(e) => setSlotCapacity(Number(e.target.value))}
-                    className="w-20 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 font-bold font-mono-nums text-white text-center"
+                    className="w-16 bg-slate-50 border border-slate-300 rounded px-2.5 py-1 font-bold font-mono-nums text-slate-900 text-center"
                   />
-                  <span className="text-slate-400">bays concurrently</span>
+                  <span className="text-slate-500">concurrent bays</span>
                 </div>
               </div>
 
               <div>
-                <label className="text-slate-400 uppercase font-bold text-[10px] block mb-1">
-                  Operating Window
+                <label className="text-slate-500 uppercase font-bold text-[10px] block mb-1">
+                  Hours
                 </label>
-                <span className="font-bold text-white bg-slate-950 px-3 py-1.5 rounded-lg border border-slate-800 inline-block font-mono-nums">
-                  06:00 AM – 11:30 PM (Daily)
+                <span className="font-semibold text-slate-900 bg-slate-50 px-3 py-1.5 rounded border border-slate-200 inline-block">
+                  06:00 AM – 11:30 PM
                 </span>
               </div>
             </div>
 
-            {/* Slot Timeline Manager */}
-            <div className="surface-card p-5 rounded-2xl border-slate-800 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h3 className="text-sm font-bold text-white">Interactive Slot Grid ({selectedSlotDate})</h3>
-                <div className="flex items-center gap-3 text-xs text-slate-400">
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" /> Available
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-amber-400" /> Booked
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-red-400" /> Blocked
-                  </span>
-                </div>
-              </div>
+            {/* Slot Timeline List */}
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
+              <h3 className="text-sm font-bold text-slate-900">Slot Schedule ({selectedSlotDate})</h3>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {customSlots.map(slot => {
                   const isBlocked = slot.status === 'BLOCKED';
                   const isBooked = slot.status === 'BOOKED';
@@ -380,16 +349,16 @@ export const OwnerDashboard: React.FC = () => {
                   return (
                     <div
                       key={slot.id}
-                      className={`p-3 rounded-xl border flex items-center justify-between gap-4 transition-all ${
+                      className={`p-3 rounded-lg border flex items-center justify-between gap-4 transition-all ${
                         isBlocked
-                          ? 'bg-red-950/20 border-red-900/40 opacity-70'
+                          ? 'bg-red-50/60 border-red-200'
                           : isBooked
-                          ? 'bg-slate-900/90 border-slate-800'
-                          : 'bg-slate-900/50 border-slate-800 hover:border-slate-700'
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
                       }`}
                     >
                       <div className="flex items-center gap-3">
-                        <div className="font-mono-nums font-bold text-sm text-white">{slot.time}</div>
+                        <span className="font-mono-nums font-bold text-xs text-slate-900">{slot.time}</span>
                         <StatusBadge
                           status={slot.status as any}
                           size="sm"
@@ -398,21 +367,20 @@ export const OwnerDashboard: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-4 text-xs">
-                        <span className="text-slate-400 font-mono-nums">
-                          {slot.booked}/{slot.capacity} Vehicles Booked
+                        <span className="text-slate-500 font-mono-nums">
+                          {slot.booked}/{slot.capacity} Booked
                         </span>
 
-                        {/* Action buttons */}
                         <button
                           onClick={() => toggleSlotBlock(slot.id)}
-                          className={`px-2.5 py-1 rounded-lg border font-semibold flex items-center gap-1 transition-colors ${
+                          className={`px-2.5 py-1 rounded border font-semibold flex items-center gap-1 cursor-pointer ${
                             isBlocked
-                              ? 'bg-emerald-950/60 border-emerald-600 text-emerald-400 hover:bg-emerald-900'
-                              : 'bg-red-950/60 border-red-800 text-red-400 hover:bg-red-900'
+                              ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                              : 'bg-white border-red-300 text-red-700 hover:bg-red-50'
                           }`}
                         >
                           {isBlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                          <span>{isBlocked ? 'Unblock' : 'Block Slot'}</span>
+                          <span>{isBlocked ? 'Unblock' : 'Block'}</span>
                         </button>
                       </div>
                     </div>
@@ -423,13 +391,13 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* STAFF MANAGEMENT TAB */}
+        {/* STAFF */}
         {activeTab === 'staff' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
               <div>
-                <h1 className="text-xl font-extrabold text-white">Forecourt Attendants & Staff</h1>
-                <p className="text-xs text-slate-400">Manage station staff, bay assignments, and shift rosters</p>
+                <h1 className="text-xl font-bold text-slate-900">Forecourt Staff</h1>
+                <p className="text-xs text-slate-500">Manage station staff, bay assignments, and shifts</p>
               </div>
 
               <Button
@@ -441,51 +409,29 @@ export const OwnerDashboard: React.FC = () => {
               </Button>
             </div>
 
-            {/* Add Staff Modal */}
             {showAddStaff && (
-              <form onSubmit={handleAddStaff} className="surface-card p-4 rounded-2xl border-sky-500/40 space-y-3">
-                <h3 className="text-sm font-bold text-white">Register New Forecourt Attendant</h3>
+              <form onSubmit={handleAddStaff} className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
+                <h3 className="text-sm font-bold text-slate-900">Add Staff Member</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="text-slate-400 block mb-1">Full Name</label>
+                    <label className="text-slate-600 block mb-1">Full Name</label>
                     <input
                       type="text"
                       value={newStaffName}
                       onChange={(e) => setNewStaffName(e.target.value)}
                       placeholder="e.g. Ramesh Babu"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white"
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
                       required
                     />
                   </div>
                   <div>
-                    <label className="text-slate-400 block mb-1">Phone Number</label>
+                    <label className="text-slate-600 block mb-1">Phone Number</label>
                     <input
                       type="text"
                       value={newStaffPhone}
                       onChange={(e) => setNewStaffPhone(e.target.value)}
                       placeholder="+91 98400 00000"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white font-mono-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">Role</label>
-                    <select
-                      value={newStaffRole}
-                      onChange={(e: any) => setNewStaffRole(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white"
-                    >
-                      <option value="Senior Attendant">Senior Attendant</option>
-                      <option value="Dispenser Master">Dispenser Master</option>
-                      <option value="Forecourt Cashier">Forecourt Cashier</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">Assigned Dispenser Bay</label>
-                    <input
-                      type="text"
-                      value={newStaffBay}
-                      onChange={(e) => setNewStaffBay(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white"
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 font-mono-nums"
                     />
                   </div>
                 </div>
@@ -495,38 +441,35 @@ export const OwnerDashboard: React.FC = () => {
                     Cancel
                   </Button>
                   <Button size="sm" type="submit">
-                    Save Attendant
+                    Save Staff Member
                   </Button>
                 </div>
               </form>
             )}
 
-            {/* Staff Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {staff.map(s => (
-                <div key={s.id} className="surface-card p-4 rounded-xl border-slate-800 flex items-center justify-between gap-3">
+                <div key={s.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center font-bold text-sm">
+                    <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-100">
                       {s.name.slice(0, 2).toUpperCase()}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-white">{s.name}</h4>
-                        <span className={`text-[10px] font-bold px-2 py-0.2 rounded ${
-                          s.status === 'ACTIVE' ? 'bg-emerald-950 text-emerald-400 border border-emerald-800' : 'bg-slate-800 text-slate-400'
-                        }`}>
+                        <h4 className="text-sm font-bold text-slate-900">{s.name}</h4>
+                        <span className="text-[10px] font-semibold px-2 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                           {s.status}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 mt-0.5">{s.role} · {s.assignedDispenser}</p>
-                      <p className="text-[11px] text-slate-500 font-mono-nums">{s.phone}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">{s.role} · {s.assignedDispenser}</p>
+                      <p className="text-[11px] text-slate-400 font-mono-nums">{s.phone}</p>
                     </div>
                   </div>
 
                   <button
                     onClick={() => storageService.removeStaffMember(s.id)}
-                    className="p-2 text-slate-500 hover:text-red-400 hover:bg-red-950/40 rounded-lg transition-colors"
-                    title="Remove staff member"
+                    className="p-2 text-slate-400 hover:text-red-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                    title="Remove staff"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -536,63 +479,62 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* EARNINGS & SETTLEMENTS TAB */}
+        {/* SETTLEMENTS */}
         {activeTab === 'earnings' && (
           <div className="space-y-6">
             <div>
-              <h1 className="text-xl font-extrabold text-white">Daily Earnings & Bank Settlements</h1>
-              <p className="text-xs text-slate-400">Automated T+1 settlements processed directly to current account</p>
+              <h1 className="text-xl font-bold text-slate-900">Daily Settlements</h1>
+              <p className="text-xs text-slate-500">Automated T+1 bank payouts</p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div className="surface-card p-4 rounded-xl border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Total Billed Volume</span>
-                <div className="text-2xl font-extrabold text-white font-mono-nums mt-1">₹1,69,500</div>
-                <span className="text-[11px] text-emerald-400 font-semibold">151 orders settled</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹1,69,500</div>
+                <span className="text-xs text-emerald-700 font-medium">151 orders settled</span>
               </div>
-              <div className="surface-card p-4 rounded-xl border-slate-800">
-                <span className="text-[10px] uppercase font-bold text-amber-400">Pending Settlement</span>
-                <div className="text-2xl font-extrabold text-amber-400 font-mono-nums mt-1">₹47,530</div>
-                <span className="text-[11px] text-slate-400">Processing by 11:59 PM</span>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Pending Settlement</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹47,530</div>
+                <span className="text-xs text-slate-500">Processing by 11:59 PM</span>
               </div>
-              <div className="surface-card p-4 rounded-xl border-slate-800">
-                <span className="text-[10px] uppercase font-bold text-slate-400">Registered Bank</span>
-                <div className="text-sm font-bold text-white mt-1">HDFC Bank Ltd.</div>
-                <span className="text-[11px] text-slate-500 font-mono-nums">A/C: •••• 9821</span>
+              <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Registered Account</span>
+                <div className="text-sm font-bold text-slate-900 mt-1">HDFC Bank Ltd.</div>
+                <span className="text-xs text-slate-500 font-mono-nums">A/C: •••• 9821</span>
               </div>
             </div>
 
-            {/* Settlements Table */}
-            <div className="surface-card p-5 rounded-2xl border-slate-800 space-y-4">
-              <h3 className="text-sm font-bold text-white">Settlement Statement Records</h3>
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
+              <h3 className="text-sm font-bold text-slate-900">Settlement Ledger</h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs font-mono-nums">
                   <thead>
-                    <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px]">
+                    <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
                       <th className="pb-2.5">Date</th>
                       <th className="pb-2.5">Orders</th>
                       <th className="pb-2.5">Gross Amount</th>
-                      <th className="pb-2.5">Platform Fee (2%)</th>
+                      <th className="pb-2.5">Platform Fee</th>
                       <th className="pb-2.5">Net Payout</th>
                       <th className="pb-2.5">Status & UTR</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60">
+                  <tbody className="divide-y divide-slate-100">
                     {settlements.map(s => (
-                      <tr key={s.id} className="hover:bg-slate-900/50">
-                        <td className="py-3 font-semibold text-white">{s.date}</td>
-                        <td className="py-3 text-slate-300">{s.totalOrders} visits</td>
-                        <td className="py-3 font-bold text-white">₹{s.grossAmount}</td>
-                        <td className="py-3 text-slate-400">-₹{s.platformFee}</td>
-                        <td className="py-3 font-extrabold text-emerald-400 text-sm">₹{s.netPayout}</td>
+                      <tr key={s.id} className="hover:bg-slate-50">
+                        <td className="py-3 font-semibold text-slate-900">{s.date}</td>
+                        <td className="py-3 text-slate-600">{s.totalOrders} visits</td>
+                        <td className="py-3 font-bold text-slate-900">₹{s.grossAmount}</td>
+                        <td className="py-3 text-slate-500">-₹{s.platformFee}</td>
+                        <td className="py-3 font-bold text-emerald-700 text-sm">₹{s.netPayout}</td>
                         <td className="py-3 font-sans">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            s.status === 'SETTLED' ? 'bg-emerald-950 text-emerald-400' : 'bg-amber-950 text-amber-400'
+                            s.status === 'SETTLED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
                           }`}>
                             {s.status}
                           </span>
                           {s.payoutUtr && (
-                            <span className="text-[10px] text-slate-500 font-mono-nums block mt-0.5">{s.payoutUtr}</span>
+                            <span className="text-[10px] text-slate-400 font-mono-nums block mt-0.5">{s.payoutUtr}</span>
                           )}
                         </td>
                       </tr>
@@ -604,52 +546,42 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* SETTINGS TAB */}
+        {/* SETTINGS */}
         {activeTab === 'settings' && (
-          <div className="surface-card p-6 rounded-2xl border-slate-800 space-y-4 max-w-2xl">
-            <h1 className="text-lg font-bold text-white">Fuel Station Profile & Operating Hours</h1>
+          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4 max-w-xl">
+            <h1 className="text-lg font-bold text-slate-900">Station Profile</h1>
             
             <div className="space-y-3 text-xs">
               <div>
-                <label className="text-slate-400 block mb-1">Station Name</label>
+                <label className="text-slate-600 font-medium block mb-1">Station Name</label>
                 <input
                   type="text"
                   defaultValue={currentPump.name}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white font-semibold"
+                  className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 font-medium"
                 />
               </div>
 
               <div>
-                <label className="text-slate-400 block mb-1">Address</label>
+                <label className="text-slate-600 font-medium block mb-1">Address</label>
                 <input
                   type="text"
                   defaultValue={currentPump.address}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white"
+                  className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-slate-400 block mb-1">Contact Phone</label>
-                  <input
-                    type="text"
-                    defaultValue="+91 98401 23456"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white font-mono-nums"
-                  />
-                </div>
-                <div>
-                  <label className="text-slate-400 block mb-1">Operating Hours</label>
-                  <input
-                    type="text"
-                    defaultValue="24 Hours Open"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white"
-                  />
-                </div>
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">Contact Phone</label>
+                <input
+                  type="text"
+                  defaultValue="+91 98401 23456"
+                  className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 font-mono-nums"
+                />
               </div>
             </div>
 
             <Button size="md" onClick={() => alert('Settings saved successfully!')}>
-              Save Profile Changes
+              Save Profile
             </Button>
           </div>
         )}
