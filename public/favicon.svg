@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <rect width="48" height="48" rx="12" fill="#0B1120"/>
+  <rect x="1" y="1" width="46" height="46" rx="11" stroke="#1E293B" stroke-width="2"/>
+  <!-- Fuel Pump Body -->
+  <path d="M12 14C12 11.7909 13.7909 10 16 10H26C28.2091 10 30 11.7909 30 14V38H12V14Z" fill="#1E293B" stroke="#38BDF8" stroke-width="2"/>
+  <!-- Slot Gauge Display -->
+  <rect x="16" y="15" width="10" height="6" rx="2" fill="#0369A1"/>
+  <path d="M18 18H24" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Clock / Slot Indicator -->
+  <circle cx="21" cy="28" r="5" fill="#0F172A" stroke="#F59E0B" stroke-width="2"/>
+  <path d="M21 25.5V28L23 29.5" stroke="#F59E0B" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Nozzle Hose -->
+  <path d="M30 18C33 18 36 21 36 25V33C36 34.1046 35.1046 35 34 35C32.8954 35 32 34.1046 32 33V27" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"/>
+  <!-- Base Stand -->
+  <path d="M10 38H32" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
