@@ -117,6 +117,7 @@ export const App: React.FC = () => {
       {currentRoute !== '/' && (
         <TopBar
           currentRole={currentRole}
+          currentRoute={currentRoute}
           onRoleChange={handleRoleChange}
           onNavigate={(route) => setCurrentRoute(route)}
           unreadCount={unreadCount}

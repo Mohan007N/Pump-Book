@@ -43,155 +43,318 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
   const completedBookings = bookings.filter(b => b.bookingStatus === 'COMPLETED');
 
   return (
-    <div className="space-y-5 pb-28 max-w-lg mx-auto px-4 pt-5">
-      {/* Station Forecourt Header */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-200">
-            RB
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900">Ramesh Babu</h2>
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row text-slate-800">
+      {/* Desktop Sidebar (Visible on >= 1024px) */}
+      <aside className="hidden lg:flex w-64 bg-white border-r border-slate-200 p-6 shrink-0 flex-col justify-between">
+        <div className="space-y-6">
+          {/* Attendant Profile Card */}
+          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white font-bold text-sm flex items-center justify-center shadow-xs">
+                RB
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <h3 className="text-sm font-bold text-slate-900 truncate">Ramesh Babu</h3>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                </div>
+                <span className="text-[11px] text-slate-500 block truncate">HP Fuel Station</span>
+              </div>
             </div>
-            <p className="text-xs text-slate-500">HP Fuel Station · Bay 1 Express Lane</p>
-          </div>
-        </div>
-
-        <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded font-mono-nums font-semibold border border-slate-200">
-          Shift A
-        </span>
-      </div>
-
-      {/* Metrics Row */}
-      <div className="grid grid-cols-4 gap-2 text-center text-xs">
-        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] uppercase font-semibold text-slate-400 block">Total</span>
-          <span className="text-lg font-bold text-slate-900 font-mono-nums mt-0.5 block">{stats.total}</span>
-        </div>
-        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] uppercase font-semibold text-amber-600 block">Arriving</span>
-          <span className="text-lg font-bold text-amber-600 font-mono-nums mt-0.5 block">{stats.arriving}</span>
-        </div>
-        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] uppercase font-semibold text-blue-600 block">Upcoming</span>
-          <span className="text-lg font-bold text-blue-600 font-mono-nums mt-0.5 block">{stats.upcoming}</span>
-        </div>
-        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-xs">
-          <span className="text-[10px] uppercase font-semibold text-emerald-600 block">Done</span>
-          <span className="text-lg font-bold text-emerald-600 font-mono-nums mt-0.5 block">{stats.completed}</span>
-        </div>
-      </div>
-
-      {/* Prominent Action: Scan QR */}
-      <button
-        onClick={onOpenScanner}
-        className="w-full py-4 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-base flex items-center justify-center gap-3 shadow-md active:scale-[0.99] transition-all cursor-pointer"
-      >
-        <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center">
-          <QrCode className="w-5 h-5" />
-        </div>
-        <span>Scan Customer QR Pass</span>
-      </button>
-
-      {/* Manual Booking ID Lookup */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-        <form onSubmit={handleManualSearch} className="space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <label className="font-semibold text-slate-700">Manual Booking Lookup</label>
-            <span className="text-slate-400 text-[11px]">If QR pass is unreadable</span>
+            <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
+              <span className="text-slate-500 font-medium">Assigned:</span>
+              <strong className="text-blue-700 font-semibold">Bay 1 (Express)</strong>
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-500 font-medium">Shift:</span>
+              <span className="bg-slate-200 text-slate-700 px-2 py-0.5 rounded text-[10px] font-bold">Shift A</span>
+            </div>
           </div>
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={manualIdInput}
-              onChange={(e) => setManualIdInput(e.target.value)}
-              placeholder="e.g. FS-20260913-4821"
-              className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-xs font-mono-nums font-semibold uppercase text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white"
-            />
-            <Button size="sm" type="submit">Verify</Button>
-          </div>
-
-          {searchError && (
-            <p className="text-xs text-red-600 flex items-center gap-1 mt-1">
-              <AlertCircle className="w-3.5 h-3.5" />
-              <span>{searchError}</span>
-            </p>
-          )}
-        </form>
-      </div>
-
-      {/* Queue */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs uppercase font-bold tracking-wider text-slate-600">
-            Vehicles Expected in Bay ({arrivingBookings.length})
-          </h3>
-          <span className="text-xs text-slate-500 font-mono-nums">Bay 1</span>
-        </div>
-
-        <div className="space-y-2">
-          {arrivingBookings.map(b => (
-            <div
-              key={b.id}
-              onClick={() => onOpenFueling(b)}
-              className="bg-white p-3.5 rounded-xl border border-slate-200 hover:border-blue-500 shadow-xs cursor-pointer flex items-center justify-between gap-3 group transition-all"
+          {/* Navigation Links */}
+          <nav className="space-y-1">
+            <div className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-slate-400">Forecourt Actions</div>
+            <button
+              onClick={onOpenScanner}
+              className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-xs hover:bg-blue-700 transition-all cursor-pointer"
             >
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs font-mono-nums">
-                  {b.fuelType === 'petrol' ? 'MS' : b.fuelType === 'diesel' ? 'HSD' : 'XP'}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-900 font-mono-nums uppercase">{b.vehicleNumber}</span>
-                    <StatusBadge status={b.bookingStatus} size="sm" />
-                  </div>
-                  <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
-                    <span>{b.customerName}</span>
-                    <span>·</span>
-                    <span className="font-mono-nums text-slate-700 font-medium">{b.timeSlot}</span>
-                  </div>
-                </div>
-              </div>
+              <QrCode className="w-4 h-4" />
+              <span>Launch QR Scanner</span>
+            </button>
 
-              <div className="text-right">
-                <div className="text-xs font-bold text-slate-900 font-mono-nums">₹{b.estimatedAmount}</div>
-                <span className="text-[11px] text-blue-700 font-semibold flex items-center gap-0.5 justify-end mt-0.5 group-hover:translate-x-0.5 transition-transform">
-                  Process <ChevronRight className="w-3 h-3" />
+            <div className="pt-3 space-y-1">
+              <button className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700">
+                <span>Active Queue</span>
+                <span className="ml-auto bg-blue-200 text-blue-900 text-[10px] font-bold px-1.5 py-0.2 rounded-full">
+                  {arrivingBookings.length}
                 </span>
-              </div>
+              </button>
+              <button className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100">
+                <span>Completed Shift</span>
+                <span className="ml-auto text-slate-400 text-xs font-mono-nums">{stats.completed}</span>
+              </button>
             </div>
-          ))}
+          </nav>
         </div>
-      </div>
 
-      {/* Completed Today Feed */}
-      <div className="space-y-2 pt-3 border-t border-slate-200">
-        <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">
-          Recently Completed ({completedBookings.length})
-        </h3>
-        <div className="space-y-1.5">
-          {completedBookings.slice(0, 3).map(b => (
-            <div key={b.id} className="p-2.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between text-xs shadow-2xs">
+        <div className="pt-4 border-t border-slate-200 text-xs text-slate-500">
+          <div className="flex items-center justify-between">
+            <span>Terminal Status</span>
+            <span className="text-emerald-700 font-bold flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Online
+            </span>
+          </div>
+          <div className="text-[11px] text-slate-400 mt-1">Dispenser Meter Sync Active</div>
+        </div>
+      </aside>
+
+      {/* Main Forecourt Area (Expands naturally across desktop) */}
+      <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full space-y-6 pb-28 lg:pb-12">
+        {/* Mobile Forecourt Header (Visible only on < 1024px) */}
+        <div className="lg:hidden bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-200">
+              RB
+            </div>
+            <div>
               <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <div>
-                  <span className="font-mono-nums text-slate-900 font-bold uppercase">{b.vehicleNumber}</span>
-                  <span className="text-slate-400 text-[10px] ml-2">{b.completedAt || 'Today'}</span>
+                <h2 className="text-sm font-bold text-slate-900">Ramesh Babu</h2>
+                <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              </div>
+              <p className="text-xs text-slate-500">HP Fuel Station · Bay 1 Express</p>
+            </div>
+          </div>
+          <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md font-semibold border border-slate-200">
+            Shift A
+          </span>
+        </div>
+
+        {/* Desktop Top Title */}
+        <div className="hidden lg:flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Today's Forecourt Service Terminal</h1>
+            <p className="text-sm text-slate-500 mt-0.5">Live queue dispatcher, vehicle slot verification, and dispenser completion</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Button size="md" onClick={onOpenScanner} leftIcon={<QrCode className="w-4 h-4" />}>
+              Scan Customer QR Pass
+            </Button>
+          </div>
+        </div>
+
+        {/* 4 KPI Metric Cards */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] uppercase font-bold text-slate-400 block">Total Bookings Today</span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 font-mono-nums mt-1 block">{stats.total}</span>
+            <span className="text-xs text-slate-500 mt-1 block">Scheduled for Bay 1</span>
+          </div>
+
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] uppercase font-bold text-amber-600 block">Arriving at Bay</span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-amber-600 font-mono-nums mt-1 block">{stats.arriving}</span>
+            <span className="text-xs text-amber-700 font-medium mt-1 block">Next within 15 mins</span>
+          </div>
+
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] uppercase font-bold text-blue-600 block">Upcoming Slots</span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-blue-600 font-mono-nums mt-1 block">{stats.upcoming}</span>
+            <span className="text-xs text-slate-500 mt-1 block">Evening peak reservations</span>
+          </div>
+
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <span className="text-[11px] uppercase font-bold text-emerald-600 block">Completed</span>
+            <span className="text-2xl sm:text-3xl font-extrabold text-emerald-600 font-mono-nums mt-1 block">{stats.completed}</span>
+            <span className="text-xs text-emerald-700 font-medium mt-1 block">Avg 5.8 mins turnaround</span>
+          </div>
+        </div>
+
+        {/* Action Row on Desktop: Left Scanner Card, Right Manual Lookup */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Large Scanner Trigger Card */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col justify-between">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200 inline-block mb-2">
+                Primary Action
+              </span>
+              <h3 className="text-lg font-bold text-slate-900">Arrived Vehicle Pass Verification</h3>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md">
+                Point camera at customer's digital boarding pass to validate time window, fuel allocation, and authorize nozzle.
+              </p>
+            </div>
+
+            <div className="pt-4">
+              <button
+                onClick={onOpenScanner}
+                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-3 shadow-sm active:scale-[0.99] transition-all cursor-pointer"
+              >
+                <QrCode className="w-5 h-5" />
+                <span>Launch Camera Scanner</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Manual Lookup Card */}
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col justify-between space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Manual Booking Lookup</h3>
+              <p className="text-xs text-slate-500 mt-0.5">Use if customer screen is cracked or camera cannot focus</p>
+            </div>
+
+            <form onSubmit={handleManualSearch} className="space-y-3">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={manualIdInput}
+                  onChange={(e) => setManualIdInput(e.target.value)}
+                  placeholder="e.g. FS-20260913-4821"
+                  className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono-nums font-bold uppercase text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white"
+                />
+                <Button size="md" type="submit">Verify Pass</Button>
+              </div>
+
+              {searchError && (
+                <p className="text-xs text-red-600 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{searchError}</span>
+                </p>
+              )}
+            </form>
+          </div>
+        </div>
+
+        {/* Live Arriving Vehicles Queue (Desktop Table / Mobile Cards) */}
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Vehicles Expected in Bay 1 ({arrivingBookings.length})</h2>
+              <p className="text-xs text-slate-500">Reserved express dispenser priority lane</p>
+            </div>
+            <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
+              Live Forecourt Sync
+            </span>
+          </div>
+
+          {/* Desktop Table for Queue */}
+          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase font-bold tracking-wider text-[11px]">
+                  <th className="py-3.5 px-5">Vehicle Number</th>
+                  <th className="py-3.5 px-5">Customer</th>
+                  <th className="py-3.5 px-5">Time Slot</th>
+                  <th className="py-3.5 px-5">Product</th>
+                  <th className="py-3.5 px-5">Prepaid Amount</th>
+                  <th className="py-3.5 px-5">Status</th>
+                  <th className="py-3.5 px-5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {arrivingBookings.map((b) => (
+                  <tr
+                    key={b.id}
+                    onClick={() => onOpenFueling(b)}
+                    className="hover:bg-slate-50/80 cursor-pointer transition-colors group"
+                  >
+                    <td className="py-3.5 px-5 font-mono-nums">
+                      <span className="text-sm font-bold text-slate-900 uppercase block group-hover:text-blue-600 transition-colors">
+                        {b.vehicleNumber}
+                      </span>
+                      <span className="text-[11px] text-slate-400">{b.id}</span>
+                    </td>
+                    <td className="py-3.5 px-5 font-medium text-slate-700">
+                      {b.customerName}
+                    </td>
+                    <td className="py-3.5 px-5 font-mono-nums font-semibold text-blue-700">
+                      {b.timeSlot}
+                    </td>
+                    <td className="py-3.5 px-5">
+                      <span className="capitalize font-bold text-slate-800 block">{b.fuelType}</span>
+                      <span className="text-[11px] text-slate-400 font-mono-nums">~{b.estimatedLitres} L</span>
+                    </td>
+                    <td className="py-3.5 px-5 font-mono-nums font-bold text-slate-900 text-sm">
+                      ₹{b.estimatedAmount}
+                    </td>
+                    <td className="py-3.5 px-5">
+                      <StatusBadge status={b.bookingStatus} size="sm" />
+                    </td>
+                    <td className="py-3.5 px-5 text-right">
+                      <Button size="sm" rightIcon={<ChevronRight className="w-3.5 h-3.5" />}>
+                        Start Fueling
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Cards for Queue (< 768px) */}
+          <div className="md:hidden space-y-2.5">
+            {arrivingBookings.map((b) => (
+              <div
+                key={b.id}
+                onClick={() => onOpenFueling(b)}
+                className="bg-white p-4 rounded-xl border border-slate-200 hover:border-blue-500 shadow-xs cursor-pointer flex items-center justify-between gap-3 group transition-all"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs font-mono-nums">
+                    {b.fuelType === 'petrol' ? 'MS' : b.fuelType === 'diesel' ? 'HSD' : 'XP'}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-900 font-mono-nums uppercase">{b.vehicleNumber}</span>
+                      <StatusBadge status={b.bookingStatus} size="sm" />
+                    </div>
+                    <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                      <span>{b.customerName}</span>
+                      <span>·</span>
+                      <span className="font-mono-nums text-slate-700 font-medium">{b.timeSlot}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <div className="text-xs font-bold text-slate-900 font-mono-nums">₹{b.estimatedAmount}</div>
+                  <span className="text-[11px] text-blue-700 font-bold flex items-center gap-0.5 justify-end mt-0.5">
+                    Start <ChevronRight className="w-3 h-3" />
+                  </span>
                 </div>
               </div>
-              <div className="text-right font-mono-nums">
-                <span className="font-bold text-slate-900">₹{b.actualAmount || b.estimatedAmount}</span>
-                {b.refundAmount && b.refundAmount > 0 && (
-                  <span className="text-[10px] text-emerald-700 block">₹{b.refundAmount} ref</span>
-                )}
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      </div>
+
+        {/* Recently Completed Feed */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">
+              Completed Fueling Visits ({completedBookings.length})
+            </h3>
+            <span className="text-xs text-slate-400">Shift Log</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {completedBookings.slice(0, 6).map((b) => (
+              <div key={b.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div>
+                    <span className="font-mono-nums text-slate-900 font-bold uppercase block">{b.vehicleNumber}</span>
+                    <span className="text-slate-400 text-[10px]">{b.completedAt || 'Today'} · {b.fuelType}</span>
+                  </div>
+                </div>
+                <div className="text-right font-mono-nums">
+                  <span className="font-bold text-slate-900 block">₹{b.actualAmount || b.estimatedAmount}</span>
+                  {b.refundAmount && b.refundAmount > 0 && (
+                    <span className="text-[10px] text-emerald-700 font-semibold block">₹{b.refundAmount} ref</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </main>
     </div>
   );
 };

@@ -96,48 +96,53 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-28 max-w-xl mx-auto px-4 pt-5">
+    <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-28 md:pb-12 space-y-8">
       {/* Top Stepper Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
         <button
           onClick={() => {
             if (step === 'payment') setStep('review');
             else if (step === 'review') setStep('fuel');
             else onBack();
           }}
-          className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer"
+          className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer flex items-center gap-2 text-xs font-semibold self-start sm:self-auto"
         >
           <ArrowLeft className="w-4 h-4" />
+          <span>Back</span>
         </button>
 
         {/* Clean Step Dots */}
-        <div className="flex items-center gap-2 text-xs">
-          <div className={`flex items-center gap-1.5 font-semibold ${step === 'fuel' ? 'text-blue-700' : 'text-slate-500'}`}>
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${step === 'fuel' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+        <div className="flex items-center gap-3 sm:gap-6 text-xs font-semibold overflow-x-auto">
+          <div className={`flex items-center gap-2 ${step === 'fuel' ? 'text-blue-700 font-bold' : 'text-slate-500'}`}>
+            <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${step === 'fuel' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600'}`}>
               1
             </span>
-            <span>Fuel & Amount</span>
+            <span className="whitespace-nowrap">Fuel & Amount</span>
           </div>
           <span className="text-slate-300">/</span>
-          <div className={`flex items-center gap-1.5 font-semibold ${step === 'review' ? 'text-blue-700' : 'text-slate-500'}`}>
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${step === 'review' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+          <div className={`flex items-center gap-2 ${step === 'review' ? 'text-blue-700 font-bold' : 'text-slate-500'}`}>
+            <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${step === 'review' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600'}`}>
               2
             </span>
-            <span>Review</span>
+            <span className="whitespace-nowrap">Review Summary</span>
           </div>
           <span className="text-slate-300">/</span>
-          <div className={`flex items-center gap-1.5 font-semibold ${step === 'payment' ? 'text-blue-700' : 'text-slate-500'}`}>
-            <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] ${step === 'payment' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+          <div className={`flex items-center gap-2 ${step === 'payment' ? 'text-blue-700 font-bold' : 'text-slate-500'}`}>
+            <span className={`w-6 h-6 rounded-full flex items-center justify-center text-xs ${step === 'payment' ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-100 text-slate-600'}`}>
               3
             </span>
-            <span>Checkout</span>
+            <span className="whitespace-nowrap">Checkout & Pay</span>
           </div>
         </div>
 
-        <div className="w-8" />
+        <div className="hidden sm:block w-16" />
       </div>
 
-      {/* STEP 1: FUEL & AMOUNT */}
+      {/* 2-Column Responsive Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left Column (8/12): Main Step Content */}
+        <div className="lg:col-span-8 space-y-6">
+          {/* STEP 1: FUEL & AMOUNT */}
       {step === 'fuel' && (
         <div className="space-y-5">
           {/* Station Summary Bar */}
@@ -502,6 +507,73 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           )}
         </div>
       )}
+    </div>
+
+        {/* Right Column (4/12 on desktop): Sticky Order Summary */}
+        <div className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+            <div className="border-b border-slate-100 pb-3">
+              <span className="text-[10px] uppercase font-bold text-blue-700 tracking-wider block">Order Breakdown</span>
+              <h3 className="text-base font-bold text-slate-900">Reservation Summary</h3>
+            </div>
+
+            {/* Station */}
+            <div className="flex items-start gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-100">
+              <div className="w-10 h-10 rounded-lg bg-blue-600 text-white font-bold flex items-center justify-center shrink-0 text-xs">
+                {pump.brand.slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <h4 className="text-xs font-bold text-slate-900 truncate">{pump.name}</h4>
+                <p className="text-[11px] text-slate-500 truncate">{pump.area}</p>
+              </div>
+            </div>
+
+            {/* Details */}
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Date & Slot</span>
+                <strong className="text-slate-900 font-semibold">{initialDate} · {initialSlot}</strong>
+              </div>
+
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Fuel & Rate</span>
+                <strong className="text-slate-900 font-semibold capitalize">{selectedFuel} (₹{fuelRate}/L)</strong>
+              </div>
+
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Estimated Volume</span>
+                <strong className="text-blue-700 font-bold font-mono-nums">{estimatedLitres} Litres</strong>
+              </div>
+
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Vehicle No.</span>
+                <strong className="text-slate-900 font-mono-nums uppercase">{vehicleNumber || '—'}</strong>
+              </div>
+            </div>
+
+            {/* Price lines */}
+            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Fuel Value</span>
+                <span className="font-mono-nums font-semibold">₹{estimatedAmount}.00</span>
+              </div>
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Express Lane Fee</span>
+                <span className="font-mono-nums font-semibold">₹{convenienceFee}.00</span>
+              </div>
+              <div className="border-t border-slate-200 pt-2 flex items-center justify-between text-sm font-bold text-slate-900">
+                <span>Total Payable</span>
+                <span className="text-blue-700 font-mono-nums text-base">₹{totalAmount}.00</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-slate-500 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+              <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>100% automated refund on unspent balance.</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
