@@ -103,6 +103,7 @@ export interface NotificationItem {
   timestamp: string;
   read: boolean;
   type: 'booking' | 'payment' | 'system' | 'alert';
+  bookingId?: string;
 }
 
 export interface SettlementRecord {

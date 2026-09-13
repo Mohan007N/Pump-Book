@@ -226,6 +226,27 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
               />
             </div>
 
+            {/* Tank Capacity & Range Estimate */}
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700">Estimated Tank Fill & Range</span>
+                <span className="font-bold text-blue-700 font-mono-nums">
+                  ~{Math.round(estimatedLitres * 14.5)} km range added
+                </span>
+              </div>
+              <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                <div
+                  className="bg-blue-600 h-full rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.round((estimatedLitres / 45) * 100))}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-[10px] text-slate-400 font-mono-nums">
+                <span>0 L</span>
+                <span>{estimatedLitres} L (~{Math.round((estimatedLitres / 45) * 100)}% of 45L tank)</span>
+                <span>Full Tank</span>
+              </div>
+            </div>
+
             <div className="flex items-start gap-2.5 text-xs text-slate-500 bg-slate-50 p-3 rounded-lg border border-slate-100">
               <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
               <p>
@@ -239,7 +260,33 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             <h4 className="text-xs uppercase font-bold tracking-wider text-slate-600">3. Vehicle & Contact</h4>
             
             <div>
-              <label className="text-xs text-slate-600 font-medium block mb-1">Vehicle Registration Number</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs text-slate-600 font-medium">Vehicle Registration Number</label>
+                <span className="text-[10px] text-slate-400 font-medium">Saved vehicles:</span>
+              </div>
+
+              {/* Saved Vehicle Quick Selectors */}
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {[
+                  { num: 'TN 09 BX 4589', name: 'Creta SX' },
+                  { num: 'TN 02 CF 1204', name: 'City ZX' },
+                  { num: 'TN 10 AB 9002', name: 'Nexon EV' },
+                ].map(v => (
+                  <button
+                    key={v.num}
+                    type="button"
+                    onClick={() => setVehicleNumber(v.num)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono-nums font-semibold border transition-all cursor-pointer ${
+                      vehicleNumber === v.num
+                        ? 'bg-blue-50 text-blue-700 border-blue-600 shadow-2xs'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {v.num} ({v.name})
+                  </button>
+                ))}
+              </div>
+
               <input
                 type="text"
                 value={vehicleNumber}

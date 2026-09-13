@@ -18,6 +18,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onChangeLocation,
 }) => {
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [selectedFilter, setSelectedFilter] = React.useState<'all' | 'open' | 'petrol' | 'diesel' | 'premium' | 'ev'>('all');
   const [pumps, setPumps] = React.useState<PumpStation[]>([]);
   const [activeBooking, setActiveBooking] = React.useState<Booking | null>(null);
 
@@ -41,11 +42,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return 'Good evening';
   };
 
-  const filteredPumps = pumps.filter(p =>
-    p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    p.area.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    p.brand.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredPumps = pumps.filter(p => {
+    const matchesSearch =
+      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.area.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      p.brand.toLowerCase().includes(searchQuery.toLowerCase());
+    
+    if (!matchesSearch) return false;
+    if (selectedFilter === 'open') return p.isOpen;
+    if (selectedFilter === 'petrol') return p.fuels.includes('petrol');
+    if (selectedFilter === 'diesel') return p.fuels.includes('diesel');
+    if (selectedFilter === 'ev') return p.amenities?.some(a => a.toLowerCase().includes('ev'));
+    return true;
+  });
 
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12 space-y-8">
@@ -178,18 +187,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       )}
 
       {/* Nearby Stations Section Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2">
-        <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Nearby Partner Fuel Stations</h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Reserved express dispenser bays with zero forecourt queue waiting</p>
+      <div className="space-y-4 pt-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Nearby Partner Fuel Stations</h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Reserved express dispenser bays with zero forecourt queue waiting</p>
+          </div>
+          <button
+            onClick={() => onNavigate('/customer/pumps')}
+            className="text-xs sm:text-sm font-semibold text-blue-700 hover:text-blue-900 flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+          >
+            <span>View All Stations</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          onClick={() => onNavigate('/customer/pumps')}
-          className="text-xs sm:text-sm font-semibold text-blue-700 hover:text-blue-900 flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-        >
-          <span>View All Stations</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
+
+        {/* Interactive Quick Filter Chips */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+          {[
+            { id: 'all', label: 'All Stations' },
+            { id: 'open', label: '⚡ Open Now' },
+            { id: 'petrol', label: 'Petrol (MS)' },
+            { id: 'diesel', label: 'Diesel (HSD)' },
+            { id: 'premium', label: 'XP95 / Speed' },
+            { id: 'ev', label: 'EV Fast Charging' },
+          ].map(filter => (
+            <button
+              key={filter.id}
+              onClick={() => setSelectedFilter(filter.id as any)}
+              className={`px-3 py-1.5 rounded-lg font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+                selectedFilter === filter.id
+                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {filter.label}
+            </button>
+          ))}
+          <span className="text-slate-400 font-mono-nums text-[11px] ml-auto shrink-0 pl-2">
+            Showing {filteredPumps.length} stations
+          </span>
+        </div>
       </div>
 
       {/* Responsive Station Cards Grid (1 col mobile, 2 col tablet, 3 col desktop, 4 col wide desktop) */}
