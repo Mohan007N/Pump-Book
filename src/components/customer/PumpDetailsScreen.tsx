@@ -317,7 +317,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             {/* Desktop CTA Button */}
             <Button
               size="lg"
-              className="w-full"
+              className="w-full font-bold shadow-sm"
               onClick={() =>
                 onProceedToBooking({
                   pump,
@@ -328,7 +328,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               }
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              Continue to Fuel & Payment
+              Proceed to Fast Checkout
             </Button>
           </div>
         </div>
@@ -356,7 +356,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               })
             }
           >
-            Continue
+            Checkout
           </Button>
         </div>
       </div>
