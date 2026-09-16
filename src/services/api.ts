@@ -2,25 +2,147 @@ import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, 
 
 const API_BASE = '/api';
 
+// Token management
+let accessToken: string | null = localStorage.getItem('fuelslot_access_token');
+let refreshToken: string | null = localStorage.getItem('fuelslot_refresh_token');
+
+function setTokens(access: string, refresh: string) {
+  accessToken = access;
+  refreshToken = refresh;
+  localStorage.setItem('fuelslot_access_token', access);
+  localStorage.setItem('fuelslot_refresh_token', refresh);
+}
+
+function clearTokens() {
+  accessToken = null;
+  refreshToken = null;
+  localStorage.removeItem('fuelslot_access_token');
+  localStorage.removeItem('fuelslot_refresh_token');
+  localStorage.removeItem('fuelslot_user');
+}
+
+function authHeaders(): HeadersInit {
+  const headers: HeadersInit = { 'Content-Type': 'application/json' };
+  if (accessToken) {
+    headers['Authorization'] = `Bearer ${accessToken}`;
+  }
+  return headers;
+}
+
+async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const res = await fetch(url, {
+    ...options,
+    headers: { ...authHeaders(), ...(options.headers || {}) },
+  });
+
+  // If 401, try to refresh the token
+  if (res.status === 401 && refreshToken) {
+    try {
+      const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (refreshRes.ok) {
+        const data = await refreshRes.json();
+        setTokens(data.accessToken, data.refreshToken);
+        // Retry original request with new token
+        return fetch(url, {
+          ...options,
+          headers: { ...authHeaders(), ...(options.headers || {}) },
+        });
+      }
+    } catch {
+      // Refresh failed, clear tokens
+    }
+    clearTokens();
+  }
+  return res;
+}
+
 export const api = {
-  // PUMPS
+  // ─── AUTH ──────────────────────────────────────────────────
+  async register(data: { name: string; email: string; phone: string; password: string; role?: string }) {
+    const res = await fetch(`${API_BASE}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Registration failed');
+    }
+    const result = await res.json();
+    setTokens(result.accessToken, result.refreshToken);
+    localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
+    return result;
+  },
+
+  async login(data: { email: string; password: string }) {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Login failed');
+    }
+    const result = await res.json();
+    setTokens(result.accessToken, result.refreshToken);
+    localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
+    return result;
+  },
+
+  async demoLogin(role: string = 'customer') {
+    const res = await fetch(`${API_BASE}/auth/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role }),
+    });
+    if (!res.ok) throw new Error('Demo login failed');
+    const result = await res.json();
+    setTokens(result.accessToken, result.refreshToken);
+    localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
+    return result;
+  },
+
+  async getProfile() {
+    const res = await authFetch(`${API_BASE}/auth/me`);
+    if (!res.ok) throw new Error('Failed to fetch profile');
+    return res.json();
+  },
+
+  logout() {
+    clearTokens();
+  },
+
+  isAuthenticated(): boolean {
+    return !!accessToken;
+  },
+
+  getStoredUser() {
+    const stored = localStorage.getItem('fuelslot_user');
+    return stored ? JSON.parse(stored) : null;
+  },
+
+  // ─── PUMPS ─────────────────────────────────────────────────
   async getPumps(status?: string): Promise<PumpStation[]> {
     const url = status ? `${API_BASE}/pumps?status=${encodeURIComponent(status)}` : `${API_BASE}/pumps`;
-    const res = await fetch(url);
+    const res = await authFetch(url);
     if (!res.ok) throw new Error(`Failed to fetch pumps: ${res.statusText}`);
     return res.json();
   },
 
   async getPumpById(id: string): Promise<PumpStation> {
-    const res = await fetch(`${API_BASE}/pumps/${encodeURIComponent(id)}`);
+    const res = await authFetch(`${API_BASE}/pumps/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error(`Failed to fetch pump: ${res.statusText}`);
     return res.json();
   },
 
   async registerPump(data: Partial<PumpStation>): Promise<PumpStation> {
-    const res = await fetch(`${API_BASE}/pumps`, {
+    const res = await authFetch(`${API_BASE}/pumps`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     if (!res.ok) throw new Error(`Failed to register pump: ${res.statusText}`);
@@ -28,24 +150,34 @@ export const api = {
   },
 
   async updatePumpStatus(id: string, status: 'APPROVED' | 'REJECTED'): Promise<PumpStation> {
-    const res = await fetch(`${API_BASE}/pumps/${encodeURIComponent(id)}/status`, {
+    const res = await authFetch(`${API_BASE}/pumps/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
     });
     if (!res.ok) throw new Error(`Failed to update pump status: ${res.statusText}`);
     return res.json();
   },
 
-  // BOOKINGS
+  async searchPumps(filters: { brand?: string; fuelType?: string; isOpen?: boolean; city?: string }): Promise<PumpStation[]> {
+    const params = new URLSearchParams();
+    if (filters.brand) params.set('brand', filters.brand);
+    if (filters.fuelType) params.set('fuelType', filters.fuelType);
+    if (filters.isOpen !== undefined) params.set('isOpen', String(filters.isOpen));
+    if (filters.city) params.set('city', filters.city);
+    const res = await authFetch(`${API_BASE}/pumps/search?${params}`);
+    if (!res.ok) throw new Error('Failed to search pumps');
+    return res.json();
+  },
+
+  // ─── BOOKINGS ──────────────────────────────────────────────
   async getBookings(): Promise<Booking[]> {
-    const res = await fetch(`${API_BASE}/bookings`);
+    const res = await authFetch(`${API_BASE}/bookings`);
     if (!res.ok) throw new Error(`Failed to fetch bookings: ${res.statusText}`);
     return res.json();
   },
 
   async getBookingById(id: string): Promise<Booking> {
-    const res = await fetch(`${API_BASE}/bookings/${encodeURIComponent(id)}`);
+    const res = await authFetch(`${API_BASE}/bookings/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error(`Failed to fetch booking: ${res.statusText}`);
     return res.json();
   },
@@ -61,12 +193,14 @@ export const api = {
     vehicleNumber?: string;
     paymentMethod?: 'UPI' | 'CARD' | 'WALLET';
   }): Promise<Booking> {
-    const res = await fetch(`${API_BASE}/bookings`, {
+    const res = await authFetch(`${API_BASE}/bookings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    if (!res.ok) throw new Error(`Failed to create booking: ${res.statusText}`);
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Failed to create booking');
+    }
     return res.json();
   },
 
@@ -76,18 +210,16 @@ export const api = {
     message: string;
     booking?: Booking;
   }> {
-    const res = await fetch(`${API_BASE}/bookings/verify`, {
+    const res = await authFetch(`${API_BASE}/bookings/verify`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ qrText, currentStationId }),
     });
     return res.json();
   },
 
   async updateBookingStatus(id: string, status: BookingStatus): Promise<Booking> {
-    const res = await fetch(`${API_BASE}/bookings/${encodeURIComponent(id)}/status`, {
+    const res = await authFetch(`${API_BASE}/bookings/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
     });
     if (!res.ok) throw new Error(`Failed to update booking status: ${res.statusText}`);
@@ -95,26 +227,46 @@ export const api = {
   },
 
   async completeFueling(id: string, actualAmount: number, attendantName?: string): Promise<Booking> {
-    const res = await fetch(`${API_BASE}/bookings/${encodeURIComponent(id)}/complete`, {
+    const res = await authFetch(`${API_BASE}/bookings/${encodeURIComponent(id)}/complete`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actualAmount, attendantName }),
     });
     if (!res.ok) throw new Error(`Failed to complete fueling: ${res.statusText}`);
     return res.json();
   },
 
-  // STAFF
+  async cancelBooking(id: string): Promise<Booking> {
+    const res = await authFetch(`${API_BASE}/bookings/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error(`Failed to cancel booking: ${res.statusText}`);
+    return res.json();
+  },
+
+  async getForecourQueue(pumpId: string): Promise<Booking[]> {
+    const res = await authFetch(`${API_BASE}/bookings/queue/${encodeURIComponent(pumpId)}`);
+    if (!res.ok) throw new Error('Failed to fetch queue');
+    return res.json();
+  },
+
+  // ─── SLOTS ─────────────────────────────────────────────────
+  async getAvailableSlots(pumpId: string, date?: string) {
+    const params = date ? `?date=${encodeURIComponent(date)}` : '';
+    const res = await authFetch(`${API_BASE}/slots/${encodeURIComponent(pumpId)}${params}`);
+    if (!res.ok) throw new Error('Failed to fetch slots');
+    return res.json();
+  },
+
+  // ─── STAFF ─────────────────────────────────────────────────
   async getStaff(): Promise<StaffMember[]> {
-    const res = await fetch(`${API_BASE}/staff`);
+    const res = await authFetch(`${API_BASE}/staff`);
     if (!res.ok) throw new Error(`Failed to fetch staff: ${res.statusText}`);
     return res.json();
   },
 
   async addStaff(staff: Omit<StaffMember, 'id'>): Promise<StaffMember> {
-    const res = await fetch(`${API_BASE}/staff`, {
+    const res = await authFetch(`${API_BASE}/staff`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(staff),
     });
     if (!res.ok) throw new Error(`Failed to add staff: ${res.statusText}`);
@@ -122,35 +274,61 @@ export const api = {
   },
 
   async removeStaff(id: string): Promise<void> {
-    const res = await fetch(`${API_BASE}/staff/${encodeURIComponent(id)}`, {
+    const res = await authFetch(`${API_BASE}/staff/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     if (!res.ok) throw new Error(`Failed to remove staff: ${res.statusText}`);
   },
 
-  // SETTLEMENTS
+  // ─── SETTLEMENTS ──────────────────────────────────────────
   async getSettlements(): Promise<SettlementRecord[]> {
-    const res = await fetch(`${API_BASE}/settlements`);
+    const res = await authFetch(`${API_BASE}/settlements`);
     if (!res.ok) throw new Error(`Failed to fetch settlements: ${res.statusText}`);
     return res.json();
   },
 
-  // NOTIFICATIONS
+  // ─── NOTIFICATIONS ────────────────────────────────────────
   async getNotifications(): Promise<NotificationItem[]> {
-    const res = await fetch(`${API_BASE}/notifications`);
+    const res = await authFetch(`${API_BASE}/notifications`);
     if (!res.ok) throw new Error(`Failed to fetch notifications: ${res.statusText}`);
     return res.json();
   },
 
   async markNotificationRead(id: string): Promise<void> {
-    await fetch(`${API_BASE}/notifications/${encodeURIComponent(id)}/read`, {
+    await authFetch(`${API_BASE}/notifications/${encodeURIComponent(id)}/read`, {
       method: 'PATCH',
     });
   },
 
   async markAllNotificationsRead(): Promise<void> {
-    await fetch(`${API_BASE}/notifications/read-all`, {
+    await authFetch(`${API_BASE}/notifications/read-all`, {
       method: 'POST',
     });
+  },
+
+  async getUnreadNotificationCount(): Promise<number> {
+    const res = await authFetch(`${API_BASE}/notifications/unread-count`);
+    if (!res.ok) return 0;
+    const data = await res.json();
+    return data.count;
+  },
+
+  // ─── ADMIN ─────────────────────────────────────────────────
+  async getAdminMetrics() {
+    const res = await authFetch(`${API_BASE}/admin/metrics`);
+    if (!res.ok) throw new Error('Failed to fetch admin metrics');
+    return res.json();
+  },
+
+  async getPendingPumps(): Promise<PumpStation[]> {
+    const res = await authFetch(`${API_BASE}/admin/pumps/pending`);
+    if (!res.ok) throw new Error('Failed to fetch pending pumps');
+    return res.json();
+  },
+
+  // ─── HEALTH ────────────────────────────────────────────────
+  async getHealth() {
+    const res = await fetch(`${API_BASE}/health`);
+    return res.json();
   },
 };
