@@ -1,5 +1,6 @@
 import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus } from '../types';
 import { INITIAL_PUMPS, INITIAL_BOOKINGS, INITIAL_STAFF, INITIAL_NOTIFICATIONS, INITIAL_SETTLEMENTS } from './mockData';
+import { api } from './api';
 
 const KEYS = {
   PUMPS: 'fuelslot_pumps_v1',
@@ -21,6 +22,46 @@ function notifyListeners() {
       console.error('Listener callback error', e);
     }
   });
+}
+
+// Background sync with Express Backend
+let isHydrated = false;
+async function hydrateFromBackend() {
+  try {
+    const [pumps, bookings, staff, settlements, notifications] = await Promise.allSettled([
+      api.getPumps(),
+      api.getBookings(),
+      api.getStaff(),
+      api.getSettlements(),
+      api.getNotifications(),
+    ]);
+
+    if (pumps.status === 'fulfilled' && Array.isArray(pumps.value) && pumps.value.length > 0) {
+      localStorage.setItem(KEYS.PUMPS, JSON.stringify(pumps.value));
+    }
+    if (bookings.status === 'fulfilled' && Array.isArray(bookings.value) && bookings.value.length > 0) {
+      localStorage.setItem(KEYS.BOOKINGS, JSON.stringify(bookings.value));
+    }
+    if (staff.status === 'fulfilled' && Array.isArray(staff.value) && staff.value.length > 0) {
+      localStorage.setItem(KEYS.STAFF, JSON.stringify(staff.value));
+    }
+    if (settlements.status === 'fulfilled' && Array.isArray(settlements.value) && settlements.value.length > 0) {
+      localStorage.setItem(KEYS.SETTLEMENTS, JSON.stringify(settlements.value));
+    }
+    if (notifications.status === 'fulfilled' && Array.isArray(notifications.value) && notifications.value.length > 0) {
+      localStorage.setItem(KEYS.NOTIFICATIONS, JSON.stringify(notifications.value));
+    }
+
+    isHydrated = true;
+    notifyListeners();
+  } catch (err) {
+    console.warn('[Storage] Backend not reachable yet, operating in local-first mode', err);
+  }
+}
+
+// Kick off hydration immediately
+if (typeof window !== 'undefined') {
+  hydrateFromBackend();
 }
 
 export const storageService = {
@@ -54,17 +95,29 @@ export const storageService = {
     notifyListeners();
   },
 
-  approvePump(pumpId: string) {
+  async approvePump(pumpId: string) {
     const pumps = this.getPumps().map(p => p.id === pumpId ? { ...p, approvalStatus: 'APPROVED' as const } : p);
     this.savePumps(pumps);
+
+    try {
+      await api.updatePumpStatus(pumpId, 'APPROVED');
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
   },
 
-  rejectPump(pumpId: string) {
+  async rejectPump(pumpId: string) {
     const pumps = this.getPumps().map(p => p.id === pumpId ? { ...p, approvalStatus: 'REJECTED' as const } : p);
     this.savePumps(pumps);
+
+    try {
+      await api.updatePumpStatus(pumpId, 'REJECTED');
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
   },
 
-  registerNewPump(newPump: Partial<PumpStation>) {
+  async registerNewPump(newPump: Partial<PumpStation>) {
     const pumps = this.getPumps();
     const created: PumpStation = {
       id: `pump-${Date.now()}`,
@@ -94,6 +147,13 @@ export const storageService = {
     };
     pumps.unshift(created);
     this.savePumps(pumps);
+
+    try {
+      await api.registerPump(created);
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
+
     return created;
   },
 
@@ -154,7 +214,7 @@ export const storageService = {
       paymentMethod: params.paymentMethod,
       paymentStatus: 'PAID',
       bookingStatus: 'CONFIRMED',
-      qrPayload: `FUELSLOT:${id}|${params.pump.name}|${params.fuelType.toUpperCase()}|${params.estimatedAmount}|CONFIRMED`,
+      qrPayload: `FUELSLOT-PASS:${id}:${params.pump.id}:${params.date}:${params.timeSlot}:${params.vehicleNumber || 'TN 09 BX 4589'}`,
       createdAt: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
       timeline: [
         { status: 'Booked', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), completed: true, description: 'Slot reserved on FuelSlot' },
@@ -169,7 +229,7 @@ export const storageService = {
     bookings.unshift(newBooking);
     localStorage.setItem(KEYS.BOOKINGS, JSON.stringify(bookings));
     
-    // Also push a notification
+    // Also push notification
     this.addNotification({
       title: `Booking Confirmed: ${id}`,
       message: `Your slot at ${params.pump.name} for ${params.timeSlot} is reserved.`,
@@ -177,15 +237,28 @@ export const storageService = {
     });
 
     notifyListeners();
+
+    // Sync with backend asynchronously
+    api.createBooking({
+      pump: params.pump,
+      date: params.date,
+      timeSlot: params.timeSlot,
+      fuelType: params.fuelType,
+      estimatedAmount: params.estimatedAmount,
+      customerName: params.customerName,
+      customerPhone: params.customerPhone,
+      vehicleNumber: params.vehicleNumber,
+      paymentMethod: params.paymentMethod,
+    }).catch(e => console.warn('Backend booking sync error', e));
+
     return newBooking;
   },
 
-  updateBookingStatus(id: string, status: BookingStatus) {
+  async updateBookingStatus(id: string, status: BookingStatus) {
     const bookings = this.getBookings();
     const idx = bookings.findIndex(b => b.id.toLowerCase() === id.trim().toLowerCase());
     if (idx !== -1) {
       bookings[idx].bookingStatus = status;
-      // Update timeline
       if (status === 'ARRIVING') {
         const item = bookings[idx].timeline.find(t => t.status === 'Awaiting Arrival' || t.status === 'Arriving at Station');
         if (item) {
@@ -202,10 +275,16 @@ export const storageService = {
       }
       localStorage.setItem(KEYS.BOOKINGS, JSON.stringify(bookings));
       notifyListeners();
+
+      try {
+        await api.updateBookingStatus(id, status);
+      } catch (e) {
+        console.warn('API sync error', e);
+      }
     }
   },
 
-  completeFueling(id: string, actualAmount: number, attendantName = 'Ramesh Babu (Bay 1)') {
+  async completeFueling(id: string, actualAmount: number, attendantName = 'Ramesh Babu (Bay 1)') {
     const bookings = this.getBookings();
     const idx = bookings.findIndex(b => b.id.toLowerCase() === id.trim().toLowerCase());
     if (idx === -1) return null;
@@ -245,6 +324,13 @@ export const storageService = {
     });
 
     notifyListeners();
+
+    try {
+      await api.completeFueling(id, actualAmount, attendantName);
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
+
     return b;
   },
 
@@ -262,6 +348,8 @@ export const storageService = {
         type: 'alert',
       });
       notifyListeners();
+
+      api.updateBookingStatus(id, 'CANCELLED').catch(e => console.warn('API sync error', e));
     }
   },
 
@@ -289,7 +377,7 @@ export const storageService = {
     }
   },
 
-  addStaffMember(staff: Omit<StaffMember, 'id'>) {
+  async addStaffMember(staff: Omit<StaffMember, 'id'>) {
     const list = this.getStaff();
     const created: StaffMember = {
       ...staff,
@@ -298,13 +386,26 @@ export const storageService = {
     list.push(created);
     localStorage.setItem(KEYS.STAFF, JSON.stringify(list));
     notifyListeners();
+
+    try {
+      await api.addStaff(staff);
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
+
     return created;
   },
 
-  removeStaffMember(id: string) {
+  async removeStaffMember(id: string) {
     const list = this.getStaff().filter(s => s.id !== id);
     localStorage.setItem(KEYS.STAFF, JSON.stringify(list));
     notifyListeners();
+
+    try {
+      await api.removeStaff(id);
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
   },
 
   // NOTIFICATIONS
@@ -333,10 +434,16 @@ export const storageService = {
     notifyListeners();
   },
 
-  markAllNotificationsRead() {
+  async markAllNotificationsRead() {
     const list = this.getNotifications().map(n => ({ ...n, read: true }));
     localStorage.setItem(KEYS.NOTIFICATIONS, JSON.stringify(list));
     notifyListeners();
+
+    try {
+      await api.markAllNotificationsRead();
+    } catch (e) {
+      console.warn('API sync error', e);
+    }
   },
 
   // SETTLEMENTS

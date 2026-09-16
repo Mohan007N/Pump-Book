@@ -13,10 +13,10 @@
 * **Live Fuel Rate Ticker**: Real-time prices for Petrol (MS), Diesel (HSD), and XP95 Premium.
 * **Partner Petrol Stations & Radar Map**: Interactive forecourt radar map and filterable station list with distance and ratings.
 * **Time Slot Selection**: Grouped slots across Morning, Afternoon, and Evening with real-time capacity badges.
-* **3-Step Express Booking**:
-  1. *Fuel & Amount Selection* (₹500, ₹1000, ₹1500, or custom value with live litre estimation).
-  2. *Review Summary* with express bay fee & vehicle details.
-  3. *Payment Simulation* (UPI: PhonePe, GPay, Paytm; Cards; Wallets) with success celebration and error retry handling.
+* **Unified Fast Checkout**:
+  - Direct single-page executive reservation with pre-filled slot window and dedicated express bay.
+  - One-click fuel & preset value chips (₹500, ₹1000, ₹1500, ₹2000, ₹2500) with live litre conversion.
+  - 1-click saved vehicle selector and instant payment authorization (UPI, Card, Wallets).
 * **Digital QR Boarding Pass**:
   - Distinctive boarding pass UI with side perforations, security watermark, and high-DPI 2D matrix QR token (`FS-20260913-4821`).
   - Single-tap directions, calendar reminder, and print/PDF support.
@@ -51,20 +51,26 @@
 
 ## 🛠️ Technology Stack
 
-* **Framework**: [React 18](https://react.dev/) + [Vite](https://vite.dev/)
+### Frontend
+* **Framework**: [React 19](https://react.dev/) + [Vite](https://vite.dev/)
 * **Language**: [TypeScript](https://www.typescriptlang.org/)
 * **Styling**: Modern CSS design tokens + [Tailwind CSS v4](https://tailwindcss.com/)
 * **Typography**: Plus Jakarta Sans & JetBrains Mono (for numeric readings & rates)
 * **Icons**: [Lucide React](https://lucide.dev/)
 * **Delight**: [Canvas Confetti](https://www.npmjs.com/package/canvas-confetti)
-* **Storage**: Reactive local persistence engine with cross-role state synchronization
+
+### Backend & Database
+* **Runtime & Framework**: [Node.js](https://nodejs.org/) (v22+) + [Express](https://expressjs.com/)
+* **Database**: Embedded [SQLite](https://nodejs.org/api/sqlite.html) (`node:sqlite` high-performance engine)
+* **API Architecture**: RESTful API (`/api/pumps`, `/api/bookings`, `/api/staff`, `/api/settlements`, `/api/notifications`)
+* **Dev Server Proxy**: Automatic Vite `/api` proxy forwarding to backend port 5000
 
 ---
 
 ## 📦 Getting Started
 
 ### Prerequisites
-* Node.js v18+ (tested on v22.17.0)
+* Node.js v20+ (tested on v22.17.0)
 * npm v9+
 
 ### Installation
@@ -76,7 +82,10 @@ cd Pump-Book
 # Install dependencies
 npm install
 
-# Start development server
+# Start backend server (Port 5000)
+npm run server
+
+# In another terminal, start frontend dev server (Port 5173)
 npm run dev
 ```
 
