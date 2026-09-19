@@ -2,7 +2,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { scryptSync, randomBytes } from 'node:crypto';
 import { createLogger } from '../utils/logger';
-import { generateId } from '../utils/helpers';
 
 const log = createLogger('Seeder');
 

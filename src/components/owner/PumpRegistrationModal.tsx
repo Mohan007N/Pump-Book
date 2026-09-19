@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Check, Building2, User, MapPin, Clock, Fuel, CreditCard, FileText, CheckCircle2, ChevronRight, ArrowLeft } from 'lucide-react';
+import { X, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { FuelType } from '../../types';
 import { storageService } from '../../services/storage';
 import { Button } from '../common/Button';

@@ -65,6 +65,10 @@ if (typeof window !== 'undefined') {
 }
 
 export const storageService = {
+  isHydrated(): boolean {
+    return isHydrated;
+  },
+
   subscribe(callback: Listener) {
     listeners.add(callback);
     return () => {

@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Fuel,
   ArrowRight,
-  ShieldCheck,
   Clock,
   Zap,
   QrCode,
@@ -10,12 +9,9 @@ import {
   ChevronRight,
   CheckCircle2,
   MapPin,
-  Sparkles,
   Users,
   Building2,
   Shield,
-  CreditCard,
-  RotateCcw,
 } from 'lucide-react';
 import { Button } from '../common/Button';
 
@@ -35,7 +31,6 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
   onRegisterPump,
 }) => {
   const [activeArea, setActiveArea] = React.useState('Anna Nagar, Chennai');
-  const [selectedBrand, setSelectedBrand] = React.useState<string>('All');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col justify-between selection:bg-blue-600 selection:text-white">

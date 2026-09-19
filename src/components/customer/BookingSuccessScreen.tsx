@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, ArrowRight, Navigation, Calendar, Zap } from 'lucide-react';
+import { Check, ArrowRight, Navigation, Calendar } from 'lucide-react';
 import { Booking } from '../../types';
 import { QRCodeTicket } from '../common/QRCodeTicket';
 import { Button } from '../common/Button';
@@ -24,22 +24,17 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
         <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto shadow-xs">
           <Check className="w-7 h-7" />
         </div>
-        <span className="text-xs uppercase font-bold tracking-wider text-emerald-700 block">
-          Reservation Confirmed
-        </span>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-          Express Bay 1 Reserved
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-          Your priority forecourt slot is confirmed. Present your boarding pass QR code upon arrival at the pump dispenser bay.
+        <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Express Bay Reserved!</h1>
+        <p className="text-xs sm:text-sm text-slate-500">
+          Your slot at <strong className="text-slate-800">{booking.pumpName}</strong> is confirmed.
         </p>
       </div>
 
-      {/* Digital Boarding Pass */}
+      {/* Boarding Pass Ticket */}
       <QRCodeTicket booking={booking} />
 
-      {/* Action Buttons */}
-      <div className="space-y-3 pt-2">
+      {/* Quick Action Buttons */}
+      <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
           <button
             onClick={() => {
@@ -70,6 +65,16 @@ export const BookingSuccessScreen: React.FC<BookingSuccessScreenProps> = ({
           className="font-bold py-3.5 shadow-sm"
         >
           View Booking Details & Digital Receipt
+        </Button>
+
+        <Button
+          fullWidth
+          size="md"
+          variant="outline"
+          onClick={onGoHome}
+          className="font-semibold"
+        >
+          Return to Home
         </Button>
 
         {onSwitchToAttendant && (

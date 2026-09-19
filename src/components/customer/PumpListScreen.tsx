@@ -1,8 +1,9 @@
 import React from 'react';
-import { Search, MapPin, Star, Map, List, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Radio } from 'lucide-react';
 import { PumpStation, FuelType } from '../../types';
 import { storageService } from '../../services/storage';
 import { Button } from '../common/Button';
+import { PumpRadarMap } from './PumpRadarMap';
 
 interface PumpListScreenProps {
   onBack: () => void;
@@ -13,19 +14,20 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   onBack,
   onSelectPump,
 }) => {
-  const [pumps, setPumps] = React.useState<PumpStation[]>([]);
+  const [pumps, setPumps] = React.useState<PumpStation[]>(() =>
+    storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED')
+  );
   const [search, setSearch] = React.useState('');
-  const [viewMode, setViewMode] = React.useState<'list' | 'map'>('list');
+  const [viewMode, setViewMode] = React.useState<'list' | 'radar'>('list');
   const [selectedBrand, setSelectedBrand] = React.useState<string>('ALL');
   const [selectedFuel, setSelectedFuel] = React.useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = React.useState(false);
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
-  const [activeMapPumpId, setActiveMapPumpId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    const list = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
-    setPumps(list);
-    if (list.length > 0) setActiveMapPumpId(list[0].id);
+    return storageService.subscribe(() => {
+      setPumps(storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED'));
+    });
   }, []);
 
   const filteredPumps = pumps
@@ -44,8 +46,6 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
       if (sortBy === 'rating') return b.rating - a.rating;
       return b.availableSlotsCount - a.availableSlotsCount;
     });
-
-  const activeMapPump = pumps.find(p => p.id === activeMapPumpId) || pumps[0];
 
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12 space-y-6">
@@ -76,18 +76,18 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
             }`}
           >
             <List className="w-3.5 h-3.5" />
-            <span>List View</span>
+            <span>Card Grid</span>
           </button>
           <button
-            onClick={() => setViewMode('map')}
+            onClick={() => setViewMode('radar')}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
-              viewMode === 'map'
+              viewMode === 'radar'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Map className="w-3.5 h-3.5" />
-            <span>Map View</span>
+            <Radio className="w-3.5 h-3.5" />
+            <span>Forecourt Radar</span>
           </button>
         </div>
       </div>
@@ -159,152 +159,17 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
         </div>
       </div>
 
-      {/* Map View (Split-Screen on Desktop) */}
-      {viewMode === 'map' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left 7/12: Interactive Map Graphic */}
-          <div className="lg:col-span-7 relative w-full h-[400px] lg:h-[520px] rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden shadow-xs flex items-center justify-center">
-            {/* Street Map Simulation Graphic */}
-            <svg className="absolute inset-0 w-full h-full" xmlns="http://www.w3.org/2000/svg">
-              <rect width="100%" height="100%" fill="#F8FAFC" />
-              <path d="M0 120 Q 200 90, 450 180 T 900 220" stroke="#CBD5E1" strokeWidth="16" fill="none" />
-              <path d="M260 0 Q 280 200, 240 550" stroke="#CBD5E1" strokeWidth="14" fill="none" />
-              <path d="M120 400 L 700 60" stroke="#E2E8F0" strokeWidth="10" fill="none" />
-              <circle cx="280" cy="200" r="140" stroke="#93C5FD" strokeWidth="1" strokeDasharray="4 4" fill="none" opacity="0.5" />
-              <circle cx="280" cy="200" r="240" stroke="#93C5FD" strokeWidth="1" strokeDasharray="4 4" fill="none" opacity="0.3" />
-            </svg>
-
-            {/* Current User Location Pin */}
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10">
-              <div className="w-5 h-5 rounded-full bg-blue-600 border-3 border-white shadow-md animate-pulse" />
-              <span className="text-[11px] font-bold text-slate-800 bg-white px-2.5 py-1 rounded-md shadow-xs border border-slate-200 mt-1.5">
-                Your GPS (Anna Nagar)
-              </span>
-            </div>
-
-            {/* Station Map Pins */}
-            {filteredPumps.map((pump, i) => {
-              const offsets = [
-                { top: '30%', left: '32%' },
-                { top: '65%', left: '70%' },
-                { top: '35%', left: '74%' },
-                { top: '78%', left: '28%' },
-                { top: '48%', left: '20%' },
-              ];
-              const pos = offsets[i % offsets.length];
-              const isSelected = activeMapPumpId === pump.id;
-
-              return (
-                <button
-                  key={pump.id}
-                  onClick={() => setActiveMapPumpId(pump.id)}
-                  style={{ top: pos.top, left: pos.left }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer transition-all z-20 ${
-                    isSelected ? 'scale-115 z-30' : 'hover:scale-105 opacity-90'
-                  }`}
-                >
-                  <div
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold shadow-md flex items-center gap-1.5 border ${
-                      isSelected
-                        ? 'bg-blue-600 text-white border-blue-700 ring-2 ring-blue-300'
-                        : 'bg-white text-slate-800 border-slate-200 hover:border-blue-400'
-                    }`}
-                  >
-                    <span>{pump.brand}</span>
-                    <span className="text-[10px] opacity-80">· ₹{pump.prices.petrol}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Right 5/12: Station Details Card in Map View */}
-          <div className="lg:col-span-5 space-y-4">
-            {activeMapPump && (
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                <div className="flex items-start gap-4">
-                  <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0 relative flex items-center justify-center font-bold text-slate-700 text-base">
-                    <span>{activeMapPump.brand.slice(0, 2).toUpperCase()}</span>
-                    {activeMapPump.imageUrl && (
-                      <img
-                        src={activeMapPump.imageUrl}
-                        alt={activeMapPump.name}
-                        className="absolute inset-0 w-full h-full object-cover"
-                        onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
-                        }}
-                      />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 inline-block mb-1">
-                      {activeMapPump.brand}
-                    </span>
-                    <h3 className="text-base font-bold text-slate-900">{activeMapPump.name}</h3>
-                    <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{activeMapPump.address}</span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 p-3 rounded-xl border border-slate-100">
-                  <div>
-                    <span className="text-[10px] uppercase font-semibold text-slate-400 block">Rating</span>
-                    <strong className="text-xs font-bold text-amber-600 flex items-center justify-center gap-1 mt-0.5">
-                      <Star className="w-3 h-3 fill-amber-500" />
-                      {activeMapPump.rating}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-semibold text-slate-400 block">Distance</span>
-                    <strong className="text-xs font-bold text-slate-800 font-mono-nums mt-0.5 block">{activeMapPump.distanceKm} km</strong>
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-semibold text-slate-400 block">Slots Today</span>
-                    <strong className="text-xs font-bold text-emerald-700 font-mono-nums mt-0.5 block">{activeMapPump.availableSlotsCount} bays</strong>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <div className="font-mono-nums">
-                    <span className="text-[10px] uppercase text-slate-400 font-semibold block">Petrol Price</span>
-                    <strong className="text-base font-extrabold text-slate-900">₹{activeMapPump.prices.petrol} / L</strong>
-                  </div>
-                  <Button
-                    size="md"
-                    onClick={() => onSelectPump(activeMapPump.id)}
-                    rightIcon={<ArrowRight className="w-4 h-4" />}
-                  >
-                    Select Station
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {/* Other Stations List in Map Mode */}
-            <div className="space-y-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block">Other Stations Nearby</span>
-              <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                {filteredPumps.filter(p => p.id !== activeMapPumpId).map(p => (
-                  <div
-                    key={p.id}
-                    onClick={() => setActiveMapPumpId(p.id)}
-                    className="p-3 bg-white hover:bg-slate-50 rounded-xl border border-slate-200 cursor-pointer flex items-center justify-between transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <h4 className="text-xs font-bold text-slate-900 truncate">{p.name}</h4>
-                      <span className="text-[11px] text-slate-500">{p.distanceKm} km · {p.availableSlotsCount} slots</span>
-                    </div>
-                    <span className="text-xs font-bold text-blue-700 font-mono-nums">₹{p.prices.petrol}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* Radar Map View vs Card Grid */}
+      {viewMode === 'radar' ? (
+        <PumpRadarMap
+          pumps={filteredPumps}
+          selectedPumpId={filteredPumps[0]?.id}
+          onSelectPump={onSelectPump}
+          onProceedToBooking={(pump) => onSelectPump(pump.id)}
+          currentLocation="Chennai"
+        />
       ) : (
-        /* List View (Responsive 3-Column Grid on Desktop) */
+        /* List View */
         <div>
           {filteredPumps.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-4">

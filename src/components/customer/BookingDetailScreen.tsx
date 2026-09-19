@@ -10,13 +10,9 @@ import {
   Phone,
   Copy,
   Check,
-  Clock,
-  Sparkles,
   ShieldCheck,
   CreditCard,
   Building2,
-  Car,
-  Fuel,
 } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';

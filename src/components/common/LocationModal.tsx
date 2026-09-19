@@ -1,6 +1,5 @@
 import React from 'react';
 import { X, MapPin, Navigation, Check } from 'lucide-react';
-import { Button } from './Button';
 
 interface LocationModalProps {
   isOpen: boolean;

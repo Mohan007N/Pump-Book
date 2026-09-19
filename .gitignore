@@ -13,6 +13,8 @@ dist-ssr
 *.local
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
 
 # Editor directories and files

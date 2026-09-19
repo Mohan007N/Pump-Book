@@ -20,6 +20,11 @@ export const slotRepository = {
    * Auto-creates slot rows if they don't exist yet.
    */
   getForPumpDate(pumpId: string, date: string): SlotRow[] {
+    const pumpExists = getDb().prepare('SELECT id FROM pumps WHERE id = ?').get(pumpId);
+    if (!pumpExists) {
+      return [];
+    }
+
     let rows = getDb().prepare(
       'SELECT * FROM slots WHERE pumpId = ? AND date = ? ORDER BY timeWindow ASC'
     ).all(pumpId, date) as SlotRow[];
@@ -35,6 +40,9 @@ export const slotRepository = {
   },
 
   generateSlots(pumpId: string, date: string, capacity: number = 4): void {
+    const pumpExists = getDb().prepare('SELECT id FROM pumps WHERE id = ?').get(pumpId);
+    if (!pumpExists) return;
+
     const windows = generateSlotWindows(6, 22);
     const insert = getDb().prepare(`
       INSERT OR IGNORE INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)

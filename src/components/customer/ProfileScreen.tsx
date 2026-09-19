@@ -2,19 +2,13 @@ import React from 'react';
 import {
   Car,
   Award,
-  ChevronRight,
   Fuel,
   Clock,
-  Shield,
   Wallet,
   Plus,
   Trash2,
   CheckCircle2,
   CreditCard,
-  Building2,
-  Bell,
-  ArrowRight,
-  Zap,
 } from 'lucide-react';
 import { Button } from '../common/Button';
 

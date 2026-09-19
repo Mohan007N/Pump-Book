@@ -1,9 +1,8 @@
 // server/modules/bookings/booking.service.ts
 import { bookingRepository } from '../../database/repositories/booking.repository';
 import { slotRepository } from '../../database/repositories/slot.repository';
-import { notificationRepository } from '../../database/repositories/notification.repository';
 import { NotFoundError, ConflictError, ValidationError } from '../../utils/errors';
-import { generateBookingId, generateId, formatDateTime } from '../../utils/helpers';
+import { generateBookingId, formatDateTime } from '../../utils/helpers';
 import { eventBus } from '../../events/eventBus';
 import { createLogger } from '../../utils/logger';
 

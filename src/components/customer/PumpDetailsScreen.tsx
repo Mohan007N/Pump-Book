@@ -1,7 +1,9 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, Share2, Star, MapPin, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Share2, Star, MapPin, Check, Radio } from 'lucide-react';
 import { PumpStation, FuelType, TimeSlot, SlotGroup } from '../../types';
 import { Button } from '../common/Button';
+import { api } from '../../services/api';
+import { wsClient } from '../../services/websocket';
 
 interface PumpDetailsScreenProps {
   pump: PumpStation;
@@ -14,46 +16,91 @@ interface PumpDetailsScreenProps {
   }) => void;
 }
 
+const FALLBACK_SLOTS: TimeSlot[] = [
+  // Morning
+  { id: 's1', pumpId: '', time: '08:00 AM – 08:15 AM', group: 'morning', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
+  { id: 's2', pumpId: '', time: '08:15 AM – 08:30 AM', group: 'morning', status: 'ALMOST_FULL', capacity: 3, bookedCount: 2, durationMin: 15 },
+  { id: 's3', pumpId: '', time: '08:30 AM – 08:45 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+  { id: 's4', pumpId: '', time: '08:45 AM – 09:00 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
+  { id: 's4b', pumpId: '', time: '09:00 AM – 09:15 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+  
+  // Afternoon
+  { id: 's5', pumpId: '', time: '01:00 PM – 01:15 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+  { id: 's6', pumpId: '', time: '01:15 PM – 01:30 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
+  { id: 's7', pumpId: '', time: '02:00 PM – 02:15 PM', group: 'afternoon', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
+  { id: 's8', pumpId: '', time: '03:30 PM – 03:45 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+
+  // Evening
+  { id: 's9', pumpId: '', time: '06:00 PM – 06:15 PM', group: 'evening', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
+  { id: 's10', pumpId: '', time: '06:30 PM – 06:45 PM', group: 'evening', status: 'ALMOST_FULL', capacity: 3, bookedCount: 2, durationMin: 15 },
+  { id: 's11', pumpId: '', time: '07:00 PM – 07:15 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
+  { id: 's12', pumpId: '', time: '07:30 PM – 07:45 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
+  { id: 's13', pumpId: '', time: '08:00 PM – 08:15 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+  { id: 's14', pumpId: '', time: '08:30 PM – 08:45 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+];
+
 export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   pump,
   onBack,
   onProceedToBooking,
 }) => {
   const dates = [
-    { label: 'Today', dateStr: '13 Sep 2026', day: 'Sun' },
-    { label: 'Tomorrow', dateStr: '14 Sep 2026', day: 'Mon' },
-    { label: '15 Sep', dateStr: '15 Sep 2026', day: 'Tue' },
-    { label: '16 Sep', dateStr: '16 Sep 2026', day: 'Wed' },
+    { label: 'Today', dateStr: '19 Sep 2026', day: 'Sat' },
+    { label: 'Tomorrow', dateStr: '20 Sep 2026', day: 'Sun' },
+    { label: '21 Sep', dateStr: '21 Sep 2026', day: 'Mon' },
+    { label: '22 Sep', dateStr: '22 Sep 2026', day: 'Tue' },
   ];
 
   const [selectedDateIndex, setSelectedDateIndex] = React.useState(0);
   const [selectedFuel, setSelectedFuel] = React.useState<FuelType>('petrol');
   const [selectedSlotTime, setSelectedSlotTime] = React.useState<string>('07:30 PM – 07:45 PM');
+  const [slotsList, setSlotsList] = React.useState<TimeSlot[]>(FALLBACK_SLOTS);
+  const [liveSyncCount, setLiveSyncCount] = React.useState(0);
 
-  const slots: TimeSlot[] = [
-    // Morning
-    { id: 's1', pumpId: pump.id, time: '08:00 AM – 08:15 AM', group: 'morning', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
-    { id: 's2', pumpId: pump.id, time: '08:15 AM – 08:30 AM', group: 'morning', status: 'ALMOST_FULL', capacity: 3, bookedCount: 2, durationMin: 15 },
-    { id: 's3', pumpId: pump.id, time: '08:30 AM – 08:45 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-    { id: 's4', pumpId: pump.id, time: '08:45 AM – 09:00 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-    
-    // Afternoon
-    { id: 's5', pumpId: pump.id, time: '01:00 PM – 01:15 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-    { id: 's6', pumpId: pump.id, time: '01:15 PM – 01:30 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-    { id: 's7', pumpId: pump.id, time: '02:00 PM – 02:15 PM', group: 'afternoon', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
-    { id: 's8', pumpId: pump.id, time: '03:30 PM – 03:45 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+  const selectedDate = dates[selectedDateIndex].dateStr;
 
-    // Evening
-    { id: 's9', pumpId: pump.id, time: '06:00 PM – 06:15 PM', group: 'evening', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
-    { id: 's10', pumpId: pump.id, time: '06:30 PM – 06:45 PM', group: 'evening', status: 'ALMOST_FULL', capacity: 3, bookedCount: 2, durationMin: 15 },
-    { id: 's11', pumpId: pump.id, time: '07:00 PM – 07:15 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-    { id: 's12', pumpId: pump.id, time: '07:30 PM – 07:45 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-    { id: 's13', pumpId: pump.id, time: '08:00 PM – 08:15 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-    { id: 's14', pumpId: pump.id, time: '08:30 PM – 08:45 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-  ];
+  // Load dynamic slots from backend API with fallback
+  React.useEffect(() => {
+    let isMounted = true;
+    const loadSlots = async () => {
+      try {
+        const data = await api.getAvailableSlots(pump.id, selectedDate);
+        if (isMounted && Array.isArray(data) && data.length > 0) {
+          const mapped: TimeSlot[] = data.map((d: any) => ({
+            id: d.id,
+            pumpId: d.pumpId,
+            time: d.timeWindow,
+            group: d.slotGroup as SlotGroup,
+            status: d.status,
+            capacity: d.capacity,
+            bookedCount: d.bookedCount,
+            durationMin: 15,
+          }));
+          setSlotsList(mapped);
+        }
+      } catch {
+        // Keep fallback
+      }
+    };
+
+    loadSlots();
+
+    // Subscribe to WebSocket live updates for this station
+    const unsub = wsClient.subscribe(`slots:${pump.id}`, () => {
+      setLiveSyncCount(c => c + 1);
+      loadSlots();
+    });
+
+    return () => {
+      isMounted = false;
+      unsub();
+    };
+  }, [pump.id, selectedDate]);
 
   const renderSlotGroup = (groupName: string, groupKey: SlotGroup) => {
-    const groupSlots = slots.filter(s => s.group === groupKey);
+    const groupSlots = slotsList.filter(s => s.group === groupKey);
+    if (groupSlots.length === 0) return null;
+
     return (
       <div className="space-y-2">
         <h4 className="text-xs uppercase font-bold tracking-wider text-slate-500">{groupName}</h4>
@@ -61,14 +108,15 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
           {groupSlots.map(slot => {
             const isSelected = selectedSlotTime === slot.time;
             const isBooked = slot.status === 'BOOKED' || slot.status === 'BLOCKED';
-            const isAlmostFull = slot.status === 'ALMOST_FULL';
+            const isAlmostFull = slot.status === 'ALMOST_FULL' || (slot.capacity - slot.bookedCount === 1);
+            const remaining = Math.max(0, slot.capacity - slot.bookedCount);
 
             return (
               <button
                 key={slot.id}
                 disabled={isBooked}
                 onClick={() => setSelectedSlotTime(slot.time)}
-                className={`touch-target p-3 rounded-lg text-left border transition-all cursor-pointer flex flex-col justify-between ${
+                className={`touch-target p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
                   isSelected
                     ? 'bg-blue-50 border-blue-600 text-blue-900 ring-1 ring-blue-600 shadow-xs'
                     : isBooked
@@ -82,8 +130,8 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                   <span className="text-xs font-bold font-mono-nums">{slot.time.split(' – ')[0]}</span>
                   {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                 </div>
-                <div className="flex items-center justify-between w-full mt-1 text-[11px]">
-                  <span className="text-slate-500">15 min window</span>
+                <div className="flex items-center justify-between w-full mt-1.5 text-[11px]">
+                  <span className="text-slate-500 font-mono-nums">{remaining}/{slot.capacity} left</span>
                   <span
                     className={`font-semibold ${
                       isBooked
@@ -93,7 +141,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                         : 'text-emerald-600'
                     }`}
                   >
-                    {isBooked ? 'Booked' : isAlmostFull ? '1 Bay Left' : 'Available'}
+                    {isBooked ? 'Full' : isAlmostFull ? '⚡ 1 Left' : 'Available'}
                   </span>
                 </div>
               </button>
@@ -116,17 +164,24 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
           <span>Back to All Stations</span>
         </button>
 
-        <button
-          onClick={() => {
-            if (navigator.share) {
-              navigator.share({ title: pump.name, text: pump.address, url: window.location.href });
-            }
-          }}
-          className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
-        >
-          <Share2 className="w-4 h-4" />
-          <span className="hidden sm:inline">Share Station</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {liveSyncCount > 0 && (
+            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-200 flex items-center gap-1 animate-pulse">
+              <Radio className="w-3 h-3" /> Live Slot Sync
+            </span>
+          )}
+          <button
+            onClick={() => {
+              if (navigator.share) {
+                navigator.share({ title: pump.name, text: pump.address, url: window.location.href });
+              }
+            }}
+            className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-xs cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
+          >
+            <Share2 className="w-4 h-4" />
+            <span className="hidden sm:inline">Share Station</span>
+          </button>
+        </div>
       </div>
 
       {/* Desktop 2-Column Responsive Layout */}
@@ -156,7 +211,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                       {pump.brand} Authorized
                     </span>
                     <span className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      Open Now
+                      Express Bay Active
                     </span>
                   </div>
                   <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1.5">{pump.name}</h1>
@@ -217,7 +272,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                   }`}
                 >
                   <span className="text-xs font-semibold text-slate-500 block">{f.name}</span>
-                  <span className="text-xl font-extrabold font-mono-nums text-slate-900 mt-1 block">₹{f.price}</span>
+                  <span className="text-xl font-extrabold font-mono-nums text-slate-900 mt-1 block">₹{f.price.toFixed(2)}</span>
                   <span className="text-[11px] text-slate-400">per litre</span>
                 </button>
               ))}
@@ -253,7 +308,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Step 3: Choose 15-Minute Service Slot</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Reserve dedicated express forecourt bay for {dates[selectedDateIndex].dateStr}</p>
+                <p className="text-xs text-slate-500 mt-0.5">Reserve dedicated express forecourt bay for {selectedDate}</p>
               </div>
               <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
                 {pump.availableSlotsCount} slots available
@@ -289,7 +344,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Date</span>
-                <strong className="text-slate-900 font-semibold">{dates[selectedDateIndex].dateStr}</strong>
+                <strong className="text-slate-900 font-semibold">{selectedDate}</strong>
               </div>
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
@@ -299,7 +354,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Fuel Selected</span>
-                <strong className="text-slate-900 font-semibold capitalize">{selectedFuel} (₹{pump.prices[selectedFuel]}/L)</strong>
+                <strong className="text-slate-900 font-semibold capitalize">{selectedFuel} (₹{pump.prices[selectedFuel].toFixed(2)}/L)</strong>
               </div>
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
@@ -321,7 +376,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               onClick={() =>
                 onProceedToBooking({
                   pump,
-                  selectedDate: dates[selectedDateIndex].dateStr,
+                  selectedDate,
                   selectedSlot: selectedSlotTime,
                   selectedFuel,
                 })
@@ -341,7 +396,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             <span className="text-[10px] uppercase font-semibold text-slate-500 block">Selected Slot</span>
             <div className="text-sm font-bold text-slate-900 font-mono-nums">{selectedSlotTime}</div>
             <div className="text-xs text-slate-600 capitalize">
-              {dates[selectedDateIndex].dateStr} · {selectedFuel}
+              {selectedDate} · {selectedFuel}
             </div>
           </div>
 
@@ -350,7 +405,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             onClick={() =>
               onProceedToBooking({
                 pump,
-                selectedDate: dates[selectedDateIndex].dateStr,
+                selectedDate,
                 selectedSlot: selectedSlotTime,
                 selectedFuel,
               })

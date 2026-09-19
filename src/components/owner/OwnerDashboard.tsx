@@ -10,6 +10,8 @@ import {
   Lock,
   Unlock,
   Building2,
+  Fuel,
+  Radio,
 } from 'lucide-react';
 import { Booking, PumpStation, StaffMember, SettlementRecord } from '../../types';
 import { storageService } from '../../services/storage';
@@ -17,27 +19,30 @@ import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 
 export const OwnerDashboard: React.FC = () => {
-  const [activeTab, setActiveTab] = React.useState<'overview' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = React.useState<'overview' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [pumps, setPumps] = React.useState<PumpStation[]>([]);
   const [staff, setStaff] = React.useState<StaffMember[]>([]);
   const [settlements, setSettlements] = React.useState<SettlementRecord[]>([]);
 
   // Slot management state
-  const [selectedSlotDate, setSelectedSlotDate] = React.useState('13 Sep 2026');
+  const [selectedSlotDate, setSelectedSlotDate] = React.useState('19 Sep 2026');
   const [slotDuration, setSlotDuration] = React.useState<10 | 15 | 20 | 30>(15);
-  const [slotCapacity, setSlotCapacity] = React.useState(3);
+  const [slotCapacity, setSlotCapacity] = React.useState(4);
   const [customSlots, setCustomSlots] = React.useState([
-    { id: 'sl-1', time: '08:00 AM – 08:15 AM', status: 'AVAILABLE', capacity: 3, booked: 1 },
-    { id: 'sl-2', time: '08:15 AM – 08:30 AM', status: 'BOOKED', capacity: 3, booked: 3 },
-    { id: 'sl-3', time: '08:30 AM – 08:45 AM', status: 'AVAILABLE', capacity: 3, booked: 2 },
-    { id: 'sl-4', time: '08:45 AM – 09:00 AM', status: 'BLOCKED', capacity: 3, booked: 0 },
-    { id: 'sl-5', time: '09:00 AM – 09:15 AM', status: 'AVAILABLE', capacity: 3, booked: 0 },
-    { id: 'sl-6', time: '09:15 AM – 09:30 AM', status: 'AVAILABLE', capacity: 3, booked: 1 },
-    { id: 'sl-7', time: '09:30 AM – 09:45 AM', status: 'AVAILABLE', capacity: 3, booked: 0 },
-    { id: 'sl-8', time: '07:30 PM – 07:45 PM', status: 'BOOKED', capacity: 3, booked: 3 },
-    { id: 'sl-9', time: '07:45 PM – 08:00 PM', status: 'AVAILABLE', capacity: 3, booked: 1 },
+    { id: 'sl-1', time: '08:00 AM – 08:15 AM', status: 'AVAILABLE', capacity: 4, booked: 1 },
+    { id: 'sl-2', time: '08:15 AM – 08:30 AM', status: 'BOOKED', capacity: 4, booked: 4 },
+    { id: 'sl-3', time: '08:30 AM – 08:45 AM', status: 'AVAILABLE', capacity: 4, booked: 2 },
+    { id: 'sl-4', time: '08:45 AM – 09:00 AM', status: 'BLOCKED', capacity: 4, booked: 0 },
+    { id: 'sl-5', time: '09:00 AM – 09:15 AM', status: 'AVAILABLE', capacity: 4, booked: 0 },
+    { id: 'sl-6', time: '09:15 AM – 09:30 AM', status: 'AVAILABLE', capacity: 4, booked: 1 },
+    { id: 'sl-7', time: '09:30 AM – 09:45 AM', status: 'AVAILABLE', capacity: 4, booked: 0 },
+    { id: 'sl-8', time: '07:30 PM – 07:45 PM', status: 'BOOKED', capacity: 4, booked: 4 },
+    { id: 'sl-9', time: '07:45 PM – 08:00 PM', status: 'AVAILABLE', capacity: 4, booked: 1 },
   ]);
+
+  // Live Dispenser Bay simulation state
+  const [bayFlowRate] = React.useState<number>(18.5); // L/min
 
   // New staff modal
   const [showAddStaff, setShowAddStaff] = React.useState(false);
@@ -65,6 +70,7 @@ export const OwnerDashboard: React.FC = () => {
   const totalRevenue = bookings.reduce((sum, b) => sum + (b.actualAmount || b.estimatedAmount), 0);
   const completedCount = bookings.filter(b => b.bookingStatus === 'COMPLETED').length;
   const pendingCount = bookings.filter(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING').length;
+  const activeFuelingBooking = bookings.find(b => b.bookingStatus === 'FUELING' || b.bookingStatus === 'ARRIVING') || bookings[0];
 
   const toggleSlotBlock = (id: string) => {
     setCustomSlots(slots =>
@@ -116,6 +122,7 @@ export const OwnerDashboard: React.FC = () => {
           <nav className="space-y-1">
             {[
               { id: 'overview', label: 'Overview & KPIs', icon: <LayoutDashboard className="w-4 h-4" /> },
+              { id: 'bays', label: 'Live Forecourt Bays', icon: <Fuel className="w-4 h-4" /> },
               { id: 'slots', label: 'Slot Capacity', icon: <Clock className="w-4 h-4" /> },
               { id: 'staff', label: 'Forecourt Staff', icon: <Users className="w-4 h-4" /> },
               { id: 'earnings', label: 'Daily Settlements', icon: <DollarSign className="w-4 h-4" /> },
@@ -126,7 +133,7 @@ export const OwnerDashboard: React.FC = () => {
                 onClick={() => setActiveTab(item.id as any)}
                 className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   activeTab === item.id
-                    ? 'bg-blue-50 text-blue-700'
+                    ? 'bg-blue-50 text-blue-700 font-bold'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
@@ -141,21 +148,21 @@ export const OwnerDashboard: React.FC = () => {
           <div className="flex items-center justify-between">
             <span>Operating State</span>
             <span className="text-emerald-700 font-bold flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Active
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Live Online
             </span>
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Express Bay 1 Operational</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">Express Bay 1 & 2 Operational</div>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <main className="flex-1 p-5 sm:p-8 overflow-y-auto w-full max-w-[1600px] mx-auto space-y-6 pb-12">
-        {/* OVERVIEW */}
+        {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-6">
             <div>
               <h1 className="text-xl font-bold text-slate-900">Station Overview</h1>
-              <p className="text-xs text-slate-500">Real-time express slot reservations and revenue performance</p>
+              <p className="text-xs text-slate-500">Real-time express slot reservations and forecourt revenue performance</p>
             </div>
 
             {/* KPI Cards */}
@@ -180,8 +187,8 @@ export const OwnerDashboard: React.FC = () => {
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
                 <span className="text-[11px] uppercase font-bold text-slate-400 block">Gross Revenue</span>
-                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹{totalRevenue}</div>
-                <span className="text-xs text-emerald-700 font-medium mt-1 block">100% prepaid</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹{totalRevenue.toLocaleString()}</div>
+                <span className="text-xs text-emerald-700 font-medium mt-1 block">100% prepaid hold</span>
               </div>
             </div>
 
@@ -262,7 +269,148 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* SLOTS */}
+        {/* TAB 2: LIVE FORECOURT BAYS MONITOR */}
+        {activeTab === 'bays' && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900">Live Forecourt Bay Operations</h1>
+                <p className="text-xs text-slate-500">Real-time dispenser flow telemetry, nozzle meters, and attendant monitoring</p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200 flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-600" />
+                  <span>Telemetry Online</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Forecourt Bay Cards */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* BAY 1: EXPRESS DISPENSER (ACTIVE) */}
+              <div className="bg-white rounded-2xl border-2 border-blue-500 shadow-md p-5 space-y-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-600 text-white px-2 py-0.5 rounded">
+                      Bay 1 · Express Dedicated
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1">Multi-Product Dispenser 01</h3>
+                  </div>
+                  <span className="text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 animate-pulse">
+                    FUELING ACTIVE
+                  </span>
+                </div>
+
+                {/* Live Meter & Flow Gauge */}
+                <div className="p-4 bg-slate-950 text-white rounded-xl space-y-3 font-mono">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>DISPENSER FLOW RATE</span>
+                    <span className="text-emerald-400 font-bold">{bayFlowRate} L/min</span>
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-bold text-emerald-400 tracking-wider">
+                    ₹{activeFuelingBooking?.actualAmount || 1850}.00
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-300 pt-2 border-t border-slate-800">
+                    <span>Volume: 17.98 Litres</span>
+                    <span className="text-blue-400">Petrol (MS)</span>
+                  </div>
+                </div>
+
+                {/* Occupying Customer Info */}
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
+                  <div className="flex justify-between font-bold text-slate-900">
+                    <span>Vehicle: TN 09 BX 4589</span>
+                    <span className="text-blue-700 font-mono-nums">FS-20260913-4821</span>
+                  </div>
+                  <div className="text-slate-500 flex justify-between">
+                    <span>Driver: Mohan K.</span>
+                    <span className="text-emerald-600 font-semibold">Prepaid ₹2,015</span>
+                  </div>
+                  <div className="text-slate-400 text-[11px]">
+                    Attendant: Ramesh Babu (Senior Attendant)
+                  </div>
+                </div>
+              </div>
+
+              {/* BAY 2: REGULAR DISPENSER */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-200 text-slate-700 px-2 py-0.5 rounded">
+                      Bay 2 · Regular Multi-Product
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1">Multi-Product Dispenser 02</h3>
+                  </div>
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                    STANDBY READY
+                  </span>
+                </div>
+
+                <div className="p-4 bg-slate-900 text-white rounded-xl space-y-3 font-mono">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>LAST DISPENSE</span>
+                    <span className="text-slate-400">0.0 L/min</span>
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-bold text-slate-300 tracking-wider">
+                    ₹0.00
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
+                    <span>Nozzle: Docked (Ready)</span>
+                    <span className="text-amber-400">Diesel (HSD)</span>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
+                  <div className="flex justify-between font-bold text-slate-700">
+                    <span>Next Arrival: 08:00 PM</span>
+                    <span className="text-slate-500">Reserved</span>
+                  </div>
+                  <div className="text-slate-500">Attendant: Sunil Raj (Dispenser Master)</div>
+                </div>
+              </div>
+
+              {/* BAY 3: CNG & XP95 DEDICATED */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-purple-100 text-purple-800 px-2 py-0.5 rounded">
+                      Bay 3 · CNG & XP95
+                    </span>
+                    <h3 className="text-base font-bold text-slate-900 mt-1">High-Pressure CNG Unit</h3>
+                  </div>
+                  <span className="text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                    OPERATIONAL
+                  </span>
+                </div>
+
+                <div className="p-4 bg-slate-900 text-white rounded-xl space-y-3 font-mono">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>PRESSURE GAUGE</span>
+                    <span className="text-purple-400">200 Bar</span>
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-bold text-slate-300 tracking-wider">
+                    ₹0.00
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
+                    <span>Safety Interlock: Active</span>
+                    <span className="text-purple-400">CNG Cascades</span>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
+                  <div className="flex justify-between font-bold text-slate-700">
+                    <span>Assigned: Muthu K.</span>
+                    <span className="text-emerald-600">Shift Active</span>
+                  </div>
+                  <div className="text-slate-500">Cleaned & Calibrated: 06:00 AM</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: SLOTS */}
         {activeTab === 'slots' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -272,7 +420,7 @@ export const OwnerDashboard: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                {['13 Sep 2026', '14 Sep 2026', '15 Sep 2026'].map(d => (
+                {['19 Sep 2026', '20 Sep 2026', '21 Sep 2026'].map(d => (
                   <button
                     key={d}
                     onClick={() => setSelectedSlotDate(d)}
@@ -395,7 +543,7 @@ export const OwnerDashboard: React.FC = () => {
                       </div>
 
                       <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                        <span className="text-[11px] text-slate-400">15-min Window</span>
+                        <span className="text-[11px] text-slate-400">{slotDuration}-min Window</span>
                         <button
                           onClick={() => toggleSlotBlock(slot.id)}
                           className={`px-2.5 py-1 rounded-md text-xs border font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
@@ -416,7 +564,7 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* STAFF */}
+        {/* TAB 4: STAFF */}
         {activeTab === 'staff' && (
           <div className="space-y-6">
             <div className="flex items-center justify-between">
@@ -457,6 +605,28 @@ export const OwnerDashboard: React.FC = () => {
                       onChange={(e) => setNewStaffPhone(e.target.value)}
                       placeholder="+91 98400 00000"
                       className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 font-mono-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">Staff Role</label>
+                    <select
+                      value={newStaffRole}
+                      onChange={(e) => setNewStaffRole(e.target.value as any)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
+                    >
+                      <option value="Senior Attendant">Senior Attendant</option>
+                      <option value="Forecourt Cashier">Forecourt Cashier</option>
+                      <option value="Dispenser Master">Dispenser Master</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">Assigned Dispenser Bay</label>
+                    <input
+                      type="text"
+                      value={newStaffBay}
+                      onChange={(e) => setNewStaffBay(e.target.value)}
+                      placeholder="e.g. Bay 1 (Express)"
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
                     />
                   </div>
                 </div>
@@ -504,7 +674,7 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* SETTLEMENTS */}
+        {/* TAB 5: SETTLEMENTS */}
         {activeTab === 'earnings' && (
           <div className="space-y-6">
             <div>
@@ -577,7 +747,7 @@ export const OwnerDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* SETTINGS */}
+        {/* TAB 6: SETTINGS */}
         {activeTab === 'settings' && (
           <div className="bg-white p-6 sm:p-8 rounded-xl border border-slate-200 shadow-xs space-y-6 max-w-3xl">
             <div>

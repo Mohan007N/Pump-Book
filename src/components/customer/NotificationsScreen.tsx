@@ -4,11 +4,7 @@ import {
   AlertTriangle,
   ShieldCheck,
   Ticket,
-  CheckCircle2,
-  Filter,
   ArrowRight,
-  Clock,
-  Fuel,
 } from 'lucide-react';
 import { NotificationItem } from '../../types';
 import { storageService } from '../../services/storage';

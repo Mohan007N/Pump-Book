@@ -3,11 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Fuel,
-  Car,
   ShieldCheck,
-  RotateCcw,
-  Printer,
-  Sparkles,
 } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';

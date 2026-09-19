@@ -1,5 +1,5 @@
 import React from 'react';
-import { Fuel, MapPin, Clock, Calendar, ShieldCheck, Copy, Check, Share2, Printer, Sparkles } from 'lucide-react';
+import { Fuel, MapPin, Clock, Calendar, ShieldCheck, Copy, Check } from 'lucide-react';
 import { Booking } from '../../types';
 import { StatusBadge } from './StatusBadge';
 
@@ -8,7 +8,7 @@ interface QRCodeTicketProps {
   onPrint?: () => void;
 }
 
-export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint }) => {
+export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _onPrint }) => {
   const [copied, setCopied] = React.useState(false);
 
   const copyBookingId = () => {

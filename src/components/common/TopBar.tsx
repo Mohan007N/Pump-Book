@@ -1,6 +1,8 @@
 import React from 'react';
-import { Fuel, MapPin, Bell, User, ChevronDown } from 'lucide-react';
+import { Fuel, MapPin, Bell, ChevronDown, Sparkles } from 'lucide-react';
 import { UserRole } from '../../types';
+import { wsClient, WsConnectionState } from '../../services/websocket';
+import { api } from '../../services/api';
 
 interface TopBarProps {
   currentRole: UserRole;
@@ -10,6 +12,8 @@ interface TopBarProps {
   unreadCount: number;
   currentLocation?: string;
   onChangeLocation?: () => void;
+  onOpenAuth?: () => void;
+  onOpenGuidedJourney?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -20,12 +24,33 @@ export const TopBar: React.FC<TopBarProps> = ({
   unreadCount,
   currentLocation = 'Anna Nagar, Chennai',
   onChangeLocation,
+  onOpenAuth,
+  onOpenGuidedJourney,
 }) => {
+  const [wsState, setWsState] = React.useState<WsConnectionState>(wsClient.getState());
+  const [storedUser, setStoredUser] = React.useState<any>(() => api.getStoredUser());
+
+  React.useEffect(() => {
+    const unsub = wsClient.onStateChange(setWsState);
+    const updateAuthUser = () => setStoredUser(api.getStoredUser());
+    window.addEventListener('storage', updateAuthUser);
+    return () => {
+      unsub();
+      window.removeEventListener('storage', updateAuthUser);
+    };
+  }, []);
+
+  const getInitials = (name?: string) => {
+    if (!name) return 'MK';
+    const parts = name.trim().split(' ');
+    return parts.length > 1 ? `${parts[0][0]}${parts[1][0]}`.toUpperCase() : name.slice(0, 2).toUpperCase();
+  };
+
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs">
-      <div className="flex items-center justify-between gap-6 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+      <div className="flex items-center justify-between gap-4 lg:gap-8 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3">
         {/* Left: Brand Logo & Tag */}
-        <div className="flex items-center gap-8 lg:gap-12">
+        <div className="flex items-center gap-6 lg:gap-10">
           <button
             onClick={() => {
               if (currentRole === 'customer') onNavigate('/customer/home');
@@ -49,9 +74,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           </button>
 
-          {/* Desktop Navigation Links (Spacious, prominent) */}
+          {/* Desktop Navigation Links */}
           {currentRole === 'customer' && (
-            <nav className="hidden md:flex items-center gap-8 text-sm font-semibold">
+            <nav className="hidden md:flex items-center gap-6 text-sm font-semibold">
               <button
                 onClick={() => onNavigate('/customer/home')}
                 className={`transition-colors cursor-pointer py-1 border-b-2 ${
@@ -70,7 +95,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : 'text-slate-600 hover:text-slate-900 border-transparent'
                 }`}
               >
-                Stations
+                Stations & Radar
               </button>
               <button
                 onClick={() => onNavigate('/customer/bookings')}
@@ -86,13 +111,48 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
-        {/* Right: Location, Role Selector, Notifications, Profile */}
-        <div className="flex items-center gap-3 sm:gap-4">
+        {/* Right: Realtime status, Location, Role Switcher, Notifications, Persona Profile */}
+        <div className="flex items-center gap-2.5 sm:gap-3.5">
+          {/* Live WebSocket Sync Indicator */}
+          <div
+            className={`hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+              wsState === 'CONNECTED'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : wsState === 'RECONNECTING' || wsState === 'CONNECTING'
+                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                : 'bg-slate-100 text-slate-500 border-slate-200'
+            }`}
+            title={`WebSocket Engine Status: ${wsState}`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                wsState === 'CONNECTED'
+                  ? 'bg-emerald-500 animate-pulse'
+                  : wsState === 'RECONNECTING'
+                  ? 'bg-amber-500 animate-ping'
+                  : 'bg-slate-400'
+              }`}
+            />
+            <span>{wsState === 'CONNECTED' ? 'Live Forecourt Sync' : wsState === 'RECONNECTING' ? 'Reconnecting...' : 'Offline'}</span>
+          </div>
+
+          {/* Guided Journey CTA */}
+          {onOpenGuidedJourney && (
+            <button
+              onClick={onOpenGuidedJourney}
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-bold text-blue-800 transition-colors cursor-pointer"
+              title="Open Interactive Demo Journey Simulator"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+              <span>Simulator</span>
+            </button>
+          )}
+
           {/* Location Selector Pill */}
           {currentRole === 'customer' && (
             <button
               onClick={onChangeLocation}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 max-w-[200px] sm:max-w-xs truncate transition-colors cursor-pointer"
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 max-w-[160px] sm:max-w-xs truncate transition-colors cursor-pointer"
               title="Change your station area"
             >
               <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -103,20 +163,19 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* Portal Switcher Segmented Control */}
           <div className="hidden sm:flex items-center gap-1 bg-slate-100 rounded-lg p-1 border border-slate-200">
-            <span className="text-[11px] font-medium text-slate-500 px-2 hidden xl:inline">Portal:</span>
             {(['customer', 'attendant', 'owner', 'admin'] as UserRole[]).map((r) => {
               const isActive = currentRole === r;
               const labels: Record<UserRole, string> = {
                 customer: 'Customer',
                 attendant: 'Attendant',
-                owner: 'Pump Owner',
+                owner: 'Owner',
                 admin: 'Admin',
               };
               return (
                 <button
                   key={r}
                   onClick={() => onRoleChange(r)}
-                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
                     isActive
                       ? 'bg-white text-blue-700 shadow-xs border border-slate-200'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
@@ -144,19 +203,23 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
-          {/* Profile Quick Link with name on desktop */}
-          {currentRole === 'customer' && (
-            <button
-              onClick={() => onNavigate('/customer/profile')}
-              className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1 rounded-lg hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
-              aria-label="Profile"
-            >
-              <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center text-xs font-bold shrink-0">
-                MK
-              </div>
-              <span className="text-xs font-semibold text-slate-700 hidden md:inline">Mohan</span>
-            </button>
-          )}
+          {/* Auth / Identity Button */}
+          <button
+            onClick={() => {
+              if (onOpenAuth) onOpenAuth();
+              else if (currentRole === 'customer') onNavigate('/customer/profile');
+            }}
+            className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1 rounded-lg hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+            title="Switch Persona / Sign In"
+          >
+            <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center text-xs font-bold shrink-0">
+              {getInitials(storedUser?.name)}
+            </div>
+            <div className="hidden md:flex flex-col text-left leading-none">
+              <span className="text-xs font-bold text-slate-800">{storedUser?.name || 'Mohan K.'}</span>
+              <span className="text-[10px] text-slate-400 uppercase font-semibold">{currentRole}</span>
+            </div>
+          </button>
         </div>
       </div>
     </header>

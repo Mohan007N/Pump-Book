@@ -7,6 +7,8 @@ import { TopBar } from './components/common/TopBar';
 import { BottomNav } from './components/common/BottomNav';
 import { RoleSwitcher } from './components/common/RoleSwitcher';
 import { LocationModal } from './components/common/LocationModal';
+import { AuthModal } from './components/common/AuthModal';
+import { GuidedJourneyModal } from './components/common/GuidedJourneyModal';
 
 // Landing Screen
 import { LandingScreen } from './components/landing/LandingScreen';
@@ -43,8 +45,10 @@ export const App: React.FC = () => {
   const [currentLocation, setCurrentLocation] = React.useState('Anna Nagar, Chennai');
   const [isLocationModalOpen, setIsLocationModalOpen] = React.useState(false);
 
-  // Pump Registration Modal state
+  // Modals
   const [isRegisterModalOpen, setIsRegisterModalOpen] = React.useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = React.useState(false);
+  const [isGuidedJourneyOpen, setIsGuidedJourneyOpen] = React.useState(false);
 
   // Customer booking flow temporary states
   const [selectedPumpId, setSelectedPumpId] = React.useState<string | null>('pump-hp-annanagar');
@@ -94,18 +98,7 @@ export const App: React.FC = () => {
 
   // Interactive Guided Flow Demonstration for Evaluator
   const handleRunDemoJourney = () => {
-    // 1. Set to customer booking view
-    setCurrentRole('customer');
-    const pumps = storageService.getPumps();
-    const hp = pumps[0];
-    setSelectedPumpId(hp.id);
-    setBookingSlotParams({
-      pump: hp,
-      selectedDate: '13 Sep 2026',
-      selectedSlot: '07:30 PM – 07:45 PM',
-      selectedFuel: 'petrol',
-    });
-    setCurrentRoute('/customer/booking');
+    setIsGuidedJourneyOpen(true);
   };
 
   // Resolve current selected pump object
@@ -123,6 +116,8 @@ export const App: React.FC = () => {
           unreadCount={unreadCount}
           currentLocation={currentLocation}
           onChangeLocation={() => setIsLocationModalOpen(true)}
+          onOpenAuth={() => setIsAuthModalOpen(true)}
+          onOpenGuidedJourney={() => setIsGuidedJourneyOpen(true)}
         />
       )}
 
@@ -131,6 +126,8 @@ export const App: React.FC = () => {
         currentRole={currentRole}
         onRoleChange={handleRoleChange}
         onRunDemoFlow={handleRunDemoJourney}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenGuidedJourney={() => setIsGuidedJourneyOpen(true)}
       />
 
       {/* Main Content View Switcher */}
@@ -323,6 +320,28 @@ export const App: React.FC = () => {
         onClose={() => setIsRegisterModalOpen(false)}
         onSuccess={() => {
           handleRoleChange('admin');
+        }}
+      />
+
+      <AuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        currentRole={currentRole}
+        onRoleSelect={(role) => handleRoleChange(role)}
+      />
+
+      <GuidedJourneyModal
+        isOpen={isGuidedJourneyOpen}
+        onClose={() => setIsGuidedJourneyOpen(false)}
+        onNavigateToBooking={(bookingId) => {
+          setViewBookingId(bookingId);
+          setCurrentRole('customer');
+          setCurrentRoute(`/customer/bookings/${bookingId}`);
+        }}
+        onNavigateToAttendant={(booking) => {
+          setAttendantActiveBooking(booking);
+          setCurrentRole('attendant');
+          setCurrentRoute('/attendant');
         }}
       />
     </div>
