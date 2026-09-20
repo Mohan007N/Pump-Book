@@ -62,6 +62,34 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
 
 export const api = {
   // ─── AUTH ──────────────────────────────────────────────────
+  async sendOtp(phone: string) {
+    const res = await fetch(`${API_BASE}/auth/otp/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Failed to send OTP');
+    }
+    return res.json();
+  },
+
+  async verifyOtp(phone: string, otp: string, name?: string) {
+    const res = await fetch(`${API_BASE}/auth/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, otp, name }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Invalid or expired OTP');
+    }
+    const result = await res.json();
+    setTokens(result.accessToken, result.refreshToken);
+    localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
+    return result;
+  },
   async register(data: { name: string; email: string; phone: string; password: string; role?: string }) {
     const res = await fetch(`${API_BASE}/auth/register`, {
       method: 'POST',

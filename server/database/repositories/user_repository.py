@@ -1,0 +1,109 @@
+# server/database/repositories/user_repository.py
+from typing import Any, Optional
+from server.database.connection import get_db
+
+
+class UserRepository:
+    @staticmethod
+    def find_by_email(email: str) -> Optional[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM users WHERE email = ?", (email,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def find_by_id(user_id: str) -> Optional[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM users WHERE id = ?", (user_id,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def find_by_phone(phone: str) -> Optional[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM users WHERE phone = ?", (phone,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def create(user: dict[str, Any]) -> dict[str, Any]:
+        db = get_db()
+        db.execute("""
+            INSERT INTO users (id, name, email, phone, passwordHash, role, pumpId, avatarUrl)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            user["id"], user["name"], user.get("email"), user["phone"],
+            user["passwordHash"], user.get("role", "customer"),
+            user.get("pumpId"), user.get("avatarUrl")
+        ))
+        db.commit()
+        return UserRepository.find_by_id(user["id"])  # type: ignore
+
+    @staticmethod
+    def update_last_login(user_id: str) -> None:
+        db = get_db()
+        db.execute("UPDATE users SET lastLoginAt = datetime('now') WHERE id = ?", (user_id,))
+        db.commit()
+
+    @staticmethod
+    def update(user_id: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]:
+        allowed = {"name", "email", "phone", "passwordHash", "role", "pumpId", "avatarUrl"}
+        fields = []
+        params = []
+        for k, v in updates.items():
+            if k in allowed:
+                fields.append(f"{k} = ?")
+                params.append(v)
+        if not fields:
+            return UserRepository.find_by_id(user_id)
+        params.append(user_id)
+        db = get_db()
+        db.execute(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", tuple(params))
+        db.commit()
+        return UserRepository.find_by_id(user_id)
+
+    @staticmethod
+    def find_all() -> list[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM users ORDER BY createdAt DESC")
+        return [dict(row) for row in cursor.fetchall()]
+
+    @staticmethod
+    def count_by_role() -> dict[str, int]:
+        cursor = get_db().execute("SELECT role, COUNT(*) as count FROM users GROUP BY role")
+        return {row["role"]: row["count"] for row in cursor.fetchall()}
+
+
+class RefreshTokenRepository:
+    @staticmethod
+    def create(token_id: str, user_id: str, token: str, expires_at: str) -> None:
+        db = get_db()
+        db.execute("""
+            INSERT INTO refresh_tokens (id, userId, token, expiresAt)
+            VALUES (?, ?, ?, ?)
+        """, (token_id, user_id, token, expires_at))
+        db.commit()
+
+    @staticmethod
+    def find_by_token(token: str) -> Optional[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM refresh_tokens WHERE token = ?", (token,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def delete_by_user_id(user_id: str) -> None:
+        db = get_db()
+        db.execute("DELETE FROM refresh_tokens WHERE userId = ?", (user_id,))
+        db.commit()
+
+    @staticmethod
+    def delete_by_token(token: str) -> None:
+        db = get_db()
+        db.execute("DELETE FROM refresh_tokens WHERE token = ?", (token,))
+        db.commit()
+
+    @staticmethod
+    def cleanup_expired() -> None:
+        db = get_db()
+        db.execute("DELETE FROM refresh_tokens WHERE expiresAt < datetime('now')")
+        db.commit()
+
+
+user_repository = UserRepository()
+refresh_token_repository = RefreshTokenRepository()

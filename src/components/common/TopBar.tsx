@@ -1,8 +1,9 @@
 import React from 'react';
-import { Fuel, MapPin, Bell, ChevronDown, Sparkles } from 'lucide-react';
+import { Fuel, MapPin, Bell, ChevronDown, Sparkles, Globe, Check } from 'lucide-react';
 import { UserRole } from '../../types';
 import { wsClient, WsConnectionState } from '../../services/websocket';
 import { api } from '../../services/api';
+import { useTranslation, LanguageCode } from '../../services/i18n';
 
 interface TopBarProps {
   currentRole: UserRole;
@@ -27,6 +28,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenAuth,
   onOpenGuidedJourney,
 }) => {
+  const { currentLanguage, setLanguage, languages } = useTranslation();
+  const [isLangOpen, setIsLangOpen] = React.useState(false);
   const [wsState, setWsState] = React.useState<WsConnectionState>(wsClient.getState());
   const [storedUser, setStoredUser] = React.useState<any>(() => api.getStoredUser());
 
@@ -160,6 +163,55 @@ export const TopBar: React.FC<TopBarProps> = ({
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
           )}
+
+          {/* Language Selector Dropdown */}
+          <div className="relative">
+            <button
+              onClick={() => setIsLangOpen(!isLangOpen)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              title="Change language / மொழியை மாற்றுக / ಭಾಷೆಯನ್ನು ಬದಲಾಯಿಸಿ / భాషను మార్చండి"
+            >
+              <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="font-bold text-slate-900">
+                {languages.find(l => l.code === currentLanguage)?.nativeLabel || 'English'}
+              </span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
+            </button>
+
+            {isLangOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setIsLangOpen(false)} />
+                <div className="absolute right-0 mt-1.5 w-44 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100">
+                  <div className="px-3 py-1 text-[10px] uppercase font-bold text-slate-400 border-b border-slate-100 mb-1">
+                    Select Language / மொழி
+                  </div>
+                  {languages.map(lang => (
+                    <button
+                      key={lang.code}
+                      onClick={() => {
+                        setLanguage(lang.code as LanguageCode);
+                        setIsLangOpen(false);
+                      }}
+                      className={`w-full px-3 py-2 text-left text-xs flex items-center justify-between cursor-pointer transition-colors ${
+                        currentLanguage === lang.code
+                          ? 'bg-blue-50 text-blue-700 font-bold'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm">{lang.flagEmoji}</span>
+                        <div>
+                          <div className="font-semibold">{lang.nativeLabel}</div>
+                          <div className="text-[10px] text-slate-400">{lang.label}</div>
+                        </div>
+                      </div>
+                      {currentLanguage === lang.code && <Check className="w-3.5 h-3.5 text-blue-600" />}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
 
           {/* Portal Switcher Segmented Control */}
           <div className="hidden sm:flex items-center gap-1 bg-slate-100 rounded-lg p-1 border border-slate-200">

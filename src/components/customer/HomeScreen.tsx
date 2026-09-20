@@ -1,7 +1,29 @@
-import React from 'react';
-import { Search, MapPin, Star, Clock, ArrowRight, ShieldCheck, Zap, Ticket, Sparkles } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { 
+  Search, 
+  MapPin, 
+  Star, 
+  Clock, 
+  ArrowRight, 
+  ShieldCheck, 
+  Zap, 
+  Ticket, 
+  Sparkles,
+  PhoneCall,
+  QrCode,
+  Compass,
+  Fuel,
+  CheckCircle2,
+  X,
+  Phone,
+  HelpCircle,
+  TrendingUp,
+  AlertCircle
+} from 'lucide-react';
 import { PumpStation, Booking } from '../../types';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
+import { useTranslation } from '../../services/i18n';
 import { Button } from '../common/Button';
 
 interface HomeScreenProps {
@@ -17,18 +39,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   currentLocation,
   onChangeLocation,
 }) => {
-  const [searchQuery, setSearchQuery] = React.useState('');
-  const [selectedFilter, setSelectedFilter] = React.useState<'all' | 'open' | 'petrol' | 'diesel' | 'premium' | 'ev'>('all');
-  const [pumps, setPumps] = React.useState<PumpStation[]>([]);
-  const [activeBooking, setActiveBooking] = React.useState<Booking | null>(null);
+  const { t } = useTranslation();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedFilter, setSelectedFilter] = useState<'all' | 'open' | 'petrol' | 'diesel' | 'premium' | 'ev'>('all');
+  const [pumps, setPumps] = useState<PumpStation[]>([]);
+  const [activeBooking, setActiveBooking] = useState<Booking | null>(null);
+  const [storedUser, setStoredUser] = useState<{ name?: string } | null>(null);
+  const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const updateData = () => {
       const allPumps = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
       setPumps(allPumps);
       const bookings = storageService.getBookings();
       const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING');
       setActiveBooking(upcoming || null);
+      setStoredUser(api.getStoredUser());
     };
 
     updateData();
@@ -37,9 +63,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const getGreeting = () => {
     const hour = new Date().getHours();
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
+    if (hour < 12) return t('goodMorning');
+    if (hour < 17) return t('goodAfternoon');
+    return t('goodEvening');
   };
 
   const filteredPumps = pumps.filter(p => {
@@ -56,22 +82,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return true;
   });
 
+  const userName = storedUser?.name || 'Driver';
+
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12 space-y-8">
-      {/* Top Hero / Welcome & Fuel Rates Grid */}
+      {/* Top Hero Section */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left 7/12: Greeting, Subtitle & Large Search Bar */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold mb-3">
               <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              <span>Forecourt Express Lane Reservation</span>
+              <span>{t('expressReservation')}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
-              {getGreeting()}, Mohan
+              {getGreeting()}, {userName}
             </h1>
             <p className="text-sm sm:text-base text-slate-600 mt-2 max-w-xl">
-              Reserve your dedicated fuel dispenser bay in advance, pay online, and skip the forecourt queue entirely.
+              {t('dashboardSubtitle')}
             </p>
           </div>
 
@@ -83,16 +111,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search petrol pump, brand (HP, IndianOil, BPCL, Shell), or area..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-12 pr-4 py-3.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white transition-all shadow-2xs"
+                placeholder={t('searchPlaceholder')}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-12 pr-10 py-3.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white transition-all shadow-2xs"
               />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 rounded-full"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             {/* Quick Action Strip below search */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2">
               <div className="flex items-center gap-2 text-xs text-slate-600">
                 <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Selected Area:</span>
+                <span>{t('selectedArea')}:</span>
                 <button
                   onClick={onChangeLocation}
                   className="text-blue-700 font-bold hover:underline cursor-pointer flex items-center gap-1"
@@ -107,18 +143,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onClick={() => onNavigate('/customer/pumps')}
                 rightIcon={<ArrowRight className="w-4 h-4" />}
               >
-                Browse All Stations
+                {t('viewAll')}
               </Button>
             </div>
           </div>
         </div>
 
-        {/* Right 5/12: Today's Chennai Official Fuel Rates Card */}
+        {/* Right 5/12: Today's Official Fuel Rates Card */}
         <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 sm:p-7 shadow-xs flex flex-col justify-between space-y-5">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Market Benchmark</span>
-              <h2 className="text-base font-bold text-slate-900">Today's Official Fuel Rates</h2>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                Market Benchmark
+              </span>
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
+                <TrendingUp className="w-4 h-4 text-emerald-600" />
+                <span>{t('liveRates')}</span>
+              </h2>
             </div>
             <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
               Chennai Central
@@ -127,19 +168,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <div className="grid grid-cols-3 gap-3">
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-center">
-              <span className="text-xs font-semibold text-slate-600 block">Petrol (MS)</span>
+              <span className="text-xs font-semibold text-slate-600 block">{t('petrol')}</span>
               <span className="text-lg sm:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">₹100.75</span>
-              <span className="text-[10px] text-slate-400">per litre</span>
+              <span className="text-[10px] text-slate-400">{t('perLitre')}</span>
             </div>
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-center">
-              <span className="text-xs font-semibold text-slate-600 block">Diesel (HSD)</span>
+              <span className="text-xs font-semibold text-slate-600 block">{t('diesel')}</span>
               <span className="text-lg sm:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">₹92.34</span>
-              <span className="text-[10px] text-slate-400">per litre</span>
+              <span className="text-[10px] text-slate-400">{t('perLitre')}</span>
             </div>
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-center">
-              <span className="text-xs font-semibold text-slate-600 block">XP95 Speed</span>
+              <span className="text-xs font-semibold text-slate-600 block">{t('premium')}</span>
               <span className="text-lg sm:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">₹108.50</span>
-              <span className="text-[10px] text-slate-400">per litre</span>
+              <span className="text-[10px] text-slate-400">{t('perLitre')}</span>
             </div>
           </div>
 
@@ -150,54 +191,213 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       </div>
 
+      {/* 4 Large 1-Tap Quick Action Cards (Easy for all users, commercial drivers, elderly) */}
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2">
+            <Zap className="w-5 h-5 text-blue-600" />
+            <span>{t('quickActions')}</span>
+          </h2>
+          <span className="text-xs text-slate-500 font-medium">1-Tap Direct Access</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* Action 1: Book Express Slot */}
+          <button
+            onClick={() => onNavigate('/customer/pumps')}
+            className="group text-left p-5 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white shadow-md hover:shadow-lg transition-all duration-200 transform hover:-translate-y-0.5 border border-blue-500/20 cursor-pointer flex flex-col justify-between min-h-[140px]"
+          >
+            <div className="flex items-start justify-between">
+              <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center text-white">
+                <Fuel className="w-6 h-6" />
+              </div>
+              <ArrowRight className="w-5 h-5 text-blue-200 group-hover:translate-x-1 transition-transform" />
+            </div>
+            <div className="mt-4">
+              <h3 className="font-bold text-base text-white">{t('bookSlot')}</h3>
+              <p className="text-xs text-blue-100 mt-1 leading-snug line-clamp-2">{t('bookSlotDesc')}</p>
+            </div>
+          </button>
+
+          {/* Action 2: Nearby Stations Radar */}
+          <button
+            onClick={() => onNavigate('/customer/pumps')}
+            className="group text-left p-5 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md hover:shadow-lg transition-all duration-200 transform hover:-translate-y-0.5 border border-emerald-500/20 cursor-pointer flex flex-col justify-between min-h-[140px]"
+          >
+            <div className="flex items-start justify-between">
+              <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center text-white">
+                <Compass className="w-6 h-6" />
+              </div>
+              <ArrowRight className="w-5 h-5 text-emerald-200 group-hover:translate-x-1 transition-transform" />
+            </div>
+            <div className="mt-4">
+              <h3 className="font-bold text-base text-white">{t('nearbyStations')}</h3>
+              <p className="text-xs text-emerald-100 mt-1 leading-snug line-clamp-2">{t('nearbyStationsDesc')}</p>
+            </div>
+          </button>
+
+          {/* Action 3: My Digital Pass / QR */}
+          <button
+            onClick={() => {
+              if (activeBooking) {
+                onNavigate(`/customer/bookings/${activeBooking.id}`);
+              } else {
+                onNavigate('/customer/bookings');
+              }
+            }}
+            className="group text-left p-5 rounded-2xl bg-gradient-to-br from-purple-600 to-violet-700 text-white shadow-md hover:shadow-lg transition-all duration-200 transform hover:-translate-y-0.5 border border-purple-500/20 cursor-pointer flex flex-col justify-between min-h-[140px] relative overflow-hidden"
+          >
+            {activeBooking && (
+              <span className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider animate-pulse shadow-xs">
+                Active
+              </span>
+            )}
+            <div className="flex items-start justify-between">
+              <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center text-white">
+                <QrCode className="w-6 h-6" />
+              </div>
+              {!activeBooking && <ArrowRight className="w-5 h-5 text-purple-200 group-hover:translate-x-1 transition-transform" />}
+            </div>
+            <div className="mt-4">
+              <h3 className="font-bold text-base text-white">{t('myPass')}</h3>
+              <p className="text-xs text-purple-100 mt-1 leading-snug line-clamp-2">{t('myPassDesc')}</p>
+            </div>
+          </button>
+
+          {/* Action 4: Forecourt Attendant Helpline */}
+          <button
+            onClick={() => setIsHelpModalOpen(true)}
+            className="group text-left p-5 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md hover:shadow-lg transition-all duration-200 transform hover:-translate-y-0.5 border border-amber-400/20 cursor-pointer flex flex-col justify-between min-h-[140px]"
+          >
+            <div className="flex items-start justify-between">
+              <div className="w-12 h-12 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center text-white">
+                <PhoneCall className="w-6 h-6" />
+              </div>
+              <ArrowRight className="w-5 h-5 text-amber-200 group-hover:translate-x-1 transition-transform" />
+            </div>
+            <div className="mt-4">
+              <h3 className="font-bold text-base text-white">{t('helpline')}</h3>
+              <p className="text-xs text-amber-100 mt-1 leading-snug line-clamp-2">{t('helplineDesc')}</p>
+            </div>
+          </button>
+        </div>
+      </div>
+
       {/* Active Upcoming Pass Banner (if active reservation exists) */}
       {activeBooking && (
-        <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 text-white rounded-2xl p-5 sm:p-6 shadow-lg flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-blue-500/30">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-              <Ticket className="w-6 h-6" />
+            <div className="w-14 h-14 rounded-2xl bg-white text-blue-700 flex items-center justify-center shrink-0 shadow-md">
+              <QrCode className="w-8 h-8" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-600 text-white px-2 py-0.5 rounded">
-                  Upcoming Active Slot
+                <span className="text-[10px] font-extrabold uppercase tracking-wider bg-emerald-400 text-slate-950 px-2 py-0.5 rounded">
+                  {t('activePassTitle')}
                 </span>
-                <span className="text-xs text-slate-500 font-mono-nums font-semibold">{activeBooking.id}</span>
+                <span className="text-xs text-blue-200 font-mono-nums font-semibold">{activeBooking.id}</span>
               </div>
-              <h3 className="text-base font-bold text-slate-900 mt-1">{activeBooking.pumpName}</h3>
-              <p className="text-xs text-slate-600 flex items-center gap-2 mt-0.5 font-mono-nums">
-                <Clock className="w-3.5 h-3.5 text-slate-500" />
+              <h3 className="text-lg font-bold text-white mt-1">{activeBooking.pumpName}</h3>
+              <p className="text-xs text-blue-100 flex items-center gap-2 mt-0.5 font-mono-nums">
+                <Clock className="w-3.5 h-3.5 text-blue-200" />
                 <span>{activeBooking.date} · {activeBooking.timeSlot}</span>
                 <span>·</span>
-                <span className="font-semibold text-blue-700 capitalize">{activeBooking.fuelType} (₹{activeBooking.actualAmount || activeBooking.estimatedAmount})</span>
+                <span className="font-bold text-white uppercase">{activeBooking.fuelType} (₹{activeBooking.actualAmount || activeBooking.estimatedAmount})</span>
+                {activeBooking.slotBay && (
+                  <>
+                    <span>·</span>
+                    <span className="bg-white/20 px-2 py-0.5 rounded text-[11px] font-bold">{t('bayAssigned')}: {activeBooking.slotBay}</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-            <Button
-              size="md"
+            <button
               onClick={() => onNavigate(`/customer/bookings/${activeBooking.id}`)}
-              rightIcon={<ArrowRight className="w-4 h-4" />}
+              className="w-full sm:w-auto px-5 py-3 rounded-xl bg-white text-blue-700 font-bold text-sm shadow-sm hover:bg-blue-50 transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
-              Open Boarding Pass
-            </Button>
+              <Ticket className="w-4 h-4" />
+              <span>{t('showQr')}</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}
+
+      {/* Visual 3-Step Guide ("How it works in 3 Simple Steps") */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-7 shadow-xs">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
+              <HelpCircle className="w-5 h-5 text-blue-600" />
+              <span>{t('howItWorks')}</span>
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Quick flow designed for smooth forecourt transit</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
+          {/* Step 1 */}
+          <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 flex flex-col justify-between">
+            <div>
+              <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-700 font-extrabold flex items-center justify-center text-sm mb-3">
+                1
+              </div>
+              <h3 className="text-sm font-bold text-slate-900">{t('step1Title')}</h3>
+              <p className="text-xs text-slate-600 mt-2 leading-relaxed">{t('step1Desc')}</p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center gap-2 text-blue-700 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-blue-600" />
+              <span>Instant Confirmation</span>
+            </div>
+          </div>
+
+          {/* Step 2 */}
+          <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 flex flex-col justify-between">
+            <div>
+              <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 font-extrabold flex items-center justify-center text-sm mb-3">
+                2
+              </div>
+              <h3 className="text-sm font-bold text-slate-900">{t('step2Title')}</h3>
+              <p className="text-xs text-slate-600 mt-2 leading-relaxed">{t('step2Desc')}</p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center gap-2 text-indigo-700 text-xs font-semibold">
+              <Zap className="w-4 h-4 text-indigo-600" />
+              <span>Dedicated Express Lane</span>
+            </div>
+          </div>
+
+          {/* Step 3 */}
+          <div className="bg-slate-50 rounded-xl p-5 border border-slate-100 flex flex-col justify-between">
+            <div>
+              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 font-extrabold flex items-center justify-center text-sm mb-3">
+                3
+              </div>
+              <h3 className="text-sm font-bold text-slate-900">{t('step3Title')}</h3>
+              <p className="text-xs text-slate-600 mt-2 leading-relaxed">{t('step3Desc')}</p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center gap-2 text-emerald-700 text-xs font-semibold">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <span>Automated Refund if Meter Stops</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* Nearby Stations Section Header */}
       <div className="space-y-4 pt-2">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Nearby Partner Fuel Stations</h2>
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">{t('nearbyStations')}</h2>
             <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Reserved express dispenser bays with zero forecourt queue waiting</p>
           </div>
           <button
             onClick={() => onNavigate('/customer/pumps')}
             className="text-xs sm:text-sm font-semibold text-blue-700 hover:text-blue-900 flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
           >
-            <span>View All Stations</span>
+            <span>{t('viewAll')}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
@@ -206,11 +406,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
           {[
             { id: 'all', label: 'All Stations' },
-            { id: 'open', label: '⚡ Open Now' },
-            { id: 'petrol', label: 'Petrol (MS)' },
-            { id: 'diesel', label: 'Diesel (HSD)' },
-            { id: 'premium', label: 'XP95 / Speed' },
-            { id: 'ev', label: 'EV Fast Charging' },
+            { id: 'open', label: `⚡ ${t('open24Hours')}` },
+            { id: 'petrol', label: t('petrol') },
+            { id: 'diesel', label: t('diesel') },
+            { id: 'premium', label: t('premium') },
+            { id: 'ev', label: t('ev') },
           ].map(filter => (
             <button
               key={filter.id}
@@ -230,7 +430,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       </div>
 
-      {/* Responsive Station Cards Grid (1 col mobile, 2 col tablet, 3 col desktop, 4 col wide desktop) */}
+      {/* Responsive Station Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
         {filteredPumps.map((pump) => (
           <div
@@ -268,7 +468,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         {pump.rating}
                       </span>
                       <span>·</span>
-                      <span>{pump.distanceKm} km</span>
+                      <span>{pump.distanceKm} {t('distanceKm')}</span>
                     </div>
                   </div>
                 </div>
@@ -294,8 +494,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div className="mt-3.5 flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100 text-xs">
                 <div className="flex items-center gap-2 text-slate-700">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="font-bold text-slate-900 font-mono-nums">{pump.availableSlotsCount} slots</span>
-                  <span className="text-slate-500">today</span>
+                  <span className="font-bold text-slate-900 font-mono-nums">{pump.availableSlotsCount} {t('slotsLeft')}</span>
                 </div>
                 <span className="text-slate-500 text-[11px]">~{pump.approxServiceTime}</span>
               </div>
@@ -304,11 +503,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {/* Bottom Fuel Prices and CTA */}
             <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between">
               <div className="text-xs text-slate-600 font-mono-nums">
-                <span className="text-slate-400">Petrol: </span>
+                <span className="text-slate-400">{t('petrol')}: </span>
                 <strong className="text-slate-900 font-bold">₹{pump.prices.petrol}/L</strong>
               </div>
               <span className="text-xs font-bold text-blue-700 group-hover:translate-x-1 transition-transform flex items-center gap-1">
-                View Slots <ArrowRight className="w-3.5 h-3.5" />
+                {t('reserveNow')} <ArrowRight className="w-3.5 h-3.5" />
               </span>
             </div>
           </div>
@@ -353,6 +552,71 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Forecourt Attendant Helpline Modal */}
+      {isHelpModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-slate-100 space-y-6">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+                  <PhoneCall className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">{t('helpline')}</h3>
+                  <p className="text-xs text-slate-500">24/7 Forecourt Assistance</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsHelpModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full cursor-pointer transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="bg-amber-50 border border-amber-200/80 rounded-2xl p-4 text-xs text-amber-900 space-y-2">
+              <div className="flex items-center gap-2 font-bold text-amber-950 text-sm">
+                <AlertCircle className="w-4 h-4 text-amber-600" />
+                <span>Station Support Toll-Free</span>
+              </div>
+              <p>
+                If you encounter any bay congestion, QR scanner delays, or meter discrepancies, call our on-duty attendant directly.
+              </p>
+            </div>
+
+            <div className="text-center space-y-3">
+              <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">
+                Toll-Free Helpline
+              </span>
+              <a
+                href="tel:18004253835"
+                className="text-2xl sm:text-3xl font-extrabold text-blue-700 font-mono tracking-tight hover:underline inline-block"
+              >
+                {t('helpdeskNumber')}
+              </a>
+              <p className="text-xs text-slate-500">Free call from any mobile or landline across India</p>
+            </div>
+
+            <div className="flex flex-col gap-2.5 pt-2">
+              <a
+                href="tel:18004253835"
+                className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-center text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Phone className="w-4 h-4" />
+                <span>{t('callSupport')}</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setIsHelpModalOpen(false)}
+                className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-center text-sm transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

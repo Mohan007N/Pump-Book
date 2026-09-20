@@ -1,0 +1,142 @@
+# server/main.py — FuelSlot FastAPI Application Bootstrap
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import time
+from typing import Any
+import uvicorn
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from server.config import config
+from server.utils.logger import create_logger
+
+# Database
+from server.database.connection import get_db, close_db
+from server.database.migrations.migration_001_initial_schema import up as migration_001
+from server.database.migrations.migration_002_users_auth import up as migration_002
+from server.database.migrations.migration_003_slots_table import up as migration_003
+from server.database.seed import seed_database
+
+# Middleware
+from server.middleware.rate_limiter import RateLimiterMiddleware
+from server.middleware.request_logger import RequestLoggerMiddleware
+from server.middleware.error_handler import register_error_handlers
+
+# Routes
+from server.modules.auth.auth_routes import router as auth_router
+from server.modules.pumps.pump_routes import router as pump_router
+from server.modules.bookings.booking_routes import router as booking_router
+from server.modules.slots.slot_routes import router as slot_router
+from server.modules.staff.staff_routes import router as staff_router
+from server.modules.notifications.notification_routes import router as notification_router
+from server.modules.settlements.settlement_routes import router as settlement_router
+from server.modules.admin.admin_routes import router as admin_router
+
+# Events
+from server.events.handlers.on_booking_created import register_booking_created_handler
+from server.events.handlers.on_booking_completed import register_booking_completed_handler
+from server.events.handlers.on_booking_cancelled import register_booking_cancelled_handler
+from server.events.handlers.on_pump_approved import register_pump_approved_handler
+from server.events.handlers.on_slot_updated import register_slot_updated_handler
+
+# Background Jobs
+from server.jobs.job_queue import register_job, start_all_jobs, stop_all_jobs
+from server.jobs.expire_bookings_job import expire_bookings_handler
+from server.jobs.daily_settlement_job import daily_settlement_handler
+
+# WebSocket
+from server.websocket.ws_server import router as ws_router
+from server.websocket.channels import get_connected_count
+
+log = create_logger("Server")
+start_time = time.time()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ─── Database Initialization ────────────────────────────────
+    db = get_db()
+    migration_001(db)
+    migration_002(db)
+    migration_003(db)
+
+    # Seed demo data if pumps table is empty
+    cursor = db.execute("SELECT COUNT(*) as count FROM pumps")
+    row = cursor.fetchone()
+    if not row or row["count"] == 0:
+        seed_database(db)
+
+    # ─── Event Handlers ─────────────────────────────────────────
+    register_booking_created_handler()
+    register_booking_completed_handler()
+    register_booking_cancelled_handler()
+    register_pump_approved_handler()
+    register_slot_updated_handler()
+
+    # ─── Background Jobs ────────────────────────────────────────
+    register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
+    register_job("daily_settlement", daily_settlement_handler, config.SETTLEMENT_INTERVAL_SECONDS)
+    start_all_jobs()
+
+    log.info(f"FuelSlot Python Server v2.0.0 running on http://localhost:{config.PORT}")
+    log.info(f"API endpoints ready at http://localhost:{config.PORT}/api/")
+    log.info(f"WebSocket server ready at ws://localhost:{config.PORT}/ws")
+    log.info(f"Demo mode: {'ENABLED' if config.DEMO_MODE else 'DISABLED'}")
+
+    yield
+
+    # Shutdown
+    stop_all_jobs()
+    close_db()
+    log.info("Server shutdown completed")
+
+
+app = FastAPI(
+    title="FuelSlot Backend API",
+    version="2.0.0",
+    description="FuelSlot high-concurrency express forecourt reservation engine",
+    lifespan=lifespan
+)
+
+# ─── Global Middleware ──────────────────────────────────────
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+app.add_middleware(RateLimiterMiddleware)
+app.add_middleware(RequestLoggerMiddleware)
+register_error_handlers(app)
+
+# ─── API Routes ─────────────────────────────────────────────
+app.include_router(auth_router, prefix="/api")
+app.include_router(pump_router, prefix="/api")
+app.include_router(booking_router, prefix="/api")
+app.include_router(slot_router, prefix="/api")
+app.include_router(staff_router, prefix="/api")
+app.include_router(notification_router, prefix="/api")
+app.include_router(settlement_router, prefix="/api")
+app.include_router(admin_router, prefix="/api")
+
+# ─── WebSocket Routes ───────────────────────────────────────
+app.include_router(ws_router)
+
+
+# ─── Health Check ───────────────────────────────────────────
+@app.get("/api/health")
+async def health_check() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "FuelSlot Backend API (Python/FastAPI)",
+        "version": "2.0.0",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "uptime": round(time.time() - start_time, 2),
+        "wsClients": get_connected_count(),
+        "demoMode": config.DEMO_MODE
+    }
+
+
+if __name__ == "__main__":
+    uvicorn.run("server.main:app", host="0.0.0.0", port=config.PORT, reload=True)

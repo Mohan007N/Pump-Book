@@ -72,6 +72,7 @@ export interface Booking {
   bookingStatus: BookingStatus;
   qrPayload: string;
   createdAt: string;
+  slotBay?: string;
   actualAmount?: number;
   actualLitres?: number;
   refundAmount?: number;
