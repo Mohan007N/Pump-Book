@@ -45,10 +45,17 @@ async def get_optional_user(authorization: Optional[str] = Header(None)) -> Opti
     return None
 
 
-def require_roles(*roles: str) -> Callable:
+def require_roles(*roles: Any) -> Callable:
     """Dependency factory checking user's role against allowed roles."""
+    allowed_roles: set[str] = set()
+    for r in roles:
+        if isinstance(r, (list, tuple, set)):
+            allowed_roles.update(r)
+        else:
+            allowed_roles.add(str(r))
+
     async def role_checker(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-        if roles and user.get("role") not in roles:
-            raise ForbiddenError(f"Access restricted to roles: {', '.join(roles)}")
+        if allowed_roles and user.get("role") not in allowed_roles:
+            raise ForbiddenError(f"Access restricted to roles: {', '.join(sorted(allowed_roles))}")
         return user
     return role_checker

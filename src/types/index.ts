@@ -2,6 +2,62 @@ export type UserRole = 'customer' | 'attendant' | 'owner' | 'admin';
 
 export type FuelType = 'petrol' | 'diesel' | 'premium' | 'cng';
 
+export type FuelPriceSource = 'OMC_API' | 'THIRD_PARTY_API' | 'PUMP_VERIFIED' | 'ADMIN_VERIFIED' | 'AREA_INDICATIVE';
+
+export interface FuelPriceItem {
+  priceId: string;
+  fuelProductId: string;
+  fuelType: string;
+  productName: string;
+  brand: string;
+  unit: string;
+  pricePerLitre: number;
+  currency: string;
+  source: FuelPriceSource;
+  sourceReference?: string;
+  verifiedAt?: string;
+  isIndicative: boolean;
+  isStale: boolean;
+  displayStatus: string;
+}
+
+export interface FuelProduct {
+  id: string;
+  name: string;
+  brand?: string;
+  category: 'PETROL' | 'DIESEL' | 'PREMIUM_PETROL' | 'CNG' | 'EV_CHARGING' | 'OTHER';
+  unit: string;
+  isActive: number;
+}
+
+export interface FuelPriceHistoryItem {
+  id: string;
+  pumpId: string;
+  fuelProductId: string;
+  productName: string;
+  fuelCategory: string;
+  unit: string;
+  oldPrice: number | null;
+  newPrice: number;
+  currency: string;
+  source: string;
+  changedBy?: string;
+  sourceReference?: string;
+  changedAt: string;
+}
+
+export interface PriceAuditLog {
+  id: string;
+  userId?: string;
+  action: string;
+  pumpId: string;
+  fuelProductId?: string;
+  oldValue?: string;
+  newValue?: string;
+  source?: string;
+  timestamp: string;
+}
+
 export interface FuelInfo {
   type: FuelType;
   name: string;
@@ -27,6 +83,13 @@ export interface PumpStation {
   approxServiceTime: string;
   fuels: FuelType[];
   prices: Record<FuelType, number>;
+  fuelPrices?: FuelPriceItem[];
+  pricesAvailable?: boolean;
+  latitude?: number;
+  longitude?: number;
+  state?: string;
+  country?: string;
+  timezone?: string;
   amenities: string[];
   imageUrl: string;
   phone: string;

@@ -1,9 +1,11 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, Share2, Star, MapPin, Check, Radio } from 'lucide-react';
-import { PumpStation, FuelType, TimeSlot, SlotGroup } from '../../types';
+import { ArrowLeft, ArrowRight, Share2, Star, MapPin, Check, Radio, AlertCircle } from 'lucide-react';
+import { PumpStation, FuelType, TimeSlot, SlotGroup, FuelPriceItem } from '../../types';
 import { Button } from '../common/Button';
 import { api } from '../../services/api';
 import { wsClient } from '../../services/websocket';
+import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
+import { formatVerificationTime } from '../../utils/fuelPriceHelpers';
 
 interface PumpDetailsScreenProps {
   pump: PumpStation;
@@ -57,7 +59,45 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   const [slotsList, setSlotsList] = React.useState<TimeSlot[]>(FALLBACK_SLOTS);
   const [liveSyncCount, setLiveSyncCount] = React.useState(0);
 
+  // Dynamic Fuel Prices State
+  const [stationPrices, setStationPrices] = React.useState<FuelPriceItem[]>([]);
+  const [loadingPrices, setLoadingPrices] = React.useState(true);
+
   const selectedDate = dates[selectedDateIndex].dateStr;
+
+  // Load verified prices and subscribe to live price updates
+  React.useEffect(() => {
+    let isMounted = true;
+    const loadPrices = async () => {
+      try {
+        setLoadingPrices(true);
+        const res = await api.getPumpFuelPrices(pump.id);
+        if (isMounted && res && Array.isArray(res.prices)) {
+          setStationPrices(res.prices);
+        } else if (isMounted) {
+          setStationPrices([]);
+        }
+      } catch {
+        if (isMounted) setStationPrices([]);
+      } finally {
+        if (isMounted) setLoadingPrices(false);
+      }
+    };
+
+    loadPrices();
+
+    // Subscribe to WebSocket live price updates for this pump
+    const unsubPrices = wsClient.subscribe(`pump:${pump.id}`, (msg: any) => {
+      if (msg?.type === 'fuel-price.updated' || msg?.type === 'fuel-price.batch-updated') {
+        loadPrices();
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubPrices();
+    };
+  }, [pump.id]);
 
   // Load dynamic slots from backend API with fallback
   React.useEffect(() => {
@@ -152,6 +192,14 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     );
   };
 
+  const selectedPriceItem = stationPrices.find(
+    (p) =>
+      p.fuelType.toLowerCase() === selectedFuel ||
+      (p.fuelType === 'PREMIUM_PETROL' && selectedFuel === 'premium')
+  ) || stationPrices[0] || null;
+
+  const isPriceAvailable = Boolean(selectedPriceItem && selectedPriceItem.pricePerLitre > 0);
+
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-32 lg:pb-12 space-y-6">
       {/* Top Breadcrumb & Navigation */}
@@ -234,17 +282,21 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                   <span className="text-[10px] text-slate-400 block uppercase font-semibold">Distance</span>
                   <span className="font-bold text-slate-900 text-sm">{pump.distanceKm} km</span>
                 </div>
-                <div>
-                  <span className="text-[10px] text-slate-400 block uppercase font-semibold">Hours</span>
-                  <span className="font-bold text-slate-900 font-sans text-xs">{pump.openHours}</span>
-                </div>
               </div>
             </div>
 
-            {/* Amenities Strip */}
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-100 flex flex-wrap gap-2 text-xs text-slate-600">
+            <p className="text-xs text-slate-600 flex items-center gap-1.5 pt-2 border-t border-slate-100">
+              <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+              <span>{pump.address}</span>
+            </p>
+
+            {/* Forecourt Amenities Pill Strip */}
+            <div className="flex flex-wrap gap-2 pt-1">
               {pump.amenities.map(a => (
-                <span key={a} className="bg-white px-2.5 py-1 rounded-md border border-slate-200 shadow-2xs font-medium">
+                <span
+                  key={a}
+                  className="text-[11px] bg-slate-50 border border-slate-200 text-slate-600 font-medium px-2.5 py-1 rounded-lg"
+                >
                   ✓ {a}
                 </span>
               ))}
@@ -253,30 +305,40 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
           {/* Available Fuel Products & Pricing Selector */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-            <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">
-              Step 1: Select Fuel Product
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {[
-                { type: 'petrol' as FuelType, name: 'Petrol (MS)', price: pump.prices.petrol },
-                { type: 'diesel' as FuelType, name: 'Diesel (HSD)', price: pump.prices.diesel },
-                { type: 'premium' as FuelType, name: 'XP95 Premium', price: pump.prices.premium },
-              ].map(f => (
-                <button
-                  key={f.type}
-                  onClick={() => setSelectedFuel(f.type)}
-                  className={`p-4 rounded-xl border text-left cursor-pointer transition-all ${
-                    selectedFuel === f.type
-                      ? 'bg-blue-50 border-blue-600 text-blue-900 ring-2 ring-blue-600 shadow-xs'
-                      : 'bg-white border-slate-200 hover:border-slate-300 text-slate-800'
-                  }`}
-                >
-                  <span className="text-xs font-semibold text-slate-500 block">{f.name}</span>
-                  <span className="text-xl font-extrabold font-mono-nums text-slate-900 mt-1 block">₹{f.price.toFixed(2)}</span>
-                  <span className="text-[11px] text-slate-400">per litre</span>
-                </button>
-              ))}
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">
+                Step 1: Select Fuel Product
+              </h3>
+              {stationPrices.length > 0 && (
+                <span className="text-[11px] text-slate-400 font-medium">
+                  {formatVerificationTime(stationPrices[0]?.verifiedAt)}
+                </span>
+              )}
             </div>
+
+            {loadingPrices ? (
+              <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
+                Loading verified station prices...
+              </div>
+            ) : stationPrices.length === 0 ? (
+              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center gap-2.5">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                <div>
+                  <strong className="block font-bold">Price unavailable for this station</strong>
+                  <span className="text-[11px] text-amber-700">Verification in progress with pump manager. Direct pump rates will appear here.</span>
+                </div>
+              </div>
+            ) : (
+              <FuelPriceDisplay
+                prices={stationPrices}
+                variant="selector"
+                selectedFuelId={selectedFuel}
+                onSelectFuel={(item) => {
+                  const mappedType = item.fuelType === 'PREMIUM_PETROL' ? 'premium' : item.fuelType.toLowerCase() as FuelType;
+                  setSelectedFuel(mappedType);
+                }}
+              />
+            )}
           </div>
 
           {/* Date Selector Tabs */}
@@ -354,7 +416,15 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Fuel Selected</span>
-                <strong className="text-slate-900 font-semibold capitalize">{selectedFuel} (₹{pump.prices[selectedFuel].toFixed(2)}/L)</strong>
+                {isPriceAvailable ? (
+                  <strong className="text-slate-900 font-semibold capitalize">
+                    {selectedPriceItem.productName} (₹{selectedPriceItem.pricePerLitre.toFixed(2)}/{selectedPriceItem.unit || 'L'})
+                  </strong>
+                ) : (
+                  <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded text-[11px] font-semibold border border-amber-200">
+                    Price unavailable
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
@@ -372,6 +442,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             {/* Desktop CTA Button */}
             <Button
               size="lg"
+              disabled={!isPriceAvailable}
               className="w-full font-bold shadow-sm"
               onClick={() =>
                 onProceedToBooking({
@@ -383,7 +454,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               }
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              Proceed to Fast Checkout
+              {isPriceAvailable ? 'Proceed to Fast Checkout' : 'Price Unavailable'}
             </Button>
           </div>
         </div>
@@ -402,6 +473,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
           <Button
             size="md"
+            disabled={!isPriceAvailable}
             onClick={() =>
               onProceedToBooking({
                 pump,
@@ -411,7 +483,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               })
             }
           >
-            Checkout
+            {isPriceAvailable ? 'Checkout' : 'Price Unavailable'}
           </Button>
         </div>
       </div>

@@ -1,9 +1,11 @@
 import React from 'react';
 import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Radio } from 'lucide-react';
-import { PumpStation, FuelType } from '../../types';
+import { PumpStation, FuelType, FuelPriceItem } from '../../types';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
 import { Button } from '../common/Button';
 import { PumpRadarMap } from './PumpRadarMap';
+import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 
 interface PumpListScreenProps {
   onBack: () => void;
@@ -17,6 +19,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [pumps, setPumps] = React.useState<PumpStation[]>(() =>
     storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED')
   );
+  const [stationPrices, setStationPrices] = React.useState<Record<string, FuelPriceItem[]>>({});
   const [search, setSearch] = React.useState('');
   const [viewMode, setViewMode] = React.useState<'list' | 'radar'>('list');
   const [selectedBrand, setSelectedBrand] = React.useState<string>('ALL');
@@ -25,9 +28,28 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
 
   React.useEffect(() => {
-    return storageService.subscribe(() => {
+    let isMounted = true;
+    api.getNearbyPumpsWithPrices()
+      .then((data) => {
+        if (isMounted && Array.isArray(data)) {
+          const map: Record<string, FuelPriceItem[]> = {};
+          data.forEach((p: any) => {
+            if (p.fuelPrices && Array.isArray(p.fuelPrices)) {
+              map[p.id] = p.fuelPrices;
+            }
+          });
+          setStationPrices(map);
+        }
+      })
+      .catch(() => {});
+
+    const unsub = storageService.subscribe(() => {
       setPumps(storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED'));
     });
+    return () => {
+      isMounted = false;
+      unsub();
+    };
   }, []);
 
   const filteredPumps = pumps
@@ -259,10 +281,10 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
 
                   {/* Prices & Action Button */}
                   <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between">
-                    <div className="font-mono-nums">
-                      <span className="text-[10px] uppercase text-slate-400 font-semibold block">Petrol</span>
-                      <strong className="text-sm font-bold text-slate-900">₹{pump.prices.petrol} / L</strong>
-                    </div>
+                    <FuelPriceDisplay
+                      prices={pump.fuelPrices || (stationPrices[pump.id] || [])}
+                      variant="compact"
+                    />
                     <Button size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
                       Select Slots
                     </Button>

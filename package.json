@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "server": "python -m uvicorn server.main:app --host 0.0.0.0 --port 5000 --reload",
-    "test:backend": "python -m unittest server.tests.test_backend",
+    "test:backend": "python -m unittest discover -s server/tests -p \"test_*.py\"",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"

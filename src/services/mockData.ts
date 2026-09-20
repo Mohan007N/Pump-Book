@@ -359,8 +359,8 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   },
   {
     id: 'notif-3',
-    title: 'Price Alert: Fuel Rates Steady',
-    message: 'Petrol ₹100.75 / Diesel ₹92.34 across all partner stations today.',
+    title: 'Dynamic Station Pricing Live',
+    message: 'Station-specific verified retail fuel rates are now published across all partner pumps.',
     timestamp: '5 hours ago',
     read: true,
     type: 'alert',

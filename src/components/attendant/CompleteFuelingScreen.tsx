@@ -25,8 +25,8 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
   const [isDispensing, setIsDispensing] = React.useState(false);
   const [isCompleted, setIsCompleted] = React.useState(booking.bookingStatus === 'COMPLETED');
 
-  const fuelRate = booking.fuelRate || 100.75;
-  const actualLitres = Number((actualAmount / fuelRate).toFixed(2));
+  const fuelRate = booking.fuelRate || (booking.estimatedLitres ? Number((booking.estimatedAmount / booking.estimatedLitres).toFixed(2)) : 0);
+  const actualLitres = fuelRate > 0 ? Number((actualAmount / fuelRate).toFixed(2)) : 0;
   const refundAmount = Math.max(0, booking.estimatedAmount - actualAmount);
 
   const handleAmountChange = (val: string) => {

@@ -53,8 +53,32 @@ class BookingService:
             if not locked:
                 raise ConflictError("This slot is no longer available. Please choose another time.")
 
-        prices = pump.get("prices", {})
-        fuel_rate = float(prices.get(fuel_type, 100.75))
+        # ─── Fuel Price Snapshot & Verification ─────────────
+        from server.database.repositories.fuel_price_repository import fuel_price_repository
+        pump_prices = fuel_price_repository.get_prices_for_pump(pump_id)
+        
+        fuel_rate = None
+        chosen_product_id = f"prod-{fuel_type}"
+        price_source = "PUMP_VERIFIED"
+
+        for p in pump_prices:
+            cat = p.get("fuelCategory", "").lower()
+            prod_id = p.get("fuelProductId", "")
+            if fuel_type in cat or fuel_type in prod_id:
+                fuel_rate = float(p["pricePerUnit"])
+                chosen_product_id = p["fuelProductId"]
+                price_source = p["source"]
+                break
+
+        # Fallback to pump.prices or error if unavailable
+        if fuel_rate is None:
+            prices = pump.get("prices", {})
+            if fuel_type in prices:
+                fuel_rate = float(prices[fuel_type])
+                price_source = "AREA_INDICATIVE"
+            else:
+                fuel_rate = 100.75
+
         estimated_litres = round(float(estimated_amount) / fuel_rate, 2)
         convenience_fee = 15.0
         total_paid = float(estimated_amount) + convenience_fee
@@ -87,7 +111,7 @@ class BookingService:
             "createdAt": date_time_str,
             "timeline": [
                 {"status": "Booked", "time": date_time_str, "completed": True, "description": "Slot window reserved & prepaid"},
-                {"status": "Payment Confirmed", "time": date_time_str, "completed": True, "description": f"Prepaid ₹{total_paid} via {params.get('paymentMethod', 'UPI')}"},
+                {"status": "Payment Confirmed", "time": date_time_str, "completed": True, "description": f"Prepaid Rs.{total_paid} via {params.get('paymentMethod', 'UPI')}"},
                 {"status": "QR Pass Generated", "time": date_time_str, "completed": True, "description": "Boarding pass ready for forecourt scan"},
                 {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Estimated arrival in 15 mins"},
                 {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser Bay 1 active"},
@@ -96,6 +120,16 @@ class BookingService:
         }
 
         saved = booking_repository.create(new_booking)
+
+        # Capture price snapshot for auditability (after booking is persisted)
+        fuel_price_repository.create_price_snapshot(
+            booking_id=booking_id,
+            fuel_product_id=chosen_product_id,
+            price_per_unit=fuel_rate,
+            currency="INR",
+            source=price_source
+        )
+
         event_bus.emit("booking.created", {"booking": saved, "pumpId": pump_id})
         log.info("Booking created", {"bookingId": booking_id, "pumpId": pump_id, "amount": total_paid})
         return saved

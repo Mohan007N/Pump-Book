@@ -15,6 +15,7 @@ from server.database.connection import get_db, close_db
 from server.database.migrations.migration_001_initial_schema import up as migration_001
 from server.database.migrations.migration_002_users_auth import up as migration_002
 from server.database.migrations.migration_003_slots_table import up as migration_003
+from server.database.migrations.migration_004_fuel_prices import up as migration_004
 from server.database.seed import seed_database
 
 # Middleware
@@ -31,6 +32,8 @@ from server.modules.staff.staff_routes import router as staff_router
 from server.modules.notifications.notification_routes import router as notification_router
 from server.modules.settlements.settlement_routes import router as settlement_router
 from server.modules.admin.admin_routes import router as admin_router
+from server.modules.fuel_prices.fuel_price_routes import router as fuel_price_router
+from server.modules.fuel_prices.fuel_price_sync_service import fuel_price_sync_service
 
 # Events
 from server.events.handlers.on_booking_created import register_booking_created_handler
@@ -59,9 +62,10 @@ async def lifespan(app: FastAPI):
     migration_001(db)
     migration_002(db)
     migration_003(db)
+    migration_004(db)
 
-    # Seed demo data if pumps table is empty
-    cursor = db.execute("SELECT COUNT(*) as count FROM pumps")
+    # Seed demo data if pumps table is empty or fuel_products table is empty
+    cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
     row = cursor.fetchone()
     if not row or row["count"] == 0:
         seed_database(db)
@@ -76,6 +80,7 @@ async def lifespan(app: FastAPI):
     # ─── Background Jobs ────────────────────────────────────────
     register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
     register_job("daily_settlement", daily_settlement_handler, config.SETTLEMENT_INTERVAL_SECONDS)
+    register_job("daily_fuel_price_sync", fuel_price_sync_service.run_daily_sync, 86400)
     start_all_jobs()
 
     log.info(f"FuelSlot Python Server v2.0.0 running on http://localhost:{config.PORT}")
@@ -110,7 +115,9 @@ app.add_middleware(RateLimiterMiddleware)
 app.add_middleware(RequestLoggerMiddleware)
 register_error_handlers(app)
 
-# ─── API Routes ─────────────────────────────────────────────
+# ─── API Routes (v1 and default) ───────────────────────────
+app.include_router(fuel_price_router, prefix="/api/v1")
+app.include_router(fuel_price_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(pump_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")

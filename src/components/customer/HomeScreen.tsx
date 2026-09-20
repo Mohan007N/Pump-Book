@@ -17,14 +17,14 @@ import {
   X,
   Phone,
   HelpCircle,
-  TrendingUp,
   AlertCircle
 } from 'lucide-react';
-import { PumpStation, Booking } from '../../types';
+import { PumpStation, Booking, FuelPriceItem } from '../../types';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { useTranslation } from '../../services/i18n';
 import { Button } from '../common/Button';
+import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 
 interface HomeScreenProps {
   onNavigate: (route: string) => void;
@@ -47,19 +47,73 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [storedUser, setStoredUser] = useState<{ name?: string } | null>(null);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
 
+  // Dynamic Fuel Price State
+  const [selectedStationId, setSelectedStationId] = useState<string>('');
+  const [stationPrices, setStationPrices] = useState<Record<string, FuelPriceItem[]>>({});
+  const [isLoadingPrices, setIsLoadingPrices] = useState(false);
+
   useEffect(() => {
-    const updateData = () => {
+    let isMounted = true;
+    const updateData = async () => {
       const allPumps = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
       setPumps(allPumps);
       const bookings = storageService.getBookings();
       const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING');
       setActiveBooking(upcoming || null);
       setStoredUser(api.getStoredUser());
+
+      // Fetch verified nearby pump prices from backend API
+      try {
+        const nearbyData = await api.getNearbyPumpsWithPrices();
+        if (isMounted && Array.isArray(nearbyData)) {
+          const priceMap: Record<string, FuelPriceItem[]> = {};
+          nearbyData.forEach((p: any) => {
+            if (p.fuelPrices && Array.isArray(p.fuelPrices)) {
+              priceMap[p.id] = p.fuelPrices;
+            }
+          });
+          setStationPrices(priceMap);
+        }
+      } catch {
+        // Fallback gracefully
+      }
     };
 
     updateData();
-    return storageService.subscribe(updateData);
+    const unsub = storageService.subscribe(updateData);
+    return () => {
+      isMounted = false;
+      unsub();
+    };
   }, []);
+
+  // Fetch prices when selectedStationId changes
+  useEffect(() => {
+    if (!selectedStationId) return;
+    if (stationPrices[selectedStationId] && stationPrices[selectedStationId].length > 0) return;
+
+    let isMounted = true;
+    setIsLoadingPrices(true);
+    api.getPumpFuelPrices(selectedStationId)
+      .then((res) => {
+        if (isMounted && res && Array.isArray(res.prices)) {
+          setStationPrices(prev => ({ ...prev, [selectedStationId]: res.prices }));
+        }
+      })
+      .catch(() => {
+        // Handled as empty
+      })
+      .finally(() => {
+        if (isMounted) setIsLoadingPrices(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedStationId, stationPrices]);
+
+  const selectedStation = pumps.find(p => p.id === selectedStationId) || null;
+  const selectedStationPrices = selectedStationId ? (stationPrices[selectedStationId] || []) : [];
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -149,45 +203,39 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        {/* Right 5/12: Today's Official Fuel Rates Card */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 sm:p-7 shadow-xs flex flex-col justify-between space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Market Benchmark
-              </span>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-                <span>{t('liveRates')}</span>
-              </h2>
+        {/* Right 5/12: Dynamic Station-Specific Fuel Prices */}
+        <div className="lg:col-span-5 flex flex-col justify-between space-y-3">
+          {/* Quick Station Switcher */}
+          {pumps.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">Station:</span>
+              {pumps.slice(0, 4).map((p) => {
+                const isSelected = selectedStationId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => setSelectedStationId(p.id)}
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {p.name.split('—')[1]?.trim() || p.area || p.name}
+                  </button>
+                );
+              })}
             </div>
-            <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-              Chennai Central
-            </span>
-          </div>
+          )}
 
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-center">
-              <span className="text-xs font-semibold text-slate-600 block">{t('petrol')}</span>
-              <span className="text-lg sm:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">₹100.75</span>
-              <span className="text-[10px] text-slate-400">{t('perLitre')}</span>
-            </div>
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-center">
-              <span className="text-xs font-semibold text-slate-600 block">{t('diesel')}</span>
-              <span className="text-lg sm:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">₹92.34</span>
-              <span className="text-[10px] text-slate-400">{t('perLitre')}</span>
-            </div>
-            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-center">
-              <span className="text-xs font-semibold text-slate-600 block">{t('premium')}</span>
-              <span className="text-lg sm:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">₹108.50</span>
-              <span className="text-[10px] text-slate-400">{t('perLitre')}</span>
-            </div>
-          </div>
-
-          <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-3 flex items-center gap-3 text-xs text-blue-900">
-            <Zap className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>Prices are synchronized in real-time with authorized OMC pricing daily at 06:00 AM.</span>
-          </div>
+          <FuelPriceDisplay
+            prices={selectedStationPrices}
+            pumpName={selectedStation?.name}
+            brand={selectedStation?.brand}
+            isLoading={isLoadingPrices}
+            onSelectStation={() => onNavigate('/customer/pumps')}
+            variant="card"
+          />
         </div>
       </div>
 
@@ -502,10 +550,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             {/* Bottom Fuel Prices and CTA */}
             <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between">
-              <div className="text-xs text-slate-600 font-mono-nums">
-                <span className="text-slate-400">{t('petrol')}: </span>
-                <strong className="text-slate-900 font-bold">₹{pump.prices.petrol}/L</strong>
-              </div>
+              <FuelPriceDisplay
+                prices={pump.fuelPrices || (stationPrices[pump.id] || [])}
+                variant="compact"
+              />
               <span className="text-xs font-bold text-blue-700 group-hover:translate-x-1 transition-transform flex items-center gap-1">
                 {t('reserveNow')} <ArrowRight className="w-3.5 h-3.5" />
               </span>

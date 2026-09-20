@@ -3,12 +3,15 @@ import React from 'react';
 import {
   MapPin,
   Star,
-  Zap,
   ChevronRight,
   Radio,
+  Fuel,
+  AlertCircle,
 } from 'lucide-react';
-import { PumpStation, FuelType } from '../../types';
+import { PumpStation, FuelType, FuelPriceItem } from '../../types';
+import { api } from '../../services/api';
 import { Button } from '../common/Button';
+import { formatVerificationTime } from '../../utils/fuelPriceHelpers';
 
 interface PumpRadarMapProps {
   pumps: PumpStation[];
@@ -39,7 +42,34 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const [radiusFilter, setRadiusFilter] = React.useState<number>(15);
   const [radarScanning, setRadarScanning] = React.useState(true);
 
+  const [stationPrices, setStationPrices] = React.useState<FuelPriceItem[]>([]);
+  const [loadingPrices, setLoadingPrices] = React.useState<boolean>(false);
+
   const selectedPump = pumps.find(p => p.id === activePumpId) || pumps[0];
+
+  React.useEffect(() => {
+    if (!selectedPump?.id) return;
+    let isMounted = true;
+    setLoadingPrices(true);
+    api.getPumpFuelPrices(selectedPump.id)
+      .then((res) => {
+        if (isMounted && res && Array.isArray(res.prices)) {
+          setStationPrices(res.prices);
+        } else if (isMounted) {
+          setStationPrices([]);
+        }
+      })
+      .catch(() => {
+        if (isMounted) setStationPrices([]);
+      })
+      .finally(() => {
+        if (isMounted) setLoadingPrices(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedPump?.id]);
 
   const filteredPumps = pumps.filter(p => {
     if (selectedFuelFilter !== 'all' && !p.fuels.includes(selectedFuelFilter)) return false;
@@ -278,40 +308,44 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
               </div>
             </div>
 
-            {/* Live Fuel Rates at Station */}
+            {/* Station Fuel Prices */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-700 uppercase">Live Fuel Rates</span>
-                <span className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
-                  <Zap className="w-3 h-3" /> Real-time Price Sync
+                <span className="text-xs font-bold text-slate-700 uppercase flex items-center gap-1.5">
+                  <Fuel className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Station Fuel Prices</span>
                 </span>
+                {stationPrices.length > 0 && (
+                  <span className="text-[10px] text-slate-500 font-medium">
+                    {formatVerificationTime(stationPrices[0]?.verifiedAt)}
+                  </span>
+                )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="p-2.5 rounded-lg border border-slate-200 bg-white text-center">
-                  <span className="text-[10px] font-bold text-slate-400 block uppercase">Petrol (MS)</span>
-                  <div className="text-sm font-bold text-slate-900 font-mono-nums mt-0.5">
-                    ₹{selectedPump.prices.petrol.toFixed(2)}
-                  </div>
-                  <span className="text-[9px] text-slate-400">per litre</span>
+              {loadingPrices ? (
+                <div className="p-4 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
+                  Loading verified station prices...
                 </div>
-
-                <div className="p-2.5 rounded-lg border border-slate-200 bg-white text-center">
-                  <span className="text-[10px] font-bold text-slate-400 block uppercase">Diesel (HSD)</span>
-                  <div className="text-sm font-bold text-slate-900 font-mono-nums mt-0.5">
-                    ₹{selectedPump.prices.diesel.toFixed(2)}
-                  </div>
-                  <span className="text-[9px] text-slate-400">per litre</span>
+              ) : stationPrices.length === 0 ? (
+                <div className="p-3 text-center text-xs text-amber-700 bg-amber-50 rounded-xl border border-amber-200 flex items-center justify-center gap-1.5 font-medium">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Price unavailable for this station</span>
                 </div>
-
-                <div className="p-2.5 rounded-lg border border-blue-200 bg-blue-50/50 text-center">
-                  <span className="text-[10px] font-bold text-blue-700 block uppercase">XP95 / Speed</span>
-                  <div className="text-sm font-bold text-blue-900 font-mono-nums mt-0.5">
-                    ₹{selectedPump.prices.premium.toFixed(2)}
-                  </div>
-                  <span className="text-[9px] text-blue-600">per litre</span>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {stationPrices.slice(0, 3).map((item) => (
+                    <div key={item.priceId} className="p-2.5 rounded-lg border border-slate-200 bg-white text-center">
+                      <span className="text-[10px] font-bold text-slate-500 block uppercase truncate" title={item.productName}>
+                        {item.productName}
+                      </span>
+                      <div className="text-sm font-bold text-slate-900 font-mono-nums mt-0.5">
+                        ₹{item.pricePerLitre.toFixed(2)}
+                      </div>
+                      <span className="text-[9px] text-slate-400">per {item.unit || 'L'}</span>
+                    </div>
+                  ))}
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Express Bay Amenities */}

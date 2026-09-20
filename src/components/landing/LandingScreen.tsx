@@ -199,7 +199,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Fuel Product</span>
                     <strong className="text-slate-900 font-semibold block mt-0.5">Petrol (MS) · 9.93 Litres</strong>
-                    <span className="text-[11px] text-slate-500 font-mono-nums">Rate: ₹100.75 / Litre</span>
+                    <span className="text-[11px] text-slate-500 font-mono-nums">Dynamic Station Rate · Verified</span>
                   </div>
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Vehicle Registered</span>

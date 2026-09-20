@@ -9,15 +9,17 @@ import {
   Clock,
   AlertTriangle,
   Check,
-  X
+  X,
+  Fuel,
 } from 'lucide-react';
 import { PumpStation, Booking } from '../../types';
 import { storageService } from '../../services/storage';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
+import { AdminFuelPrices } from './AdminFuelPrices';
 
 export const AdminDashboard: React.FC = () => {
-  const [activeTab, setActiveTab] = React.useState<'overview' | 'approvals' | 'pumps' | 'bookings' | 'analytics'>('overview');
+  const [activeTab, setActiveTab] = React.useState<'overview' | 'approvals' | 'fuelPrices' | 'pumps' | 'bookings' | 'analytics'>('overview');
   const [pumps, setPumps] = React.useState<PumpStation[]>([]);
   const [bookings, setBookings] = React.useState<Booking[]>([]);
 
@@ -68,6 +70,7 @@ export const AdminDashboard: React.FC = () => {
                 icon: <Clock className="w-4 h-4" />,
                 badge: pendingPumps.length > 0 ? pendingPumps.length : undefined,
               },
+              { id: 'fuelPrices', label: 'Fuel Prices', icon: <Fuel className="w-4 h-4" /> },
               { id: 'pumps', label: 'Partner Stations', icon: <Building2 className="w-4 h-4" /> },
               { id: 'bookings', label: 'Master Transactions', icon: <Ticket className="w-4 h-4" /> },
               { id: 'analytics', label: 'Financial Analytics', icon: <DollarSign className="w-4 h-4" /> },
@@ -103,6 +106,9 @@ export const AdminDashboard: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 p-5 sm:p-8 overflow-y-auto w-full max-w-[1600px] mx-auto space-y-6 pb-12">
+        {/* FUEL PRICES */}
+        {activeTab === 'fuelPrices' && <AdminFuelPrices />}
+
         {/* OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-6">

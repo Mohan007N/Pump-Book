@@ -17,9 +17,10 @@ import { Booking, PumpStation, StaffMember, SettlementRecord } from '../../types
 import { storageService } from '../../services/storage';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
+import { OwnerFuelPrices } from './OwnerFuelPrices';
 
 export const OwnerDashboard: React.FC = () => {
-  const [activeTab, setActiveTab] = React.useState<'overview' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = React.useState<'overview' | 'prices' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [pumps, setPumps] = React.useState<PumpStation[]>([]);
   const [staff, setStaff] = React.useState<StaffMember[]>([]);
@@ -63,6 +64,7 @@ export const OwnerDashboard: React.FC = () => {
   }, []);
 
   const currentPump = pumps[0] || {
+    id: 'pump-hp-annanagar',
     name: 'HP Fuel Station — Anna Nagar',
     address: 'Plot 1204, 2nd Avenue, Anna Nagar West, Chennai',
   };
@@ -110,19 +112,20 @@ export const OwnerDashboard: React.FC = () => {
       <aside className="w-full md:w-64 bg-white border-r border-slate-200 p-5 shrink-0 flex flex-col justify-between">
         <div className="space-y-6">
           <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
+            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
               <Building2 className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Station Portal</span>
-              <h2 className="text-xs font-bold text-slate-900 truncate">{currentPump.name}</h2>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">Operator Portal</span>
+              <h2 className="text-xs font-bold text-slate-900 truncate max-w-[150px]">{currentPump.name}</h2>
             </div>
           </div>
 
           <nav className="space-y-1">
             {[
               { id: 'overview', label: 'Overview & KPIs', icon: <LayoutDashboard className="w-4 h-4" /> },
-              { id: 'bays', label: 'Live Forecourt Bays', icon: <Fuel className="w-4 h-4" /> },
+              { id: 'prices', label: 'Fuel Prices', icon: <Fuel className="w-4 h-4" /> },
+              { id: 'bays', label: 'Live Forecourt Bays', icon: <Radio className="w-4 h-4" /> },
               { id: 'slots', label: 'Slot Capacity', icon: <Clock className="w-4 h-4" /> },
               { id: 'staff', label: 'Forecourt Staff', icon: <Users className="w-4 h-4" /> },
               { id: 'earnings', label: 'Daily Settlements', icon: <DollarSign className="w-4 h-4" /> },
@@ -157,6 +160,11 @@ export const OwnerDashboard: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 p-5 sm:p-8 overflow-y-auto w-full max-w-[1600px] mx-auto space-y-6 pb-12">
+        {/* TAB: FUEL PRICES */}
+        {activeTab === 'prices' && (
+          <OwnerFuelPrices pumpId={currentPump.id} pumpName={currentPump.name} />
+        )}
+
         {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
           <div className="space-y-6">

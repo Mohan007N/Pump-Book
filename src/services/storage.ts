@@ -138,12 +138,14 @@ export const storageService = {
       availableSlotsCount: 16,
       approxServiceTime: '6-8 mins',
       fuels: newPump.fuels || ['petrol', 'diesel'],
-      prices: {
-        petrol: 100.75,
-        diesel: 92.34,
-        premium: 108.50,
-        cng: 86.50,
+      prices: newPump.prices || {
+        petrol: 0,
+        diesel: 0,
+        premium: 0,
+        cng: 0,
       },
+      fuelPrices: [],
+      pricesAvailable: false,
       amenities: ['Air Gauge', 'Clean Restrooms', 'Digital Payment'],
       imageUrl: 'https://images.unsplash.com/photo-1545454675-3531b543be5d?auto=format&fit=crop&w=800&q=80',
       phone: newPump.phone || '+91 98400 00000',
@@ -192,8 +194,20 @@ export const storageService = {
   }): Booking {
     const bookings = this.getBookings();
     const id = `FS-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const fuelRate = params.pump.prices[params.fuelType];
-    const estimatedLitres = Number((params.estimatedAmount / fuelRate).toFixed(2));
+    let fuelRate = 0;
+    if (params.pump.fuelPrices && params.pump.fuelPrices.length > 0) {
+      const match = params.pump.fuelPrices.find(
+        p => p.fuelType.toLowerCase() === params.fuelType ||
+        (p.fuelType === 'PREMIUM_PETROL' && params.fuelType === 'premium')
+      );
+      if (match && match.pricePerLitre > 0) {
+        fuelRate = match.pricePerLitre;
+      }
+    }
+    if (!fuelRate && params.pump.prices) {
+      fuelRate = params.pump.prices[params.fuelType] || 0;
+    }
+    const estimatedLitres = fuelRate > 0 ? Number((params.estimatedAmount / fuelRate).toFixed(2)) : 0;
     const convenienceFee = 15;
     const totalPaid = params.estimatedAmount + convenienceFee;
 
@@ -294,7 +308,7 @@ export const storageService = {
     if (idx === -1) return null;
 
     const b = bookings[idx];
-    const actualLitres = Number((actualAmount / b.fuelRate).toFixed(2));
+    const actualLitres = b.fuelRate > 0 ? Number((actualAmount / b.fuelRate).toFixed(2)) : 0;
     const refund = Math.max(0, b.estimatedAmount - actualAmount);
 
     b.actualAmount = actualAmount;

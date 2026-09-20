@@ -14,9 +14,12 @@ import {
   MapPin,
   Sparkles,
 } from 'lucide-react';
-import { PumpStation, FuelType, Booking } from '../../types';
+import { PumpStation, FuelType, Booking, FuelPriceItem } from '../../types';
 import { Button } from '../common/Button';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
+import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
+import { formatPriceSource } from '../../utils/fuelPriceHelpers';
 import confetti from 'canvas-confetti';
 
 interface BookingFlowProps {
@@ -40,6 +43,37 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [selectedFuel, setSelectedFuel] = React.useState<FuelType>(initialFuel);
   const [estimatedAmount, setEstimatedAmount] = React.useState<number>(1000);
   const [customAmountStr, setCustomAmountStr] = React.useState<string>('1000');
+  const [stationPrices, setStationPrices] = React.useState<FuelPriceItem[]>([]);
+  const [loadingPrices, setLoadingPrices] = React.useState(true);
+
+  // Load verified prices
+  React.useEffect(() => {
+    let isMounted = true;
+    api.getPumpFuelPrices(pump.id)
+      .then(res => {
+        if (isMounted && res && Array.isArray(res.prices)) {
+          setStationPrices(res.prices);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isMounted) setLoadingPrices(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [pump.id]);
+
+  const selectedPriceItem = stationPrices.find(
+    p => p.fuelType.toLowerCase() === selectedFuel ||
+    (p.fuelType === 'PREMIUM_PETROL' && selectedFuel === 'premium')
+  ) || stationPrices[0] || null;
+
+  const fuelRate = selectedPriceItem?.pricePerLitre || 0;
+  const isPriceAvailable = fuelRate > 0;
+  const estimatedLitres = isPriceAvailable ? Number((estimatedAmount / fuelRate).toFixed(2)) : 0;
+  const convenienceFee = 15;
+  const totalAmount = estimatedAmount + convenienceFee;
 
   // Customer & Vehicle State
   const [customerName, setCustomerName] = React.useState('Mohan K.');
@@ -50,11 +84,6 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [paymentMethod, setPaymentMethod] = React.useState<'UPI' | 'CARD' | 'WALLET'>('UPI');
   const [selectedUpiApp, setSelectedUpiApp] = React.useState<'phonepe' | 'gpay' | 'paytm'>('phonepe');
   const [paymentState, setPaymentState] = React.useState<'idle' | 'processing' | 'failed' | 'success'>('idle');
-
-  const fuelRate = pump.prices[selectedFuel];
-  const estimatedLitres = Number((estimatedAmount / fuelRate).toFixed(2));
-  const convenienceFee = 15;
-  const totalAmount = estimatedAmount + convenienceFee;
 
   const handleQuickAmount = (amt: number) => {
     setEstimatedAmount(amt);
@@ -186,36 +215,41 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                 <span>2. Fuel Product & Value</span>
               </span>
               <span className="text-xs text-slate-500 font-mono-nums">
-                Rate: <strong className="text-slate-900">₹{fuelRate}/L</strong>
+                {isPriceAvailable ? (
+                  <>
+                    Rate: <strong className="text-slate-900">₹{fuelRate.toFixed(2)}/L</strong>{' '}
+                    <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-semibold">
+                      {formatPriceSource(selectedPriceItem?.source)}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded text-[10px] font-semibold border border-amber-200">
+                    Price unavailable
+                  </span>
+                )}
               </span>
             </div>
 
             {/* Fuel Product Selector */}
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { type: 'petrol' as FuelType, name: 'Petrol (MS)', price: pump.prices.petrol },
-                { type: 'diesel' as FuelType, name: 'Diesel (HSD)', price: pump.prices.diesel },
-                { type: 'premium' as FuelType, name: 'XP95 Premium', price: pump.prices.premium },
-              ].map((f) => (
-                <button
-                  key={f.type}
-                  type="button"
-                  onClick={() => setSelectedFuel(f.type)}
-                  className={`p-3.5 rounded-xl border text-left cursor-pointer transition-all ${
-                    selectedFuel === f.type
-                      ? 'bg-blue-50/80 border-blue-600 text-blue-900 ring-2 ring-blue-600 shadow-xs'
-                      : 'bg-white border-slate-200 hover:border-slate-300 text-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold block">{f.name}</span>
-                    {selectedFuel === f.type && <Check className="w-3.5 h-3.5 text-blue-600" />}
-                  </div>
-                  <div className="text-base font-extrabold font-mono-nums text-slate-900 mt-1">₹{f.price}</div>
-                  <span className="text-[10px] text-slate-400">per litre</span>
-                </button>
-              ))}
-            </div>
+            {loadingPrices ? (
+              <div className="py-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
+                Loading verified station rates...
+              </div>
+            ) : stationPrices.length === 0 ? (
+              <div className="p-3 text-center text-xs text-amber-800 bg-amber-50 rounded-xl border border-amber-200 font-medium">
+                Price verification pending for this station.
+              </div>
+            ) : (
+              <FuelPriceDisplay
+                prices={stationPrices}
+                variant="selector"
+                selectedFuelId={selectedFuel}
+                onSelectFuel={(item) => {
+                  const mappedType = item.fuelType === 'PREMIUM_PETROL' ? 'premium' : item.fuelType.toLowerCase() as FuelType;
+                  setSelectedFuel(mappedType);
+                }}
+              />
+            )}
 
             {/* Prepaid Amount & Volume Calculation */}
             <div className="space-y-3 pt-2">
@@ -478,10 +512,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
               <Button
                 size="lg"
                 fullWidth
+                disabled={!isPriceAvailable}
                 onClick={() => executePayment(false)}
                 className="py-4 text-base font-bold tracking-tight shadow-md"
               >
-                Pay ₹{totalAmount} & Confirm Reservation
+                {isPriceAvailable ? `Pay ₹${totalAmount} & Confirm Reservation` : 'Price Unavailable for Selected Fuel'}
               </Button>
 
               <div className="flex items-center justify-center gap-6 text-[11px] text-slate-400">
@@ -537,7 +572,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Fuel & Rate</span>
                 <strong className="text-slate-900 font-semibold capitalize">
-                  {selectedFuel} (₹{fuelRate}/L)
+                  {selectedPriceItem?.productName || selectedFuel} ({isPriceAvailable ? `₹${fuelRate.toFixed(2)}/L` : 'Price unavailable'})
                 </strong>
               </div>
 
@@ -596,10 +631,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
 
           <Button
             size="md"
-            disabled={paymentState === 'processing'}
+            disabled={paymentState === 'processing' || !isPriceAvailable}
             onClick={() => executePayment(false)}
           >
-            {paymentState === 'processing' ? 'Processing...' : `Pay ₹${totalAmount}`}
+            {paymentState === 'processing' ? 'Processing...' : isPriceAvailable ? `Pay ₹${totalAmount}` : 'Price Unavailable'}
           </Button>
         </div>
       </div>

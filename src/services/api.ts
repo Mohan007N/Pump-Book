@@ -354,6 +354,104 @@ export const api = {
     return res.json();
   },
 
+  // ─── FUEL PRICES (DYNAMIC BACKEND-DRIVEN) ─────────────────
+  async getPumpFuelPrices(pumpId: string) {
+    const res = await authFetch(`${API_BASE}/v1/pumps/${encodeURIComponent(pumpId)}/fuel-prices`);
+    if (!res.ok) throw new Error('Failed to fetch pump fuel prices');
+    return res.json();
+  },
+
+  async getPumpFuelPriceHistory(pumpId: string, fuelProductId?: string) {
+    const url = fuelProductId
+      ? `${API_BASE}/v1/pumps/${encodeURIComponent(pumpId)}/fuel-prices/history?fuelProductId=${encodeURIComponent(fuelProductId)}`
+      : `${API_BASE}/v1/pumps/${encodeURIComponent(pumpId)}/fuel-prices/history`;
+    const res = await authFetch(url);
+    if (!res.ok) throw new Error('Failed to fetch price history');
+    return res.json();
+  },
+
+  async createPumpFuelPrice(pumpId: string, data: { fuelProductId: string; pricePerUnit: number; source?: string; sourceReference?: string }) {
+    const res = await authFetch(`${API_BASE}/v1/pumps/${encodeURIComponent(pumpId)}/fuel-prices`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Failed to update fuel price');
+    }
+    return res.json();
+  },
+
+  async updatePumpFuelPrice(pumpId: string, priceId: string, data: { pricePerUnit: number; source?: string; sourceReference?: string }) {
+    const res = await authFetch(`${API_BASE}/v1/pumps/${encodeURIComponent(pumpId)}/fuel-prices/${encodeURIComponent(priceId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error?.message || 'Failed to update fuel price');
+    }
+    return res.json();
+  },
+
+  async getFuelProducts() {
+    const res = await authFetch(`${API_BASE}/v1/fuel-products`);
+    if (!res.ok) throw new Error('Failed to fetch fuel products');
+    return res.json();
+  },
+
+  async getNearbyPumpsWithPrices(lat?: number, lng?: number, radiusKm?: number, city?: string) {
+    const params = new URLSearchParams();
+    if (lat !== undefined) params.append('lat', String(lat));
+    if (lng !== undefined) params.append('lng', String(lng));
+    if (radiusKm !== undefined) params.append('radiusKm', String(radiusKm));
+    if (city) params.append('city', city);
+
+    const res = await authFetch(`${API_BASE}/v1/pumps/nearby?${params.toString()}`);
+    if (!res.ok) throw new Error('Failed to fetch nearby pumps with prices');
+    return res.json();
+  },
+
+  async adminGetFuelPrices(filters: { pumpId?: string; city?: string; brand?: string; category?: string; source?: string } = {}) {
+    const params = new URLSearchParams();
+    if (filters.pumpId) params.append('pumpId', filters.pumpId);
+    if (filters.city) params.append('city', filters.city);
+    if (filters.brand) params.append('brand', filters.brand);
+    if (filters.category) params.append('category', filters.category);
+    if (filters.source) params.append('source', filters.source);
+
+    const res = await authFetch(`${API_BASE}/v1/admin/fuel-prices?${params.toString()}`);
+    if (!res.ok) throw new Error('Failed to fetch admin fuel prices');
+    return res.json();
+  },
+
+  async adminVerifyFuelPrice(priceId: string, approve: boolean = true) {
+    const endpoint = approve ? 'verify' : 'reject';
+    const res = await authFetch(`${API_BASE}/v1/admin/fuel-prices/${encodeURIComponent(priceId)}/${endpoint}`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error('Failed to verify/reject price');
+    return res.json();
+  },
+
+  async adminOverrideFuelPrice(priceId: string, pricePerUnit: number, reason?: string) {
+    const res = await authFetch(`${API_BASE}/v1/admin/fuel-prices/${encodeURIComponent(priceId)}/override`, {
+      method: 'POST',
+      body: JSON.stringify({ pricePerUnit, reason }),
+    });
+    if (!res.ok) throw new Error('Failed to override price');
+    return res.json();
+  },
+
+  async adminGetPriceAuditLogs(pumpId?: string) {
+    const url = pumpId
+      ? `${API_BASE}/v1/admin/fuel-prices/audit-logs?pumpId=${encodeURIComponent(pumpId)}`
+      : `${API_BASE}/v1/admin/fuel-prices/audit-logs`;
+    const res = await authFetch(url);
+    if (!res.ok) throw new Error('Failed to fetch price audit logs');
+    return res.json();
+  },
+
   // ─── HEALTH ────────────────────────────────────────────────
   async getHealth() {
     const res = await fetch(`${API_BASE}/health`);
