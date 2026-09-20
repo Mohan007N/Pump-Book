@@ -8,6 +8,7 @@ from server.utils.errors import UnauthorizedError, ForbiddenError
 
 DEMO_USER = {
     "userId": "user-customer-demo",
+    "id": "user-customer-demo",
     "email": "customer@fuelslot.in",
     "role": "customer",
     "name": "Mohan K."
@@ -22,10 +23,15 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict[
     """
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
-        return auth_service.verify_access_token(token)
+        user = dict(auth_service.verify_access_token(token))
+        if "userId" in user and "id" not in user:
+            user["id"] = user["userId"]
+        elif "id" in user and "userId" not in user:
+            user["userId"] = user["id"]
+        return user
 
     if config.DEMO_MODE:
-        return DEMO_USER
+        return dict(DEMO_USER)
 
     raise UnauthorizedError("Authentication required. Provide Bearer token.")
 
@@ -35,12 +41,17 @@ async def get_optional_user(authorization: Optional[str] = Header(None)) -> Opti
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
         try:
-            return auth_service.verify_access_token(token)
+            user = dict(auth_service.verify_access_token(token))
+            if "userId" in user and "id" not in user:
+                user["id"] = user["userId"]
+            elif "id" in user and "userId" not in user:
+                user["userId"] = user["id"]
+            return user
         except UnauthorizedError:
             pass
 
     if config.DEMO_MODE:
-        return DEMO_USER
+        return dict(DEMO_USER)
 
     return None
 

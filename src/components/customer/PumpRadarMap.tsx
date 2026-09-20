@@ -50,21 +50,23 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   React.useEffect(() => {
     if (!selectedPump?.id) return;
     let isMounted = true;
-    setLoadingPrices(true);
-    api.getPumpFuelPrices(selectedPump.id)
-      .then((res) => {
+
+    const loadPrices = async () => {
+      try {
+        const res = await api.getPumpFuelPrices(selectedPump.id);
         if (isMounted && res && Array.isArray(res.prices)) {
           setStationPrices(res.prices);
         } else if (isMounted) {
           setStationPrices([]);
         }
-      })
-      .catch(() => {
+      } catch {
         if (isMounted) setStationPrices([]);
-      })
-      .finally(() => {
+      } finally {
         if (isMounted) setLoadingPrices(false);
-      });
+      }
+    };
+
+    loadPrices();
 
     return () => {
       isMounted = false;

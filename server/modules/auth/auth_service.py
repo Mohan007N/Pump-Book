@@ -123,6 +123,7 @@ class AuthService:
 
         token_payload = {
             "userId": user["id"],
+            "id": user["id"],
             "email": user["email"],
             "role": user["role"],
             "name": user["name"]
@@ -174,6 +175,7 @@ class AuthService:
         refresh_token_repository.delete_by_token(token)
         token_payload = {
             "userId": user["id"],
+            "id": user["id"],
             "email": user["email"],
             "role": user["role"],
             "name": user["name"]

@@ -40,7 +40,7 @@ class PumpRepository:
         db = get_db()
         pump_id = p.get("id") or f"pump-{int(time.time() * 1000)}"
         fuels = p.get("fuels", ["petrol", "diesel"])
-        prices = p.get("prices", {"petrol": 100.75, "diesel": 92.34})
+        prices = p.get("prices", {})
         amenities = p.get("amenities", [])
 
         db.execute("""

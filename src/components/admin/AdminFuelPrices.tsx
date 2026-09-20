@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../services/api';
+import { wsClient } from '../../services/websocket';
 import { PriceAuditLog } from '../../types';
 import { formatPriceSource, formatVerificationTime } from '../../utils/fuelPriceHelpers';
 
@@ -36,25 +37,24 @@ export const AdminFuelPrices: React.FC = () => {
   const [overrideReason, setOverrideReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
+  const loadData = useCallback(async (showLoading = true) => {
+    if (showLoading) setIsLoading(true);
     setErrorMsg(null);
     try {
-      // 1. Load prices with filters
-      const pricesRes = await api.adminGetFuelPrices({
-        city: selectedCity || undefined,
-        brand: selectedBrand || undefined,
-        category: selectedCategory || undefined,
-        source: selectedSource || undefined,
-      });
+      const [pricesRes, logsRes] = await Promise.all([
+        api.adminGetFuelPrices({
+          city: selectedCity || undefined,
+          brand: selectedBrand || undefined,
+          category: selectedCategory || undefined,
+          source: selectedSource || undefined,
+        }),
+        api.adminGetPriceAuditLogs(),
+      ]);
       if (Array.isArray(pricesRes)) {
         setPrices(pricesRes);
       } else {
         setPrices([]);
       }
-
-      // 2. Load audit logs
-      const logsRes = await api.adminGetPriceAuditLogs();
       if (Array.isArray(logsRes)) {
         setAuditLogs(logsRes);
       }
@@ -66,8 +66,42 @@ export const AdminFuelPrices: React.FC = () => {
   }, [selectedCity, selectedBrand, selectedCategory, selectedSource]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let isMounted = true;
+    const fetchInitial = async () => {
+      try {
+        const [pricesRes, logsRes] = await Promise.all([
+          api.adminGetFuelPrices({
+            city: selectedCity || undefined,
+            brand: selectedBrand || undefined,
+            category: selectedCategory || undefined,
+            source: selectedSource || undefined,
+          }),
+          api.adminGetPriceAuditLogs(),
+        ]);
+        if (isMounted) {
+          if (Array.isArray(pricesRes)) setPrices(pricesRes);
+          else setPrices([]);
+          if (Array.isArray(logsRes)) setAuditLogs(logsRes);
+        }
+      } catch (err: any) {
+        if (isMounted) setErrorMsg(err.message || 'Failed to load administrative fuel prices');
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    };
+
+    fetchInitial();
+
+    // Subscribe to live price updates across all stations
+    const unsub = wsClient.subscribe('prices:all', () => {
+      loadData(false);
+    });
+
+    return () => {
+      isMounted = false;
+      unsub();
+    };
+  }, [loadData, selectedCity, selectedBrand, selectedCategory, selectedSource]);
 
   const handleVerify = async (priceId: string) => {
     setErrorMsg(null);
@@ -176,7 +210,7 @@ export const AdminFuelPrices: React.FC = () => {
           </div>
 
           <button
-            onClick={loadData}
+            onClick={() => { loadData(); }}
             disabled={isLoading}
             className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer"
             title="Refresh"

@@ -11,11 +11,20 @@ class EventBus:
         self._handlers: dict[str, list[Callable]] = {}
 
     def on(self, event_name: str, handler: Callable) -> None:
-        self._handlers.setdefault(event_name, []).append(handler)
+        handlers = self._handlers.setdefault(event_name, [])
+        if handler not in handlers:
+            handlers.append(handler)
+
+    def off(self, event_name: str, handler: Callable) -> None:
+        if event_name in self._handlers and handler in self._handlers[event_name]:
+            self._handlers[event_name].remove(handler)
+
+    def clear(self) -> None:
+        self._handlers.clear()
 
     def emit(self, event_name: str, data: dict[str, Any]) -> None:
         log.debug(f"Event emitted: {event_name}", {"event": event_name})
-        handlers = self._handlers.get(event_name, [])
+        handlers = list(self._handlers.get(event_name, []))
 
         for handler in handlers:
             try:

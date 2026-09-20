@@ -40,26 +40,23 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
   const [newSource, setNewSource] = useState<string>('PUMP_VERIFIED');
   const [sourceRef, setSourceRef] = useState<string>('');
 
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
+  const loadData = useCallback(async (showLoading = true) => {
+    if (showLoading) setIsLoading(true);
     setErrorMsg(null);
     try {
-      // 1. Fetch current pump prices
-      const priceRes = await api.getPumpFuelPrices(pumpId);
+      const [priceRes, histRes, prodRes] = await Promise.all([
+        api.getPumpFuelPrices(pumpId),
+        api.getPumpFuelPriceHistory(pumpId),
+        api.getFuelProducts(),
+      ]);
       if (priceRes && Array.isArray(priceRes.prices)) {
         setPrices(priceRes.prices);
       } else {
         setPrices([]);
       }
-
-      // 2. Fetch history
-      const histRes = await api.getPumpFuelPriceHistory(pumpId);
       if (Array.isArray(histRes)) {
         setHistory(histRes);
       }
-
-      // 3. Fetch all system fuel products for addition
-      const prodRes = await api.getFuelProducts();
       if (Array.isArray(prodRes)) {
         setProducts(prodRes);
       }
@@ -71,16 +68,37 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
   }, [pumpId]);
 
   useEffect(() => {
-    loadData();
+    let isMounted = true;
+    const fetchInitial = async () => {
+      try {
+        const [priceRes, histRes, prodRes] = await Promise.all([
+          api.getPumpFuelPrices(pumpId),
+          api.getPumpFuelPriceHistory(pumpId),
+          api.getFuelProducts(),
+        ]);
+        if (isMounted) {
+          if (priceRes && Array.isArray(priceRes.prices)) setPrices(priceRes.prices);
+          if (Array.isArray(histRes)) setHistory(histRes);
+          if (Array.isArray(prodRes)) setProducts(prodRes);
+        }
+      } catch (err: any) {
+        if (isMounted) setErrorMsg(err.message || 'Failed to load fuel prices');
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    };
+
+    fetchInitial();
 
     // Subscribe to live price updates for this pump
     const unsub = wsClient.subscribe(`pump:${pumpId}`, (msg: any) => {
       if (msg?.type === 'fuel-price.updated' || msg?.type === 'fuel-price.batch-updated') {
-        loadData();
+        loadData(false);
       }
     });
 
     return () => {
+      isMounted = false;
       unsub();
     };
   }, [loadData, pumpId]);
@@ -180,7 +198,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
 
         <div className="flex items-center gap-3">
           <button
-            onClick={loadData}
+            onClick={() => { loadData(); }}
             disabled={isLoading}
             className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
             title="Refresh prices"

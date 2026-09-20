@@ -77,7 +77,11 @@ def is_slot_expired(slot_time: str, slot_date: str) -> bool:
     except ValueError:
         return False
 
-    slot_end = date_obj.replace(hour=end_hour, minute=end_min, second=0)
+    if end_hour >= 24:
+        from datetime import timedelta
+        slot_end = date_obj.replace(hour=0, minute=end_min, second=0) + timedelta(days=1)
+    else:
+        slot_end = date_obj.replace(hour=end_hour, minute=end_min, second=0)
     return datetime.now() > slot_end
 
 

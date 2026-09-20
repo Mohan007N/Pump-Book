@@ -41,6 +41,7 @@ from server.events.handlers.on_booking_completed import register_booking_complet
 from server.events.handlers.on_booking_cancelled import register_booking_cancelled_handler
 from server.events.handlers.on_pump_approved import register_pump_approved_handler
 from server.events.handlers.on_slot_updated import register_slot_updated_handler
+from server.events.handlers.on_fuel_price_updated import register_fuel_price_updated_handler
 
 # Background Jobs
 from server.jobs.job_queue import register_job, start_all_jobs, stop_all_jobs
@@ -76,6 +77,7 @@ async def lifespan(app: FastAPI):
     register_booking_cancelled_handler()
     register_pump_approved_handler()
     register_slot_updated_handler()
+    register_fuel_price_updated_handler()
 
     # ─── Background Jobs ────────────────────────────────────────
     register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)

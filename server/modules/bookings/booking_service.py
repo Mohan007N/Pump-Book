@@ -70,14 +70,15 @@ class BookingService:
                 price_source = p["source"]
                 break
 
-        # Fallback to pump.prices or error if unavailable
+        # Fallback to pump.prices or reject if unavailable
         if fuel_rate is None:
             prices = pump.get("prices", {})
-            if fuel_type in prices:
+            if fuel_type in prices and float(prices[fuel_type]) > 0:
                 fuel_rate = float(prices[fuel_type])
                 price_source = "AREA_INDICATIVE"
-            else:
-                fuel_rate = 100.75
+
+        if fuel_rate is None or fuel_rate <= 0:
+            raise ValidationError(f"Price unavailable for '{fuel_type}' at {pump.get('name', 'this station')}. FuelSlot requires a verified price to create an express reservation.")
 
         estimated_litres = round(float(estimated_amount) / fuel_rate, 2)
         convenience_fee = 15.0
@@ -186,7 +187,13 @@ class BookingService:
             raise NotFoundError("Booking", booking_id)
 
         actual = float(actual_amount) if actual_amount else float(booking.get("estimatedAmount", 0))
-        fuel_rate = float(booking.get("fuelRate") or 100.75)
+        fuel_rate = float(booking.get("fuelRate") or 0.0)
+        if fuel_rate <= 0:
+            snapshot = fuel_price_repository.find_price_snapshot(booking_id)
+            if snapshot and float(snapshot.get("pricePerUnit", 0)) > 0:
+                fuel_rate = float(snapshot["pricePerUnit"])
+            else:
+                fuel_rate = 100.0  # Safe nonzero fallback for volume calculation
         actual_litres = round(actual / fuel_rate, 2)
         refund_amount = max(0.0, float(booking.get("estimatedAmount", 0)) - actual)
         completed_at = format_date_time()

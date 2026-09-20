@@ -19,7 +19,7 @@ class RegisterPumpRequest(BaseModel):
     availableSlotsCount: Optional[int] = 16
     approxServiceTime: Optional[str] = "6-8 mins"
     fuels: Optional[list[str]] = ["petrol", "diesel"]
-    prices: Optional[dict[str, float]] = {"petrol": 100.75, "diesel": 92.34}
+    prices: Optional[dict[str, float]] = None
     amenities: Optional[list[str]] = []
     imageUrl: Optional[str] = ""
     phone: Optional[str] = ""

@@ -159,39 +159,57 @@ class WebSocketClient {
   private handleIncomingMessage(msg: any) {
     const { channel, type } = msg;
 
-    // Dispatch to specific channel subscribers
-    if (channel && this.channelHandlers.has(channel)) {
-      this.channelHandlers.get(channel)!.forEach(h => {
-        try {
-          h(msg);
-        } catch (e) {
-          console.error('[WebSocket] Handler error', e);
-        }
-      });
-    }
+    const getAliases = (ch?: string): string[] => {
+      if (!ch) return [];
+      const aliases = [ch];
+      if (ch.startsWith('pump:')) aliases.push('pumps:' + ch.slice(5));
+      else if (ch.startsWith('pumps:')) aliases.push('pump:' + ch.slice(6));
+      return aliases;
+    };
+
+    // Dispatch to specific channel subscribers (including aliases)
+    const aliases = getAliases(channel);
+    const notifiedHandlers = new Set<MessageHandler>();
+
+    aliases.forEach(ch => {
+      if (this.channelHandlers.has(ch)) {
+        this.channelHandlers.get(ch)!.forEach(h => {
+          if (!notifiedHandlers.has(h)) {
+            notifiedHandlers.add(h);
+            try {
+              h(msg);
+            } catch (e) {
+              console.error('[WebSocket] Handler error', e);
+            }
+          }
+        });
+      }
+    });
 
     // Also dispatch to wildcard '*' subscribers
     if (this.channelHandlers.has('*')) {
       this.channelHandlers.get('*')!.forEach(h => {
-        try {
-          h(msg);
-        } catch (e) {
-          console.error('[WebSocket] Wildcard handler error', e);
+        if (!notifiedHandlers.has(h)) {
+          notifiedHandlers.add(h);
+          try {
+            h(msg);
+          } catch (e) {
+            console.error('[WebSocket] Wildcard handler error', e);
+          }
         }
       });
     }
 
-    // Auto-sync storage on core business events
-    if (type === 'BOOKING_COMPLETED' && msg.bookingId) {
-      // Refresh local booking if updated
-      const bookings = storageService.getBookings();
-      const b = bookings.find(item => item.id === msg.bookingId);
-      if (b && b.bookingStatus !== 'COMPLETED') {
-        b.bookingStatus = 'COMPLETED';
-        if (msg.actualAmount) b.actualAmount = msg.actualAmount;
-        if (msg.refundAmount) b.refundAmount = msg.refundAmount;
-        storageService.savePumps(storageService.getPumps()); // triggers subscriber notification
-      }
+    // Auto-sync storage on core business events across all connected clients
+    if (
+      type === 'BOOKING_CREATED' ||
+      type === 'BOOKING_COMPLETED' ||
+      type === 'BOOKING_CANCELLED' ||
+      type === 'QUEUE_UPDATED' ||
+      type === 'SLOT_UPDATED' ||
+      type === 'PUMP_APPROVED'
+    ) {
+      storageService.syncFromBackend();
     }
   }
 }

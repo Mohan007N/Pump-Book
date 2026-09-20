@@ -11,25 +11,37 @@ log = create_logger("Event:BookingCreated")
 
 def handle_booking_created(data: dict) -> None:
     booking = data.get("booking", {})
+    booking_id = booking.get("id")
+    customer_id = booking.get("customerId") or "user-customer-demo"
+    pump_id = booking.get("pumpId")
 
     # Create notification for the customer
     try:
         notification_repository.create({
             "id": generate_id("notif"),
-            "userId": booking.get("customerId"),
+            "userId": customer_id,
             "title": "Slot Reserved!",
             "message": f"Your fuel slot at {booking.get('pumpName')} for {booking.get('timeSlot')} on {booking.get('date')} is confirmed.",
             "timestamp": datetime.now().strftime("%d %b %Y, %I:%M %p"),
             "read": False,
             "type": "booking",
-            "bookingId": booking.get("id")
+            "bookingId": booking_id
         })
     except Exception as err:
         log.error("Failed to create booking notification", {"error": str(err)})
 
-    # Broadcast slot update and queue update via WebSocket
+    # Broadcast slot update, queue update, and booking events via WebSocket
     try:
-        pump_id = booking.get("pumpId")
+        ws_broadcast(f"booking:{booking_id}", {
+            "type": "BOOKING_CREATED",
+            "booking": booking
+        })
+
+        ws_broadcast(f"user:{customer_id}", {
+            "type": "BOOKING_CREATED",
+            "booking": booking
+        })
+
         ws_broadcast(f"slots:{pump_id}", {
             "type": "SLOT_UPDATED",
             "pumpId": pump_id,
@@ -41,16 +53,21 @@ def handle_booking_created(data: dict) -> None:
             "type": "QUEUE_UPDATED",
             "pumpId": pump_id,
             "booking": {
-                "id": booking.get("id"),
+                "id": booking_id,
                 "customerName": booking.get("customerName"),
                 "timeSlot": booking.get("timeSlot"),
                 "status": booking.get("bookingStatus")
             }
         })
+
+        ws_broadcast("bookings:all", {
+            "type": "BOOKING_CREATED",
+            "booking": booking
+        })
     except Exception as err:
         log.error("Failed to broadcast WebSocket event", {"error": str(err)})
 
-    log.info("Handled booking.created", {"bookingId": booking.get("id")})
+    log.info("Handled booking.created", {"bookingId": booking_id})
 
 
 def register_booking_created_handler() -> None:

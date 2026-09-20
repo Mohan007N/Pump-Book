@@ -40,6 +40,15 @@ class ChannelManager:
     def get_connected_count(self) -> int:
         return len(self.clients)
 
+    @staticmethod
+    def _get_channel_aliases(channel: str) -> set[str]:
+        aliases = {channel}
+        if channel.startswith("pump:"):
+            aliases.add("pumps:" + channel[5:])
+        elif channel.startswith("pumps:"):
+            aliases.add("pump:" + channel[6:])
+        return aliases
+
     async def broadcast(self, channel: str, data: dict[str, Any]) -> None:
         payload = {
             "channel": channel,
@@ -48,9 +57,10 @@ class ChannelManager:
         }
         message = json.dumps(payload)
         dead_clients: list[ClientConnection] = []
+        aliases = self._get_channel_aliases(channel)
 
         for client in list(self.clients):
-            if channel in client.subscriptions or "*" in client.subscriptions:
+            if "*" in client.subscriptions or any(a in client.subscriptions for a in aliases):
                 try:
                     await client.send(message)
                 except Exception:
@@ -67,9 +77,14 @@ def ws_broadcast(channel: str, data: dict[str, Any]) -> None:
     """Synchronous or async-compatible broadcast helper."""
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(manager.broadcast(channel, data))
+        task = loop.create_task(manager.broadcast(channel, data))
+        # Protect against unhandled task exceptions
+        task.add_done_callback(lambda t: t.exception() if not t.cancelled() and t.exception() else None)
     except RuntimeError:
-        asyncio.run(manager.broadcast(channel, data))
+        try:
+            asyncio.run(manager.broadcast(channel, data))
+        except Exception as e:
+            log.error(f"Failed in sync broadcast fallback for {channel}: {str(e)}")
 
 
 def get_connected_count() -> int:

@@ -22,6 +22,15 @@ def handle_pump_approved(data: dict) -> None:
     except Exception as err:
         log.error("Failed to create pump approval notification", {"error": str(err)})
 
+    try:
+        from server.websocket.channels import ws_broadcast
+        ws_broadcast("pumps:all", {
+            "type": "PUMP_APPROVED",
+            "pump": pump
+        })
+    except Exception as err:
+        log.error("Failed to broadcast pump approved event", {"error": str(err)})
+
     log.info("Handled pump.approved", {"pumpId": pump.get("id")})
 
 

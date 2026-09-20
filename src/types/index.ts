@@ -82,7 +82,7 @@ export interface PumpStation {
   availableSlotsCount: number;
   approxServiceTime: string;
   fuels: FuelType[];
-  prices: Record<FuelType, number>;
+  prices?: Partial<Record<FuelType, number>>;
   fuelPrices?: FuelPriceItem[];
   pricesAvailable?: boolean;
   latitude?: number;

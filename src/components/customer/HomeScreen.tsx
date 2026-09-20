@@ -90,27 +90,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   // Fetch prices when selectedStationId changes
   useEffect(() => {
     if (!selectedStationId) return;
-    if (stationPrices[selectedStationId] && stationPrices[selectedStationId].length > 0) return;
-
     let isMounted = true;
-    setIsLoadingPrices(true);
-    api.getPumpFuelPrices(selectedStationId)
-      .then((res) => {
+
+    const fetchPrices = async () => {
+      try {
+        const res = await api.getPumpFuelPrices(selectedStationId);
         if (isMounted && res && Array.isArray(res.prices)) {
           setStationPrices(prev => ({ ...prev, [selectedStationId]: res.prices }));
         }
-      })
-      .catch(() => {
+      } catch {
         // Handled as empty
-      })
-      .finally(() => {
+      } finally {
         if (isMounted) setIsLoadingPrices(false);
-      });
+      }
+    };
+
+    fetchPrices();
 
     return () => {
       isMounted = false;
     };
-  }, [selectedStationId, stationPrices]);
+  }, [selectedStationId]);
 
   const selectedStation = pumps.find(p => p.id === selectedStationId) || null;
   const selectedStationPrices = selectedStationId ? (stationPrices[selectedStationId] || []) : [];

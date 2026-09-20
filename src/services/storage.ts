@@ -478,6 +478,11 @@ export const storageService = {
     }
   },
 
+  // SYNC
+  async syncFromBackend(): Promise<void> {
+    await hydrateFromBackend();
+  },
+
   // RESET
   resetDemoData() {
     localStorage.setItem(KEYS.PUMPS, JSON.stringify(INITIAL_PUMPS));
