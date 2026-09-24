@@ -92,6 +92,7 @@ class BookingRepository:
             t_status = (t.get("status") or "").upper()
             matches = (
                 t_status == normalized_status
+                or (normalized_status == "CONFIRMED" and ("PAYMENT" in t_status or "PASS" in t_status or "QR" in t_status or "CONFIRM" in t_status))
                 or (normalized_status == "ARRIVING" and ("ARRIV" in t_status or "AWAITING" in t_status))
                 or (normalized_status == "FUELING" and "FUEL" in t_status)
                 or (normalized_status == "COMPLETED" and "COMPLET" in t_status)
@@ -101,7 +102,8 @@ class BookingRepository:
             if matches:
                 step = dict(t)
                 step["completed"] = True
-                step["time"] = time_now
+                if step.get("time") == "—" or not step.get("time"):
+                    step["time"] = time_now
                 updated_timeline.append(step)
             else:
                 updated_timeline.append(t)
@@ -110,7 +112,7 @@ class BookingRepository:
         values: list[Any] = [status, json.dumps(updated_timeline)]
 
         if additional:
-            for key in ("actualAmount", "actualLitres", "refundAmount", "completedAt", "attendantName", "paymentStatus"):
+            for key in ("actualAmount", "actualLitres", "refundAmount", "completedAt", "attendantName", "paymentStatus", "paymentMethod", "razorpayOrderId"):
                 if key in additional and additional[key] is not None:
                     fields_to_update.append(f"{key} = ?")
                     values.append(additional[key])

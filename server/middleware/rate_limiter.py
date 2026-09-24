@@ -1,4 +1,5 @@
-# server/middleware/rate_limiter.py — In-memory sliding window rate limiter
+# server/middleware/rate_limiter.py — Thread-safe sliding window rate limiter
+import threading
 import time
 from typing import Callable
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -10,23 +11,37 @@ from server.config import config
 class RateLimitStore:
     def __init__(self):
         self.stores: dict[str, dict[str, tuple[int, float]]] = {}
+        self._lock = threading.Lock()
+        self._last_cleanup = time.time()
+
+    def _cleanup_expired(self, now: float) -> None:
+        """Prune expired entries periodically to prevent memory leaks in production."""
+        if now - self._last_cleanup < 60.0:
+            return
+        self._last_cleanup = now
+        for cat, entries in self.stores.items():
+            expired_keys = [k for k, v in entries.items() if v[1] < now]
+            for k in expired_keys:
+                entries.pop(k, None)
 
     def is_rate_limited(self, category: str, key: str, max_requests: int, window_seconds: float) -> tuple[bool, float]:
         now = time.time()
-        cat_store = self.stores.setdefault(category, {})
+        with self._lock:
+            self._cleanup_expired(now)
+            cat_store = self.stores.setdefault(category, {})
 
-        # Clean old entry
-        entry = cat_store.get(key)
-        if not entry or entry[1] < now:
-            cat_store[key] = (1, now + window_seconds)
+            # Clean old entry
+            entry = cat_store.get(key)
+            if not entry or entry[1] < now:
+                cat_store[key] = (1, now + window_seconds)
+                return False, 0.0
+
+            count, reset_at = entry
+            if count >= max_requests:
+                return True, max(1.0, reset_at - now)
+
+            cat_store[key] = (count + 1, reset_at)
             return False, 0.0
-
-        count, reset_at = entry
-        if count >= max_requests:
-            return True, max(1.0, reset_at - now)
-
-        cat_store[key] = (count + 1, reset_at)
-        return False, 0.0
 
 
 store = RateLimitStore()
@@ -40,6 +55,9 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         if path.startswith("/api/auth"):
             category = "auth"
             max_reqs = config.RATE_LIMIT_MAX_AUTH
+        elif path.startswith("/api/payments"):
+            category = "payment"
+            max_reqs = config.RATE_LIMIT_MAX_PAYMENT
         elif path.startswith("/api/bookings") and request.method == "POST":
             category = "booking"
             max_reqs = config.RATE_LIMIT_MAX_BOOKING
@@ -68,3 +86,4 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             )
 
         return await call_next(request)
+

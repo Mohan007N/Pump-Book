@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "server": "python -m uvicorn server.main:app --host 0.0.0.0 --port 5000 --reload",
+    "server:dev": "python -m uvicorn server.main:app --host 0.0.0.0 --port 5000 --reload",
+    "server:prod": "gunicorn -c server/gunicorn_config.py server.main:app",
     "test:backend": "python -m unittest discover -s server/tests -p \"test_*.py\"",
     "build": "tsc -b && vite build",
     "lint": "oxlint",

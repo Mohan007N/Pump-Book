@@ -71,6 +71,8 @@ async def create_booking(
     data["customerId"] = user.get("userId")
     if not data.get("customerName"):
         data["customerName"] = user.get("name")
+    if not data.get("customerPhone") and user.get("phone"):
+        data["customerPhone"] = user.get("phone")
     return booking_service.create_booking(data)
 
 

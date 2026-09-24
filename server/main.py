@@ -16,6 +16,7 @@ from server.database.migrations.migration_001_initial_schema import up as migrat
 from server.database.migrations.migration_002_users_auth import up as migration_002
 from server.database.migrations.migration_003_slots_table import up as migration_003
 from server.database.migrations.migration_004_fuel_prices import up as migration_004
+from server.database.migrations.migration_005_payments import up as migration_005
 from server.database.seed import seed_database
 
 # Middleware
@@ -24,9 +25,11 @@ from server.middleware.request_logger import RequestLoggerMiddleware
 from server.middleware.error_handler import register_error_handlers
 
 # Routes
+from server.health import router as health_router
 from server.modules.auth.auth_routes import router as auth_router
 from server.modules.pumps.pump_routes import router as pump_router
 from server.modules.bookings.booking_routes import router as booking_router
+from server.modules.payments.payment_routes import router as payment_router
 from server.modules.slots.slot_routes import router as slot_router
 from server.modules.staff.staff_routes import router as staff_router
 from server.modules.notifications.notification_routes import router as notification_router
@@ -42,6 +45,8 @@ from server.events.handlers.on_booking_cancelled import register_booking_cancell
 from server.events.handlers.on_pump_approved import register_pump_approved_handler
 from server.events.handlers.on_slot_updated import register_slot_updated_handler
 from server.events.handlers.on_fuel_price_updated import register_fuel_price_updated_handler
+from server.events.handlers.on_payment_verified import register_payment_verified_handler
+from server.events.handlers.on_payment_failed import register_payment_failed_handler
 
 # Background Jobs
 from server.jobs.job_queue import register_job, start_all_jobs, stop_all_jobs
@@ -64,6 +69,7 @@ async def lifespan(app: FastAPI):
     migration_002(db)
     migration_003(db)
     migration_004(db)
+    migration_005(db)
 
     # Seed demo data if pumps table is empty or fuel_products table is empty
     cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
@@ -78,6 +84,8 @@ async def lifespan(app: FastAPI):
     register_pump_approved_handler()
     register_slot_updated_handler()
     register_fuel_price_updated_handler()
+    register_payment_verified_handler()
+    register_payment_failed_handler()
 
     # ─── Background Jobs ────────────────────────────────────────
     register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
@@ -118,11 +126,13 @@ app.add_middleware(RequestLoggerMiddleware)
 register_error_handlers(app)
 
 # ─── API Routes (v1 and default) ───────────────────────────
+app.include_router(health_router, prefix="/api")
 app.include_router(fuel_price_router, prefix="/api/v1")
 app.include_router(fuel_price_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(pump_router, prefix="/api")
 app.include_router(booking_router, prefix="/api")
+app.include_router(payment_router, prefix="/api")
 app.include_router(slot_router, prefix="/api")
 app.include_router(staff_router, prefix="/api")
 app.include_router(notification_router, prefix="/api")
@@ -131,20 +141,6 @@ app.include_router(admin_router, prefix="/api")
 
 # ─── WebSocket Routes ───────────────────────────────────────
 app.include_router(ws_router)
-
-
-# ─── Health Check ───────────────────────────────────────────
-@app.get("/api/health")
-async def health_check() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "service": "FuelSlot Backend API (Python/FastAPI)",
-        "version": "2.0.0",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "uptime": round(time.time() - start_time, 2),
-        "wsClients": get_connected_count(),
-        "demoMode": config.DEMO_MODE
-    }
 
 
 if __name__ == "__main__":

@@ -110,7 +110,7 @@ export interface TimeSlot {
   durationMin: number;
 }
 
-export type BookingStatus = 'CONFIRMED' | 'ARRIVING' | 'FUELING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED';
+export type BookingStatus = 'CONFIRMED' | 'ARRIVING' | 'FUELING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED' | 'AWAITING_PAYMENT' | 'INITIATED';
 
 export interface Booking {
   id: string;
@@ -130,9 +130,10 @@ export interface Booking {
   estimatedLitres: number;
   convenienceFee: number;
   totalPaid: number;
-  paymentMethod: 'UPI' | 'CARD' | 'WALLET';
-  paymentStatus: 'PAID' | 'REFUNDED' | 'FAILED';
+  paymentMethod: 'UPI' | 'CARD' | 'WALLET' | 'RAZORPAY';
+  paymentStatus: 'PAID' | 'REFUNDED' | 'FAILED' | 'AWAITING_PAYMENT' | 'CREATED';
   bookingStatus: BookingStatus;
+  razorpayOrderId?: string;
   qrPayload: string;
   createdAt: string;
   slotBay?: string;

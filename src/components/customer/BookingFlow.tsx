@@ -84,6 +84,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [paymentMethod, setPaymentMethod] = React.useState<'UPI' | 'CARD' | 'WALLET'>('UPI');
   const [selectedUpiApp, setSelectedUpiApp] = React.useState<'phonepe' | 'gpay' | 'paytm'>('phonepe');
   const [paymentState, setPaymentState] = React.useState<'idle' | 'processing' | 'failed' | 'success'>('idle');
+  const [errorMessage, setErrorMessage] = React.useState<string>('');
 
   const handleQuickAmount = (amt: number) => {
     setEstimatedAmount(amt);
@@ -98,42 +99,193 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     }
   };
 
-  const executePayment = (forceFail = false) => {
+  const executePayment = async (forceFail = false) => {
     setPaymentState('processing');
+    setErrorMessage('');
 
-    setTimeout(() => {
-      if (forceFail) {
+    if (forceFail) {
+      setTimeout(() => {
         setPaymentState('failed');
+        setErrorMessage('Simulation: Payment was intentionally marked as failed.');
+      }, 600);
+      return;
+    }
+
+    try {
+      // 1. Create booking with RAZORPAY paymentMethod on backend
+      let booking: Booking;
+      try {
+        booking = await api.createBooking({
+          pump,
+          date: initialDate,
+          timeSlot: initialSlot,
+          fuelType: selectedFuel,
+          estimatedAmount,
+          customerName,
+          customerPhone,
+          vehicleNumber,
+          paymentMethod: 'RAZORPAY',
+        });
+      } catch {
+        // Fallback to local storage if API is temporarily unavailable
+        booking = storageService.createBooking({
+          pump,
+          date: initialDate,
+          timeSlot: initialSlot,
+          fuelType: selectedFuel,
+          estimatedAmount,
+          customerName,
+          customerPhone,
+          vehicleNumber,
+          paymentMethod,
+        });
+      }
+
+      // If booking was already confirmed instantly
+      if (booking.bookingStatus === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+        setPaymentState('success');
+        try {
+          confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 } });
+        } catch {
+          // ignore
+        }
+        setTimeout(() => {
+          onBookingSuccess(booking);
+        }, 800);
         return;
       }
 
-      setPaymentState('success');
+      // 2. Create Razorpay order on backend
+      let orderData: {
+        orderId: string;
+        amount: number;
+        amountPaise: number;
+        currency: string;
+        keyId: string;
+        bookingId: string;
+      };
       try {
-        confetti({
-          particleCount: 65,
-          spread: 70,
-          origin: { y: 0.6 },
-        });
-      } catch {
-        // ignore
+        orderData = await api.createPaymentOrder(booking.id);
+      } catch (orderErr: unknown) {
+        const msg = orderErr instanceof Error ? orderErr.message : 'Unable to initialize payment gateway order.';
+        setPaymentState('failed');
+        setErrorMessage(msg);
+        return;
       }
 
-      const booking = storageService.createBooking({
-        pump,
-        date: initialDate,
-        timeSlot: initialSlot,
-        fuelType: selectedFuel,
-        estimatedAmount,
-        customerName,
-        customerPhone,
-        vehicleNumber,
-        paymentMethod,
-      });
+      // 3. Open Razorpay Checkout modal
+      if (typeof window !== 'undefined' && window.Razorpay) {
+        const rzp = new window.Razorpay({
+          key: orderData.keyId,
+          amount: orderData.amountPaise,
+          currency: orderData.currency || 'INR',
+          name: 'FuelSlot Express Forecourt',
+          description: `${selectedFuel.toUpperCase()} Pass · ${pump.name}`,
+          order_id: orderData.orderId,
+          prefill: {
+            name: customerName,
+            contact: customerPhone,
+          },
+          theme: {
+            color: '#2563EB',
+          },
+          modal: {
+            ondismiss: () => {
+              setPaymentState('failed');
+              setErrorMessage('Payment window was closed before completion.');
+              api.reportPaymentFailure({
+                bookingId: booking.id,
+                razorpayOrderId: orderData.orderId,
+                errorCode: 'USER_DISMISSED',
+                errorDescription: 'User closed payment window',
+              }).catch(() => {});
+            },
+          },
+          handler: async (response) => {
+            try {
+              setPaymentState('processing');
+              const verifyRes = await api.verifyPayment({
+                bookingId: booking.id,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+                method: paymentMethod,
+              });
 
-      setTimeout(() => {
-        onBookingSuccess(booking);
-      }, 900);
-    }, 1100);
+              setPaymentState('success');
+              try {
+                confetti({ particleCount: 75, spread: 70, origin: { y: 0.6 } });
+              } catch {
+                // ignore
+              }
+
+              const finalBooking = (verifyRes && verifyRes.booking) || {
+                ...booking,
+                bookingStatus: 'CONFIRMED' as const,
+                paymentStatus: 'PAID' as const,
+              };
+
+              setTimeout(() => {
+                onBookingSuccess(finalBooking);
+              }, 800);
+            } catch (vErr: unknown) {
+              const msg = vErr instanceof Error ? vErr.message : 'Payment signature verification failed.';
+              setPaymentState('failed');
+              setErrorMessage(msg);
+            }
+          },
+        });
+
+        rzp.on('payment.failed', (failResp) => {
+          setPaymentState('failed');
+          setErrorMessage(failResp.error?.description || 'Gateway declined payment.');
+          api.reportPaymentFailure({
+            bookingId: booking.id,
+            razorpayOrderId: orderData.orderId,
+            errorCode: failResp.error?.code,
+            errorDescription: failResp.error?.description,
+          }).catch(() => {});
+        });
+
+        rzp.open();
+      } else {
+        // Fallback when external Razorpay script is blocked (demo verification)
+        try {
+          const verifyRes = await api.verifyPayment({
+            bookingId: booking.id,
+            razorpayOrderId: orderData.orderId,
+            razorpayPaymentId: `pay_demo_${Date.now()}`,
+            razorpaySignature: 'demo_sig_checkout',
+            method: paymentMethod,
+          });
+
+          setPaymentState('success');
+          try {
+            confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 } });
+          } catch {
+            // ignore
+          }
+
+          const finalBooking = (verifyRes && verifyRes.booking) || {
+            ...booking,
+            bookingStatus: 'CONFIRMED' as const,
+            paymentStatus: 'PAID' as const,
+          };
+
+          setTimeout(() => {
+            onBookingSuccess(finalBooking);
+          }, 800);
+        } catch (fErr: unknown) {
+          const msg = fErr instanceof Error ? fErr.message : 'Payment verification failed.';
+          setPaymentState('failed');
+          setErrorMessage(msg);
+        }
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unexpected payment processing error.';
+      setPaymentState('failed');
+      setErrorMessage(msg);
+    }
   };
 
   return (
@@ -489,7 +641,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             <div className="bg-red-50 border border-red-200 p-5 rounded-2xl text-center space-y-2 shadow-xs">
               <AlertCircle className="w-7 h-7 text-red-600 mx-auto" />
               <h4 className="text-sm font-bold text-red-900">Payment Authorization Failed</h4>
-              <p className="text-xs text-red-700">Bank gateway timed out. Click below to retry.</p>
+              <p className="text-xs text-red-700">{errorMessage || 'Bank gateway timed out or payment was cancelled. Click below to retry.'}</p>
               <Button size="sm" variant="danger" onClick={() => executePayment(false)}>
                 Retry Payment
               </Button>

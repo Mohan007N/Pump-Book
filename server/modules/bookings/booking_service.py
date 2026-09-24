@@ -87,6 +87,34 @@ class BookingService:
         booking_id = generate_booking_id()
         vehicle_number = (params.get("vehicleNumber") or "TN 09 BX 4589").upper()
 
+        is_razorpay = (params.get("paymentMethod") or "").upper() == "RAZORPAY"
+        payment_status = "AWAITING_PAYMENT" if is_razorpay else "PAID"
+        booking_status = "AWAITING_PAYMENT" if is_razorpay else "CONFIRMED"
+
+        timeline = [
+            {
+                "status": "Booked",
+                "time": date_time_str,
+                "completed": True,
+                "description": "Slot window reserved — awaiting payment" if is_razorpay else "Slot window reserved & prepaid",
+            },
+            {
+                "status": "Payment Confirmed",
+                "time": "—" if is_razorpay else date_time_str,
+                "completed": not is_razorpay,
+                "description": f"Prepaid Rs.{total_paid} via {params.get('paymentMethod', 'UPI')}",
+            },
+            {
+                "status": "QR Pass Generated",
+                "time": "—" if is_razorpay else date_time_str,
+                "completed": not is_razorpay,
+                "description": "Boarding pass ready for forecourt scan",
+            },
+            {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Estimated arrival in 15 mins"},
+            {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser Bay 1 active"},
+            {"status": "Completed", "time": "—", "completed": False, "description": "Meter reconciled & receipt issued"},
+        ]
+
         new_booking = {
             "id": booking_id,
             "pumpId": pump_id,
@@ -106,18 +134,11 @@ class BookingService:
             "convenienceFee": convenience_fee,
             "totalPaid": total_paid,
             "paymentMethod": params.get("paymentMethod", "UPI"),
-            "paymentStatus": "PAID",
-            "bookingStatus": "CONFIRMED",
+            "paymentStatus": payment_status,
+            "bookingStatus": booking_status,
             "qrPayload": f"FUELSLOT-PASS:{booking_id}:{pump_id}:{date_str}:{time_slot}:{vehicle_number}",
             "createdAt": date_time_str,
-            "timeline": [
-                {"status": "Booked", "time": date_time_str, "completed": True, "description": "Slot window reserved & prepaid"},
-                {"status": "Payment Confirmed", "time": date_time_str, "completed": True, "description": f"Prepaid Rs.{total_paid} via {params.get('paymentMethod', 'UPI')}"},
-                {"status": "QR Pass Generated", "time": date_time_str, "completed": True, "description": "Boarding pass ready for forecourt scan"},
-                {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Estimated arrival in 15 mins"},
-                {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser Bay 1 active"},
-                {"status": "Completed", "time": "—", "completed": False, "description": "Meter reconciled & receipt issued"},
-            ],
+            "timeline": timeline,
         }
 
         saved = booking_repository.create(new_booking)

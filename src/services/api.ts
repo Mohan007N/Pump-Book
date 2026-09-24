@@ -219,7 +219,7 @@ export const api = {
     customerName?: string;
     customerPhone?: string;
     vehicleNumber?: string;
-    paymentMethod?: 'UPI' | 'CARD' | 'WALLET';
+    paymentMethod?: 'UPI' | 'CARD' | 'WALLET' | 'RAZORPAY';
   }): Promise<Booking> {
     const res = await authFetch(`${API_BASE}/bookings`, {
       method: 'POST',
@@ -452,9 +452,61 @@ export const api = {
     return res.json();
   },
 
+  // ─── PAYMENTS (RAZORPAY) ──────────────────────────────────
+  async createPaymentOrder(bookingId: string) {
+    const res = await authFetch(`${API_BASE}/payments/create-order`, {
+      method: 'POST',
+      body: JSON.stringify({ bookingId }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to create payment order');
+    }
+    return res.json();
+  },
+
+  async verifyPayment(payload: {
+    bookingId: string;
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+    method?: string;
+  }) {
+    const res = await authFetch(`${API_BASE}/payments/verify`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Payment verification failed');
+    }
+    return res.json();
+  },
+
+  async reportPaymentFailure(payload: {
+    bookingId: string;
+    razorpayOrderId?: string;
+    errorCode?: string;
+    errorDescription?: string;
+  }) {
+    const res = await authFetch(`${API_BASE}/payments/fail`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return res.json().catch(() => null);
+  },
+
+  async getPaymentForBooking(bookingId: string) {
+    const res = await authFetch(`${API_BASE}/payments/booking/${encodeURIComponent(bookingId)}`);
+    if (!res.ok) return null;
+    return res.json();
+  },
+
   // ─── HEALTH ────────────────────────────────────────────────
   async getHealth() {
     const res = await fetch(`${API_BASE}/health`);
     return res.json();
   },
 };
+

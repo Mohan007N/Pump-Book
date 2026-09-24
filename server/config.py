@@ -1,4 +1,5 @@
 # server/config.py — Centralized environment configuration
+import multiprocessing
 import os
 import secrets
 
@@ -21,6 +22,7 @@ class Settings:
     RATE_LIMIT_MAX_GENERAL: int = 100
     RATE_LIMIT_MAX_AUTH: int = 10
     RATE_LIMIT_MAX_BOOKING: int = 30
+    RATE_LIMIT_MAX_PAYMENT: int = 20
 
     # Background Jobs
     BOOKING_EXPIRY_INTERVAL_SECONDS: int = 5 * 60  # 5 minutes
@@ -34,5 +36,20 @@ class Settings:
 
     # Demo Mode
     DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() not in ("false", "0", "no")
+
+    # ─── Production / Load Balancing ────────────────────────────
+    WORKERS: int = int(os.getenv("WEB_CONCURRENCY", str(multiprocessing.cpu_count() * 2 + 1)))
+    ALLOWED_ORIGINS: list[str] = os.getenv("ALLOWED_ORIGINS", "*").split(",")
+
+    # ─── Razorpay Payment Gateway ──────────────────────────────
+    RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "")
+    RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "")
+    RAZORPAY_WEBHOOK_SECRET: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    PAYMENT_MODE: str = os.getenv("PAYMENT_MODE", "test")  # "test" or "live"
+    PAYMENT_CURRENCY: str = "INR"
+
+    @property
+    def is_razorpay_configured(self) -> bool:
+        return bool(self.RAZORPAY_KEY_ID and self.RAZORPAY_KEY_SECRET)
 
 config = Settings()
