@@ -179,9 +179,13 @@ class TestFuelSlotBackend(unittest.TestCase):
 
         date_str = "2026-09-28"
         time_slot = "11:00 AM – 11:15 AM"
+        db = get_db()
+        db.execute("DELETE FROM slots WHERE pumpId = ? AND date = ?", (pump["id"], date_str))
+        db.commit()
 
         # Create booking
         booking = booking_service.create_booking({
+
             "pump": pump,
             "date": date_str,
             "timeSlot": time_slot,

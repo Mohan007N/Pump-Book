@@ -88,7 +88,7 @@ class TestFuelPriceEngine(unittest.TestCase):
         product_id = "prod-petrol"
 
         # Check initial history count
-        initial_history = fuel_price_repository.get_price_history(pump_id, product_id)
+        initial_history = fuel_price_repository.get_price_history(pump_id, product_id, limit=1000)
         init_len = len(initial_history)
 
         # Update price to 101.50
@@ -96,7 +96,7 @@ class TestFuelPriceEngine(unittest.TestCase):
         fuel_price_service.update_pump_price(pump_id, product_id, 101.50, user)
 
         # History must append, not overwrite
-        new_history = fuel_price_repository.get_price_history(pump_id, product_id)
+        new_history = fuel_price_repository.get_price_history(pump_id, product_id, limit=1000)
         self.assertEqual(len(new_history), init_len + 1)
         latest_hist = new_history[0]
         self.assertEqual(latest_hist["newPrice"], 101.50)
@@ -104,8 +104,9 @@ class TestFuelPriceEngine(unittest.TestCase):
 
         # Restore price to 100.75
         fuel_price_service.update_pump_price(pump_id, product_id, 100.75, user)
-        restored_history = fuel_price_repository.get_price_history(pump_id, product_id)
+        restored_history = fuel_price_repository.get_price_history(pump_id, product_id, limit=1000)
         self.assertEqual(len(restored_history), init_len + 2)
+
 
     # ─── 4. Caching & Invalidation ──────────────────────────────
     def test_price_cache_invalidation(self):
@@ -121,7 +122,11 @@ class TestFuelPriceEngine(unittest.TestCase):
     # ─── 5. Booking Price Snapshot ──────────────────────────────
     def test_booking_price_snapshot(self):
         pump_id = "pump-hp-annanagar"
+        db = get_db()
+        db.execute("DELETE FROM slots WHERE pumpId = ? AND date = ?", (pump_id, "2026-09-29"))
+        db.commit()
         booking = booking_service.create_booking({
+
             "pump": {"id": pump_id, "name": "HP Station", "prices": {"petrol": 100.75}},
             "date": "2026-09-29",
             "timeSlot": "09:00 AM – 09:15 AM",

@@ -50,33 +50,45 @@ class BookingRepository:
 
     @staticmethod
     def create(booking: dict[str, Any]) -> dict[str, Any]:
+        import sqlite3
+        from server.utils.helpers import generate_booking_id
         db = get_db()
         timeline = booking.get("timeline", [])
         timeline_json = json.dumps(timeline) if not isinstance(timeline, str) else timeline
 
-        db.execute("""
-            INSERT INTO bookings (
-              id, pumpId, pumpName, pumpBrand, pumpAddress, customerId, customerName,
-              customerPhone, vehicleNumber, date, timeSlot, fuelType, fuelRate,
-              estimatedAmount, estimatedLitres, convenienceFee, totalPaid, paymentMethod,
-              paymentStatus, bookingStatus, qrPayload, createdAt, actualAmount, actualLitres,
-              refundAmount, completedAt, attendantName, timeline
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            booking["id"], booking["pumpId"], booking["pumpName"], booking["pumpBrand"],
-            booking["pumpAddress"], booking.get("customerId"), booking["customerName"],
-            booking["customerPhone"], booking["vehicleNumber"], booking["date"],
-            booking["timeSlot"], booking["fuelType"], booking["fuelRate"],
-            booking["estimatedAmount"], booking["estimatedLitres"], booking["convenienceFee"],
-            booking["totalPaid"], booking.get("paymentMethod", "UPI"),
-            booking.get("paymentStatus", "PAID"), booking.get("bookingStatus", "CONFIRMED"),
-            booking["qrPayload"], booking["createdAt"],
-            booking.get("actualAmount"), booking.get("actualLitres"),
-            booking.get("refundAmount"), booking.get("completedAt"),
-            booking.get("attendantName"), timeline_json
-        ))
-        db.commit()
+        for attempt in range(5):
+            try:
+                db.execute("""
+                    INSERT INTO bookings (
+                      id, pumpId, pumpName, pumpBrand, pumpAddress, customerId, customerName,
+                      customerPhone, vehicleNumber, date, timeSlot, fuelType, fuelRate,
+                      estimatedAmount, estimatedLitres, convenienceFee, totalPaid, paymentMethod,
+                      paymentStatus, bookingStatus, qrPayload, createdAt, actualAmount, actualLitres,
+                      refundAmount, completedAt, attendantName, timeline
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    booking["id"], booking["pumpId"], booking["pumpName"], booking["pumpBrand"],
+                    booking["pumpAddress"], booking.get("customerId"), booking["customerName"],
+                    booking["customerPhone"], booking["vehicleNumber"], booking["date"],
+                    booking["timeSlot"], booking["fuelType"], booking["fuelRate"],
+                    booking["estimatedAmount"], booking["estimatedLitres"], booking["convenienceFee"],
+                    booking["totalPaid"], booking.get("paymentMethod", "UPI"),
+                    booking.get("paymentStatus", "PAID"), booking.get("bookingStatus", "CONFIRMED"),
+                    booking["qrPayload"], booking["createdAt"],
+                    booking.get("actualAmount"), booking.get("actualLitres"),
+                    booking.get("refundAmount"), booking.get("completedAt"),
+                    booking.get("attendantName"), timeline_json
+                ))
+                db.commit()
+                return booking
+            except sqlite3.IntegrityError as err:
+                if "bookings.id" in str(err) and attempt < 4:
+                    new_id = generate_booking_id()
+                    booking["id"] = new_id
+                    continue
+                raise
         return booking
+
 
     @staticmethod
     def update_status(booking_id: str, status: str, additional: Optional[dict[str, Any]] = None) -> Optional[dict[str, Any]]:

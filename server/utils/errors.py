@@ -40,3 +40,9 @@ class ConflictError(AppError):
 class RateLimitError(AppError):
     def __init__(self, retry_after_seconds: int = 60):
         super().__init__(f"Too many requests. Please retry after {retry_after_seconds} seconds.", 429, "RATE_LIMITED")
+
+
+class PaymentConfigurationError(AppError):
+    def __init__(self, message: str = "Payment gateway configuration error"):
+        super().__init__(message, 503, "PAYMENT_CONFIG_ERROR")
+

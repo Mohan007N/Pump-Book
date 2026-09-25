@@ -6,11 +6,12 @@ import string
 
 
 def generate_booking_id() -> str:
-    """Generate a FuelSlot booking ID: FS-YYYYMMDD-XXXX"""
+    """Generate a collision-resistant FuelSlot booking ID: FS-YYYYMMDD-XXXXXX"""
     now = datetime.now()
     date_str = now.strftime("%Y%m%d")
-    random_digits = random.randint(1000, 9999)
+    random_digits = random.randint(100000, 999999)
     return f"FS-{date_str}-{random_digits}"
+
 
 
 def generate_id(prefix: str) -> str:

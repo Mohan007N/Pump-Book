@@ -1,7 +1,8 @@
-# server/database/repositories/slot_repository.py
+import threading
 from typing import Any, Optional
 from server.database.connection import get_db
 from server.utils.helpers import generate_id, generate_slot_windows, get_slot_group
+
 
 
 class SlotRepository:
@@ -47,44 +48,70 @@ class SlotRepository:
         """, records)
         db.commit()
 
-    @staticmethod
-    def lock_slot(pump_id: str, date: str, time_window: str, expected_version: int) -> bool:
-        """
-        Optimistic lock: increment bookedCount only if version matches and capacity is not exceeded.
-        Returns True if the lock was successfully acquired.
-        """
-        db = get_db()
-        cursor = db.execute("""
-            UPDATE slots
-            SET bookedCount = bookedCount + 1,
-                version = version + 1,
-                status = CASE
-                  WHEN bookedCount + 1 >= capacity THEN 'BOOKED'
-                  WHEN bookedCount + 1 >= capacity - 1 THEN 'ALMOST_FULL'
-                  ELSE 'AVAILABLE'
-                END
-            WHERE pumpId = ? AND date = ? AND timeWindow = ? AND version = ? AND bookedCount < capacity
-        """, (pump_id, date, time_window, expected_version))
-        db.commit()
-        return cursor.rowcount > 0
+    _slot_lock = threading.Lock()
 
-    @staticmethod
-    def release_slot(pump_id: str, date: str, time_window: str) -> bool:
-        """Release a slot reservation on cancellation or expiration"""
-        db = get_db()
-        cursor = db.execute("""
-            UPDATE slots
-            SET bookedCount = MAX(0, bookedCount - 1),
-                version = version + 1,
-                status = CASE
-                  WHEN MAX(0, bookedCount - 1) >= capacity THEN 'BOOKED'
-                  WHEN MAX(0, bookedCount - 1) >= capacity - 1 THEN 'ALMOST_FULL'
-                  ELSE 'AVAILABLE'
-                END
-            WHERE pumpId = ? AND date = ? AND timeWindow = ?
-        """, (pump_id, date, time_window))
-        db.commit()
-        return cursor.rowcount > 0
+    @classmethod
+    def lock_slot(
+        cls,
+        pump_id: str,
+        date: str,
+        time_window: str,
+        expected_version: Optional[int] = None,
+    ) -> bool:
+        """
+        Atomically increment bookedCount only if bookedCount < capacity.
+        If expected_version is supplied, also enforces optimistic concurrency version match.
+        Thread-safe across simultaneous booking attempts.
+        """
+        with cls._slot_lock:
+            db = get_db()
+            if expected_version is not None:
+                cursor = db.execute("""
+                    UPDATE slots
+                    SET bookedCount = bookedCount + 1,
+                        version = version + 1,
+                        status = CASE
+                          WHEN bookedCount + 1 >= capacity THEN 'BOOKED'
+                          WHEN bookedCount + 1 >= capacity - 1 THEN 'ALMOST_FULL'
+                          ELSE 'AVAILABLE'
+                        END
+                    WHERE pumpId = ? AND date = ? AND timeWindow = ? AND version = ? AND bookedCount < capacity
+                """, (pump_id, date, time_window, expected_version))
+            else:
+                cursor = db.execute("""
+                    UPDATE slots
+                    SET bookedCount = bookedCount + 1,
+                        version = version + 1,
+                        status = CASE
+                          WHEN bookedCount + 1 >= capacity THEN 'BOOKED'
+                          WHEN bookedCount + 1 >= capacity - 1 THEN 'ALMOST_FULL'
+                          ELSE 'AVAILABLE'
+                        END
+                    WHERE pumpId = ? AND date = ? AND timeWindow = ? AND bookedCount < capacity
+                """, (pump_id, date, time_window))
+            db.commit()
+            return cursor.rowcount > 0
+
+
+    @classmethod
+    def release_slot(cls, pump_id: str, date: str, time_window: str) -> bool:
+        """Release a slot reservation on cancellation or expiration."""
+        with cls._slot_lock:
+            db = get_db()
+            cursor = db.execute("""
+                UPDATE slots
+                SET bookedCount = MAX(0, bookedCount - 1),
+                    version = version + 1,
+                    status = CASE
+                      WHEN MAX(0, bookedCount - 1) >= capacity THEN 'BOOKED'
+                      WHEN MAX(0, bookedCount - 1) >= capacity - 1 THEN 'ALMOST_FULL'
+                      ELSE 'AVAILABLE'
+                    END
+                WHERE pumpId = ? AND date = ? AND timeWindow = ?
+            """, (pump_id, date, time_window))
+            db.commit()
+            return cursor.rowcount > 0
+
 
     @staticmethod
     def find_slot(pump_id: str, date: str, time_window: str) -> Optional[dict[str, Any]]:

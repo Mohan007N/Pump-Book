@@ -24,6 +24,27 @@ DIM = "\x1b[2m"
 
 current_level = LEVEL_PRIORITY.get(config.LOG_LEVEL.upper(), 1)
 
+SENSITIVE_KEY_SUBSTRINGS = (
+    "secret", "signature", "key_secret", "razorpay_signature",
+    "password", "token", "authorization", "cvv", "card_number"
+)
+
+
+def sanitize_log_data(data: Any) -> Any:
+    """Recursively mask sensitive values to prevent credential leakage in logs."""
+    if isinstance(data, dict):
+        sanitized = {}
+        for k, v in data.items():
+            k_lower = str(k).lower()
+            if any(sub in k_lower for sub in SENSITIVE_KEY_SUBSTRINGS):
+                sanitized[k] = "[REDACTED]"
+            else:
+                sanitized[k] = sanitize_log_data(v)
+        return sanitized
+    elif isinstance(data, list):
+        return [sanitize_log_data(item) for item in data]
+    return data
+
 
 class Logger:
     def __init__(self, module: str):
@@ -32,8 +53,10 @@ class Logger:
     def _format(self, level: str, message: str, meta: Optional[dict[str, Any]] = None) -> str:
         timestamp = datetime.now(timezone.utc).isoformat()
         color = LEVEL_COLORS.get(level, "")
-        meta_str = f" {DIM}{json.dumps(meta)}{RESET}" if meta else ""
+        clean_meta = sanitize_log_data(meta) if meta else None
+        meta_str = f" {DIM}{json.dumps(clean_meta)}{RESET}" if clean_meta else ""
         return f"{DIM}{timestamp}{RESET} {color}[{level}]{RESET} {DIM}[{self.module}]{RESET} {message}{meta_str}"
+
 
     def debug(self, message: str, meta: Optional[dict[str, Any]] = None):
         if current_level <= LEVEL_PRIORITY["DEBUG"]:

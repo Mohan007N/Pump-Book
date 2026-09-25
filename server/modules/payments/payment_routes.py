@@ -90,16 +90,30 @@ async def razorpay_webhook(
     body_bytes = await request.body()
     body_str = body_bytes.decode("utf-8")
 
-    if x_razorpay_signature:
-        verified = razorpay_client.verify_webhook_signature(body_str, x_razorpay_signature)
-        if not verified:
-            log.warn("Invalid Razorpay webhook signature received")
-            return {"status": "ignored", "reason": "invalid_signature"}
+    # In production or strict mode, missing signature header must be rejected
+    if not x_razorpay_signature:
+        if config.is_production or not config.demo_mode_allowed:
+            log.warn("Missing X-Razorpay-Signature header on webhook call")
+            from fastapi.responses import JSONResponse
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"status": "error", "message": "Missing X-Razorpay-Signature header"},
+            )
+
+    # Cryptographic HMAC verification
+    verified = razorpay_client.verify_webhook_signature(body_str, x_razorpay_signature or "")
+    if not verified:
+        log.warn("Invalid Razorpay webhook signature received; rejecting with 400")
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"status": "error", "message": "Invalid webhook signature"},
+        )
 
     try:
         event_data = await request.json()
         event_type = event_data.get("event")
-        log.info(f"Received Razorpay webhook: {event_type}")
+        log.info(f"Received verified Razorpay webhook event: {event_type}")
 
         if event_type == "payment.captured":
             payment_entity = event_data.get("payload", {}).get("payment", {}).get("entity", {})
@@ -109,16 +123,29 @@ async def razorpay_webhook(
             payment_id = payment_entity.get("id")
 
             if booking_id and order_id and payment_id:
-                # Synchronize payment status in case client disconnected before callback
+                # Idempotency check: If this payment transaction has already been captured, do not re-process
+                from server.database.repositories.payment_repository import payment_repository
+                existing_tx = payment_repository.find_by_payment_id(payment_id)
+                if existing_tx and existing_tx.get("status") == "CAPTURED":
+                    log.info(f"Webhook payment {payment_id} already captured; returning idempotent success")
+                    return {"status": "processed", "idempotent": True}
+
+                # Synchronize payment status with webhook_verified flag
                 payment_service.verify_payment(
                     booking_id=booking_id,
                     razorpay_order_id=order_id,
                     razorpay_payment_id=payment_id,
-                    razorpay_signature="webhook_verified",
+                    razorpay_signature=x_razorpay_signature or "webhook_verified",
                     method=payment_entity.get("method", "RAZORPAY"),
+                    webhook_verified=True,
                 )
 
-        return {"status": "processed"}
+        return {"status": "processed", "idempotent": False}
     except Exception as exc:
         log.error(f"Error handling webhook: {exc}")
-        return {"status": "error", "message": str(exc)}
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"status": "error", "message": str(exc)},
+        )
+

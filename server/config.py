@@ -34,17 +34,29 @@ class Settings:
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
 
-    # Demo Mode
+    # Demo Mode (strictly locked out in production)
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", os.getenv("NODE_ENV", "development")).lower()
     DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() not in ("false", "0", "no")
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT in ("production", "prod") or self.NODE_ENV.lower() in ("production", "prod")
+
+    @property
+    def demo_mode_allowed(self) -> bool:
+        # Mock / Demo fallback can NEVER activate in production
+        if self.is_production:
+            return False
+        return self.DEMO_MODE
 
     # ─── Production / Load Balancing ────────────────────────────
     WORKERS: int = int(os.getenv("WEB_CONCURRENCY", str(multiprocessing.cpu_count() * 2 + 1)))
     ALLOWED_ORIGINS: list[str] = os.getenv("ALLOWED_ORIGINS", "*").split(",")
 
     # ─── Razorpay Payment Gateway ──────────────────────────────
-    RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "")
-    RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "")
-    RAZORPAY_WEBHOOK_SECRET: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "").strip()
+    RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+    RAZORPAY_WEBHOOK_SECRET: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip()
     PAYMENT_MODE: str = os.getenv("PAYMENT_MODE", "test")  # "test" or "live"
     PAYMENT_CURRENCY: str = "INR"
 
@@ -52,4 +64,14 @@ class Settings:
     def is_razorpay_configured(self) -> bool:
         return bool(self.RAZORPAY_KEY_ID and self.RAZORPAY_KEY_SECRET)
 
+    def validate_gateway_for_production(self) -> None:
+        """Fail fast if production environment lacks valid Razorpay credentials."""
+        if self.is_production and not self.is_razorpay_configured:
+            raise RuntimeError(
+                "CRITICAL SECURITY CONFIGURATION ERROR: Running in production environment, "
+                "but RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are not configured! "
+                "Mock/demo fallback payments are strictly disabled in production."
+            )
+
 config = Settings()
+

@@ -11,6 +11,13 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+.env.production
+.env.development
+*.pem
+*.key
+
 *.db
 *.db-journal
 *.db-wal
