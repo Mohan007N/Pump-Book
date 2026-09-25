@@ -1,4 +1,4 @@
-# server/health.py — Enhanced Health, Readiness, and Liveness Probes
+# server/health.py — Enterprise Health, Readiness, and Liveness Probes
 from datetime import datetime, timezone
 import time
 from typing import Any
@@ -7,7 +7,10 @@ from fastapi.responses import JSONResponse
 import psutil
 
 from server.config import config
-from server.database.connection import get_db
+from server.database.connection import check_db_health
+from server.infrastructure.redis_client import redis_client
+from server.infrastructure.rabbitmq_client import rabbitmq_client
+from server.utils.circuit_breaker import all_circuit_breakers
 from server.websocket.channels import get_connected_count
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -19,24 +22,13 @@ def get_uptime_seconds() -> float:
     return round(time.time() - _start_time, 2)
 
 
-def check_db_health() -> tuple[bool, float, str]:
-    start = time.perf_counter()
-    try:
-        db = get_db()
-        cursor = db.execute("SELECT 1")
-        cursor.fetchone()
-        latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        return True, latency_ms, "connected"
-    except Exception as exc:
-        latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        return False, latency_ms, str(exc)
-
-
 @router.get("")
 @router.get("/")
 async def health_check() -> dict[str, Any]:
-    """Comprehensive system health probe."""
+    """Comprehensive system health and infrastructure probe."""
     db_ok, db_latency, db_msg = check_db_health()
+    redis_ok, redis_latency, redis_msg = redis_client.check_health()
+    rmq_ok, rmq_latency, rmq_msg = rabbitmq_client.check_health()
 
     # System resource metrics via psutil
     try:
@@ -54,19 +46,33 @@ async def health_check() -> dict[str, Any]:
     except Exception:
         cpu_percent = 0.0
 
+    cb_statuses = {cb.name: cb.get_status() for cb in all_circuit_breakers}
     overall_status = "ok" if db_ok else "degraded"
 
     return {
         "status": overall_status,
         "service": "FuelSlot Backend API (Python/FastAPI)",
         "version": "2.0.0",
+        "environment": config.APP_ENV,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "uptime": get_uptime_seconds(),
         "database": {
             "status": "healthy" if db_ok else "unhealthy",
+            "engine": "PostgreSQL" if config.is_postgres else "SQLite (WAL)",
             "latencyMs": db_latency,
             "message": db_msg,
         },
+        "redis": {
+            "status": "healthy" if redis_ok else "offline",
+            "latencyMs": redis_latency,
+            "message": redis_msg,
+        },
+        "rabbitmq": {
+            "status": "healthy" if rmq_ok else "offline",
+            "latencyMs": rmq_latency,
+            "message": rmq_msg,
+        },
+        "circuitBreakers": cb_statuses,
         "system": {
             "cpuPercent": cpu_percent,
             "memory": memory_stats,
@@ -84,13 +90,22 @@ async def health_check() -> dict[str, Any]:
 
 @router.get("/live")
 async def liveness_probe() -> dict[str, str]:
-    """Kubernetes / load-balancer liveness probe (checks process is alive)."""
+    """
+    Kubernetes / load-balancer liveness probe.
+    Tests ONLY that the application process is alive.
+    NEVER depends on database connectivity, ensuring that a transient database
+    hiccup does not cause Kubernetes to kill and continuously restart healthy pods.
+    """
     return {"status": "alive"}
 
 
 @router.get("/ready")
 async def readiness_probe() -> JSONResponse:
-    """Kubernetes / load-balancer readiness probe (checks DB connectivity)."""
+    """
+    Kubernetes / load-balancer readiness probe.
+    Verifies that the API instance can safely accept live user traffic by
+    confirming connectivity to the authoritative database.
+    """
     db_ok, db_latency, db_msg = check_db_health()
 
     if db_ok:
@@ -99,6 +114,7 @@ async def readiness_probe() -> JSONResponse:
             content={
                 "status": "ready",
                 "database": "connected",
+                "engine": "PostgreSQL" if config.is_postgres else "SQLite (WAL)",
                 "latencyMs": db_latency,
             },
         )

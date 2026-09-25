@@ -1,0 +1,144 @@
+services:
+  # ─── 1. Authoritative Database (PostgreSQL 16) ─────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: fuelslot-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fuelslot
+      POSTGRES_USER: fuelslot_user
+      POSTGRES_PASSWORD: fuelslot_secret_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fuelslot_user -d fuelslot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - fuelslot-network
+
+  # ─── 2. Cache & WebSocket Pub/Sub (Redis 7) ─────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: fuelslot-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - fuelslot-network
+
+  # ─── 3. Message Broker (RabbitMQ 3) ─────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: fuelslot-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"    # AMQP protocol
+      - "15672:15672"  # Management dashboard
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - fuelslot-network
+
+  # ─── 4. Stateless API Monolith (FastAPI + Gunicorn) ─────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fuelslot-api
+    restart: unless-stopped
+    environment:
+      PORT: "5000"
+      APP_ENV: production
+      DATABASE_URL: "postgresql://fuelslot_user:fuelslot_secret_password@postgres:5432/fuelslot"
+      REDIS_URL: "redis://redis:6379/0"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      WEB_CONCURRENCY: "4"
+      LOG_LEVEL: INFO
+      DEMO_MODE: "false"
+      RATE_LIMIT_ENABLED: "true"
+      CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:3000,https://fuelslot.app"
+      RAZORPAY_KEY_ID: "${RAZORPAY_KEY_ID:-rzp_test_demo12345}"
+      RAZORPAY_KEY_SECRET: "${RAZORPAY_KEY_SECRET:-mock_secret_key}"
+      RAZORPAY_WEBHOOK_SECRET: "${RAZORPAY_WEBHOOK_SECRET:-whsec_demo12345}"
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - fuelslot-network
+
+  # ─── 5. Async Worker (RabbitMQ Consumers & Outbox) ──────────
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fuelslot-worker
+    restart: unless-stopped
+    command: ["python", "-m", "server.jobs.outbox_processor"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: "postgresql://fuelslot_user:fuelslot_secret_password@postgres:5432/fuelslot"
+      REDIS_URL: "redis://redis:6379/0"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - fuelslot-network
+
+  # ─── 6. Scheduled Job Worker (Expiry, Settlement, Price Sync) ──
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fuelslot-scheduler
+    restart: unless-stopped
+    command: ["python", "-c", "import time; from server.jobs.job_queue import register_job, start_all_jobs; from server.jobs.expire_bookings_job import expire_bookings_handler; from server.jobs.daily_settlement_job import daily_settlement_handler; from server.modules.fuel_prices.fuel_price_sync_service import fuel_price_sync_service; register_job('expire_bookings', expire_bookings_handler, 300); register_job('daily_settlement', daily_settlement_handler, 3600); register_job('daily_price_sync', fuel_price_sync_service.run_daily_sync, 86400); start_all_jobs(); print('FuelSlot Scheduler Started'); time.sleep(10**9)"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: "postgresql://fuelslot_user:fuelslot_secret_password@postgres:5432/fuelslot"
+      REDIS_URL: "redis://redis:6379/0"
+      RABBITMQ_URL: "amqp://guest:guest@rabbitmq:5672/"
+      LOG_LEVEL: INFO
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - fuelslot-network
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitmqdata:
+
+networks:
+  fuelslot-network:
+    driver: bridge

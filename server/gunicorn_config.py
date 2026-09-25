@@ -8,19 +8,21 @@ bind = f"0.0.0.0:{os.getenv('PORT', '5000')}"
 backlog = 2048
 
 # ─── Worker Configuration ──────────────────────────────────
-worker_class = "uvicorn.workers.UvicornWorker"
-workers = int(os.getenv("WEB_CONCURRENCY", str(multiprocessing.cpu_count() * 2 + 1)))
-worker_connections = 1000
-timeout = 30
-keepalive = 5
+# Sensible default concurrency: cap default between 2 and 8 workers to prevent memory exhaustion
+default_workers = min(8, max(2, multiprocessing.cpu_count()))
+workers = int(os.getenv("WEB_CONCURRENCY", str(default_workers)))
+worker_class = os.getenv("WORKER_CLASS", "uvicorn.workers.UvicornWorker")
+worker_connections = int(os.getenv("WORKER_CONNECTIONS", "1000"))
+timeout = int(os.getenv("TIMEOUT", "30"))
+keepalive = int(os.getenv("KEEPALIVE", "5"))
 
 # ─── Worker Recycling (prevent memory leaks) ───────────────
-max_requests = 1000
-max_requests_jitter = 50
+max_requests = int(os.getenv("MAX_REQUESTS", "1000"))
+max_requests_jitter = int(os.getenv("MAX_REQUESTS_JITTER", "50"))
 
 # ─── Graceful Handling ─────────────────────────────────────
-graceful_timeout = 30
-preload_app = False  # Each worker initializes its own DB; safe for SQLite WAL
+graceful_timeout = int(os.getenv("GRACEFUL_TIMEOUT", "30"))
+preload_app = False  # Each worker initializes its own DB connection pool
 
 # ─── Logging ───────────────────────────────────────────────
 accesslog = "-"
@@ -32,13 +34,14 @@ access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s"
 proc_name = "fuelslot"
 
 
-# ─── Server Hooks ──────────────────────────────────────────
+# ─── Server Lifecycle Hooks ────────────────────────────────
 def on_starting(server):
     """Called just before the master process is initialized."""
     server.log.info("FuelSlot Production Server starting...")
     server.log.info(f"  Workers: {workers}")
     server.log.info(f"  Bind: {bind}")
     server.log.info(f"  Worker class: {worker_class}")
+    server.log.info(f"  Timeout: {timeout}s (graceful: {graceful_timeout}s)")
 
 
 def post_fork(server, worker):

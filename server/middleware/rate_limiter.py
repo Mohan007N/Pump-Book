@@ -1,14 +1,20 @@
-# server/middleware/rate_limiter.py — Thread-safe sliding window rate limiter
+# server/middleware/rate_limiter.py — Distributed & Thread-Safe Sliding Window Rate Limiter
 import threading
 import time
 from typing import Callable
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+
 from server.config import config
+from server.infrastructure.redis_client import redis_client
+from server.utils.logger import create_logger
+
+log = create_logger("RateLimiter")
 
 
 class RateLimitStore:
+    """In-memory sliding window fallback store."""
     def __init__(self):
         self.stores: dict[str, dict[str, tuple[int, float]]] = {}
         self._lock = threading.Lock()
@@ -49,6 +55,9 @@ store = RateLimitStore()
 
 class RateLimiterMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        if not config.RATE_LIMIT_ENABLED:
+            return await call_next(request)
+
         path = request.url.path
 
         # Determine category and max limits
@@ -58,6 +67,12 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         elif path.startswith("/api/payments"):
             category = "payment"
             max_reqs = config.RATE_LIMIT_MAX_PAYMENT
+        elif "verify-qr" in path or "qr" in path:
+            category = "qr"
+            max_reqs = config.RATE_LIMIT_MAX_QR
+        elif path.startswith("/api/admin"):
+            category = "admin"
+            max_reqs = config.RATE_LIMIT_MAX_ADMIN
         elif path.startswith("/api/bookings") and request.method == "POST":
             category = "booking"
             max_reqs = config.RATE_LIMIT_MAX_BOOKING
@@ -72,18 +87,22 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         auth_header = request.headers.get("Authorization", "")
         key = auth_header[:30] if auth_header else client_ip
 
-        limited, retry_after = store.is_rate_limited(category, key, max_reqs, config.RATE_LIMIT_WINDOW_SECONDS)
+        # Distributed Redis check if online; fallback to in-memory store
+        if redis_client.is_connected:
+            limited, retry_after = redis_client.rate_limit(f"{category}:{key}", max_reqs, config.RATE_LIMIT_WINDOW_SECONDS)
+        else:
+            limited, retry_after = store.is_rate_limited(category, key, max_reqs, config.RATE_LIMIT_WINDOW_SECONDS)
+
         if limited:
             return JSONResponse(
                 status_code=429,
                 content={
                     "error": {
                         "code": "RATE_LIMITED",
-                        "message": f"Too many requests. Please retry after {int(retry_after)} seconds."
+                        "message": f"Too many requests for category '{category}'. Please retry after {int(retry_after)} seconds."
                     }
                 },
                 headers={"Retry-After": str(int(retry_after))}
             )
 
         return await call_next(request)
-

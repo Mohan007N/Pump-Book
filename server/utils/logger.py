@@ -70,6 +70,8 @@ class Logger:
         if current_level <= LEVEL_PRIORITY["WARN"]:
             print(self._format("WARN", message, meta))
 
+    warning = warn
+
     def error(self, message: str, meta: Optional[dict[str, Any]] = None):
         if current_level <= LEVEL_PRIORITY["ERROR"]:
             print(self._format("ERROR", message, meta))

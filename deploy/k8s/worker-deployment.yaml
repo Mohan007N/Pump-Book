@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fuelslot-worker
+  namespace: fuelslot
+  labels:
+    app.kubernetes.io/name: fuelslot-worker
+    app.kubernetes.io/component: worker
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fuelslot-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fuelslot-worker
+        app.kubernetes.io/component: worker
+    spec:
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: worker
+          image: fuelslot/backend:v2.0.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "server.jobs.outbox_processor"]
+          envFrom:
+            - configMapRef:
+                name: fuelslot-config
+            - secretRef:
+                name: fuelslot-secrets
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 1024Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL

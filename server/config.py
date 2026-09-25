@@ -3,57 +3,127 @@ import multiprocessing
 import os
 import secrets
 
+
 class Settings:
-    # Server
+    # ─── Server & Environment ───────────────────────────────────
     PORT: int = int(os.getenv("PORT", "5000"))
-    NODE_ENV: str = os.getenv("NODE_ENV", "development")
-
-    # Database
-    DB_PATH: str = os.getenv("DB_PATH", "server/fuelslot.db")
-
-    # JWT Authentication
-    JWT_SECRET: str = os.getenv("JWT_SECRET", secrets.token_hex(32))
-    JWT_ALGORITHM: str = "HS256"
-    JWT_ACCESS_EXPIRY_SECONDS: int = 24 * 3600  # 24 hours
-    JWT_REFRESH_EXPIRY_SECONDS: int = 7 * 24 * 3600  # 7 days
-
-    # Rate Limiting
-    RATE_LIMIT_WINDOW_SECONDS: int = 60
-    RATE_LIMIT_MAX_GENERAL: int = 100
-    RATE_LIMIT_MAX_AUTH: int = 10
-    RATE_LIMIT_MAX_BOOKING: int = 30
-    RATE_LIMIT_MAX_PAYMENT: int = 20
-
-    # Background Jobs
-    BOOKING_EXPIRY_INTERVAL_SECONDS: int = 5 * 60  # 5 minutes
-    SETTLEMENT_INTERVAL_SECONDS: int = 60 * 60  # 1 hour
-
-    # WebSocket
-    WS_HEARTBEAT_INTERVAL_SECONDS: int = 30
-
-    # Logging
-    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
-
-    # Demo Mode (strictly locked out in production)
-    ENVIRONMENT: str = os.getenv("ENVIRONMENT", os.getenv("NODE_ENV", "development")).lower()
-    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() not in ("false", "0", "no")
+    APP_ENV: str = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", os.getenv("NODE_ENV", "development"))).lower()
+    NODE_ENV: str = APP_ENV
+    ENVIRONMENT: str = APP_ENV
 
     @property
     def is_production(self) -> bool:
-        return self.ENVIRONMENT in ("production", "prod") or self.NODE_ENV.lower() in ("production", "prod")
+        return (
+            (hasattr(self, "ENVIRONMENT") and str(self.ENVIRONMENT).lower() in ("production", "prod"))
+            or (hasattr(self, "APP_ENV") and str(self.APP_ENV).lower() in ("production", "prod"))
+            or (hasattr(self, "NODE_ENV") and str(self.NODE_ENV).lower() in ("production", "prod"))
+        )
+
+    @property
+    def is_development(self) -> bool:
+        return not self.is_production
+
+    # Demo Mode (strictly locked out in production)
+    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() not in ("false", "0", "no")
 
     @property
     def demo_mode_allowed(self) -> bool:
-        # Mock / Demo fallback can NEVER activate in production
         if self.is_production:
             return False
         return self.DEMO_MODE
 
-    # ─── Production / Load Balancing ────────────────────────────
-    WORKERS: int = int(os.getenv("WEB_CONCURRENCY", str(multiprocessing.cpu_count() * 2 + 1)))
-    ALLOWED_ORIGINS: list[str] = os.getenv("ALLOWED_ORIGINS", "*").split(",")
+    # ─── Database Configuration ─────────────────────────────────
+    # Supports SQLite (default local) or PostgreSQL (production) via DATABASE_URL
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
+    DB_PATH: str = os.getenv("DB_PATH", "server/fuelslot.db")
 
-    # ─── Razorpay Payment Gateway ──────────────────────────────
+    # Connection Pool Settings
+    DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "10"))
+    DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "20"))
+    DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "30"))
+    DB_POOL_RECYCLE: int = int(os.getenv("DB_POOL_RECYCLE", "1800"))
+
+    @property
+    def is_postgres(self) -> bool:
+        return bool(self.DATABASE_URL and self.DATABASE_URL.lower().startswith(("postgres://", "postgresql://", "postgresql+psycopg://")))
+
+    # ─── Redis Configuration ────────────────────────────────────
+    REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0").strip()
+    REDIS_ENABLED: bool = os.getenv("REDIS_ENABLED", "true").lower() not in ("false", "0", "no")
+    REDIS_CONNECT_TIMEOUT: float = float(os.getenv("REDIS_CONNECT_TIMEOUT", "2.0"))
+
+    # ─── RabbitMQ Configuration ─────────────────────────────────
+    RABBITMQ_URL: str = os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/").strip()
+    RABBITMQ_ENABLED: bool = os.getenv("RABBITMQ_ENABLED", "true").lower() not in ("false", "0", "no")
+    RABBITMQ_CONNECT_TIMEOUT: float = float(os.getenv("RABBITMQ_CONNECT_TIMEOUT", "3.0"))
+
+    # ─── JWT Authentication ─────────────────────────────────────
+    JWT_SECRET: str = os.getenv("JWT_SECRET", secrets.token_hex(32))
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_EXPIRY_SECONDS: int = int(os.getenv("JWT_ACCESS_EXPIRE", str(24 * 3600)))
+    JWT_REFRESH_EXPIRY_SECONDS: int = int(os.getenv("JWT_REFRESH_EXPIRE", str(7 * 24 * 3600)))
+
+    # ─── Rate Limiting ──────────────────────────────────────────
+    RATE_LIMIT_ENABLED: bool = os.getenv("RATE_LIMIT_ENABLED", "true").lower() not in ("false", "0", "no")
+    RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
+    RATE_LIMIT_MAX_GENERAL: int = int(os.getenv("RATE_LIMIT_MAX_GENERAL", "100"))
+    RATE_LIMIT_MAX_AUTH: int = int(os.getenv("RATE_LIMIT_MAX_AUTH", "10"))
+    RATE_LIMIT_MAX_BOOKING: int = int(os.getenv("RATE_LIMIT_MAX_BOOKING", "30"))
+    RATE_LIMIT_MAX_PAYMENT: int = int(os.getenv("RATE_LIMIT_MAX_PAYMENT", "20"))
+    RATE_LIMIT_MAX_QR: int = int(os.getenv("RATE_LIMIT_MAX_QR", "60"))
+    RATE_LIMIT_MAX_ADMIN: int = int(os.getenv("RATE_LIMIT_MAX_ADMIN", "120"))
+
+    # ─── Idempotency ────────────────────────────────────────────
+    IDEMPOTENCY_EXPIRY_SECONDS: int = int(os.getenv("IDEMPOTENCY_EXPIRY_SECONDS", str(24 * 3600)))
+
+    # ─── Circuit Breaker ────────────────────────────────────────
+    CB_FAILURE_THRESHOLD: int = int(os.getenv("CB_FAILURE_THRESHOLD", "5"))
+    CB_RECOVERY_TIMEOUT: float = float(os.getenv("CB_RECOVERY_TIMEOUT", "30.0"))
+
+    # ─── Background Jobs & Schedules ────────────────────────────
+    BOOKING_EXPIRY_INTERVAL_SECONDS: int = int(os.getenv("BOOKING_EXPIRY_INTERVAL_SECONDS", "300"))
+    SETTLEMENT_INTERVAL_SECONDS: int = int(os.getenv("SETTLEMENT_INTERVAL_SECONDS", "3600"))
+    OUTBOX_PROCESS_INTERVAL_SECONDS: float = float(os.getenv("OUTBOX_PROCESS_INTERVAL_SECONDS", "1.0"))
+
+    # ─── WebSocket ──────────────────────────────────────────────
+    WS_HEARTBEAT_INTERVAL_SECONDS: int = int(os.getenv("WS_HEARTBEAT_INTERVAL_SECONDS", "30"))
+
+    # ─── Logging ────────────────────────────────────────────────
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
+
+    # ─── Gunicorn / Worker Concurrency ──────────────────────────
+    WEB_CONCURRENCY: int = int(os.getenv("WEB_CONCURRENCY", str(min(8, max(2, multiprocessing.cpu_count())))))
+    WORKERS: int = WEB_CONCURRENCY
+    WORKER_CLASS: str = os.getenv("WORKER_CLASS", "uvicorn.workers.UvicornWorker")
+    WORKER_CONNECTIONS: int = int(os.getenv("WORKER_CONNECTIONS", "1000"))
+    MAX_REQUESTS: int = int(os.getenv("MAX_REQUESTS", "1000"))
+    MAX_REQUESTS_JITTER: int = int(os.getenv("MAX_REQUESTS_JITTER", "50"))
+    TIMEOUT: int = int(os.getenv("TIMEOUT", "30"))
+    KEEPALIVE: int = int(os.getenv("KEEPALIVE", "5"))
+
+    # ─── CORS ───────────────────────────────────────────────────
+    CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        if self.CORS_ALLOWED_ORIGINS:
+            return [o.strip() for o in self.CORS_ALLOWED_ORIGINS.split(",") if o.strip()]
+        if self.is_production:
+            return ["https://fuelslot.app", "https://api.fuelslot.app"]
+        return [
+            "http://localhost:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:5173",
+            "http://127.0.0.1:3000",
+            "http://localhost:5000",
+        ]
+
+    # Backward compatibility with existing references
+    @property
+    def ALLOWED_ORIGINS(self) -> list[str]:
+        return self.allowed_origins
+
+    # ─── Razorpay Payment Gateway ───────────────────────────────
     RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "").strip()
     RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
     RAZORPAY_WEBHOOK_SECRET: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "").strip()
@@ -73,5 +143,5 @@ class Settings:
                 "Mock/demo fallback payments are strictly disabled in production."
             )
 
-config = Settings()
 
+config = Settings()

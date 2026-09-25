@@ -1,4 +1,4 @@
-# server/main.py — FuelSlot FastAPI Application Bootstrap
+# server/main.py — FuelSlot Cloud-Ready Modular Monolith Application Bootstrap
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import time
@@ -17,11 +17,14 @@ from server.database.migrations.migration_002_users_auth import up as migration_
 from server.database.migrations.migration_003_slots_table import up as migration_003
 from server.database.migrations.migration_004_fuel_prices import up as migration_004
 from server.database.migrations.migration_005_payments import up as migration_005
+from server.database.migrations.migration_006_cloud_ready import up as migration_006
 from server.database.seed import seed_database
 
 # Middleware
+from server.middleware.idempotency import IdempotencyMiddleware
 from server.middleware.rate_limiter import RateLimiterMiddleware
 from server.middleware.request_logger import RequestLoggerMiddleware
+from server.middleware.metrics import PrometheusMetricsMiddleware, metrics_router
 from server.middleware.error_handler import register_error_handlers
 
 # Routes
@@ -52,6 +55,7 @@ from server.events.handlers.on_payment_failed import register_payment_failed_han
 from server.jobs.job_queue import register_job, start_all_jobs, stop_all_jobs
 from server.jobs.expire_bookings_job import expire_bookings_handler
 from server.jobs.daily_settlement_job import daily_settlement_handler
+from server.jobs.outbox_processor import process_outbox_events
 
 # WebSocket
 from server.websocket.ws_server import router as ws_router
@@ -63,13 +67,14 @@ start_time = time.time()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # ─── Database Initialization ────────────────────────────────
+    # ─── Database Initialization & Migrations ───────────────────
     db = get_db()
     migration_001(db)
     migration_002(db)
     migration_003(db)
     migration_004(db)
     migration_005(db)
+    migration_006(db)
 
     # Seed demo data if pumps table is empty or fuel_products table is empty
     cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
@@ -87,23 +92,27 @@ async def lifespan(app: FastAPI):
     register_payment_verified_handler()
     register_payment_failed_handler()
 
-    # ─── Background Jobs ────────────────────────────────────────
+    # ─── Background Jobs & Outbox Worker ────────────────────────
     register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
     register_job("daily_settlement", daily_settlement_handler, config.SETTLEMENT_INTERVAL_SECONDS)
     register_job("daily_fuel_price_sync", fuel_price_sync_service.run_daily_sync, 86400)
+    register_job("outbox_processor", process_outbox_events, config.OUTBOX_PROCESS_INTERVAL_SECONDS)
     start_all_jobs()
 
-    log.info(f"FuelSlot Python Server v2.0.0 running on http://localhost:{config.PORT}")
+    log.info(f"FuelSlot Cloud-Ready Server v2.0.0 running on port {config.PORT} [{config.APP_ENV}]")
+    log.info(f"Authoritative DB: {'PostgreSQL' if config.is_postgres else 'SQLite (WAL)'}")
     log.info(f"API endpoints ready at http://localhost:{config.PORT}/api/")
-    log.info(f"WebSocket server ready at ws://localhost:{config.PORT}/ws")
+    log.info(f"Prometheus metrics ready at http://localhost:{config.PORT}/metrics")
+    log.info(f"WebSocket cluster ready at ws://localhost:{config.PORT}/ws")
     log.info(f"Demo mode: {'ENABLED' if config.DEMO_MODE else 'DISABLED'}")
 
     yield
 
-    # Shutdown
+    # ─── Graceful Shutdown ──────────────────────────────────────
+    log.info("Initiating graceful shutdown sequence...")
     stop_all_jobs()
     close_db()
-    log.info("Server shutdown completed")
+    log.info("Server shutdown completed safely")
 
 
 app = FastAPI(
@@ -113,19 +122,34 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# ─── Global Middleware ──────────────────────────────────────
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"]
-)
+# ─── Global Middleware Pipeline ─────────────────────────────
+# 1. CORS Middleware
+if config.is_production:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+    )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"]
+    )
+
+# 2. Observability & Idempotency Pipeline
+app.add_middleware(PrometheusMetricsMiddleware)
+app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(RateLimiterMiddleware)
 app.add_middleware(RequestLoggerMiddleware)
 register_error_handlers(app)
 
-# ─── API Routes (v1 and default) ───────────────────────────
+# ─── API Routes (v1, default, and Observability) ─────────────
+app.include_router(metrics_router)
 app.include_router(health_router, prefix="/api")
 app.include_router(fuel_price_router, prefix="/api/v1")
 app.include_router(fuel_price_router, prefix="/api")

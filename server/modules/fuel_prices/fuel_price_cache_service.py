@@ -3,6 +3,7 @@ import json
 import time
 from typing import Any, Optional
 from server.config import config
+from server.infrastructure.redis_client import redis_client
 from server.utils.logger import create_logger
 
 log = create_logger("FuelPriceCache")
@@ -12,17 +13,6 @@ class FuelPriceCacheService:
     def __init__(self, default_ttl: int = 300):
         self.default_ttl = default_ttl
         self._memory_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
-        self._redis_client = None
-
-        # Optional Redis initialization if configured in environment
-        redis_url = getattr(config, "REDIS_URL", None) or getattr(config, "REDIS_HOST", None)
-        if redis_url:
-            try:
-                import redis
-                self._redis_client = redis.from_url(redis_url, decode_responses=True)
-                log.info("Connected to Redis cache for fuel pricing", {"url": redis_url})
-            except Exception as e:
-                log.warn("Redis unavailable, using in-memory TTL caching for fuel prices", {"error": str(e)})
 
     def _key(self, pump_id: str) -> str:
         return f"fuel-price:pump:{pump_id}"
@@ -30,14 +20,10 @@ class FuelPriceCacheService:
     def get(self, pump_id: str) -> Optional[list[dict[str, Any]]]:
         key = self._key(pump_id)
 
-        # Try Redis first if connected
-        if self._redis_client:
-            try:
-                data = self._redis_client.get(key)
-                if data:
-                    return json.loads(data)
-            except Exception as e:
-                log.warn("Redis get error, checking in-memory cache", {"error": str(e)})
+        if redis_client.is_connected:
+            data = redis_client.get_json(key)
+            if data is not None:
+                return data
 
         # Fallback to local in-memory cache with expiry
         item = self._memory_cache.get(pump_id)
@@ -54,23 +40,16 @@ class FuelPriceCacheService:
         effective_ttl = ttl or self.default_ttl
         key = self._key(pump_id)
 
-        # Set in Redis if available
-        if self._redis_client:
-            try:
-                self._redis_client.setex(key, effective_ttl, json.dumps(prices))
-            except Exception as e:
-                log.warn("Redis set error", {"error": str(e)})
+        if redis_client.is_connected:
+            redis_client.set_json(key, prices, ex=effective_ttl)
 
         # Set in memory
         self._memory_cache[pump_id] = (time.time() + effective_ttl, prices)
 
     def invalidate(self, pump_id: str) -> None:
         key = self._key(pump_id)
-        if self._redis_client:
-            try:
-                self._redis_client.delete(key)
-            except Exception as e:
-                log.warn("Redis delete error", {"error": str(e)})
+        if redis_client.is_connected:
+            redis_client.delete(key)
 
         self._memory_cache.pop(pump_id, None)
         log.info(f"Invalidated price cache for pump {pump_id}")

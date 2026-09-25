@@ -13,15 +13,21 @@ from server.utils.logger import create_logger
 log = create_logger("BookingService")
 
 VALID_BOOKING_TRANSITIONS = {
-    "CREATED": {"AWAITING_PAYMENT", "CONFIRMED", "CANCELLED"},
+    "CREATED": {"HOLDING", "AWAITING_PAYMENT", "CONFIRMED", "CANCELLED"},
+    "HOLDING": {"AWAITING_PAYMENT", "CONFIRMED", "EXPIRED", "CANCELLED"},
     "INITIATED": {"AWAITING_PAYMENT", "CONFIRMED", "CANCELLED"},
     "AWAITING_PAYMENT": {"CONFIRMED", "CANCELLED", "EXPIRED"},
-    "CONFIRMED": {"ARRIVING", "FUELING", "COMPLETED", "CANCELLED", "EXPIRED"},
-    "ARRIVING": {"FUELING", "COMPLETED", "CANCELLED"},
-    "FUELING": {"COMPLETED"},
-    "COMPLETED": set(),
-    "CANCELLED": set(),
-    "EXPIRED": set(),
+    "CONFIRMED": {"ARRIVING", "ARRIVED", "QR_VALIDATED", "FUELING", "CANCELLED", "EXPIRED", "NO_SHOW", "REFUND_PENDING"},
+    "ARRIVING": {"ARRIVED", "QR_VALIDATED", "FUELING", "CANCELLED", "NO_SHOW"},
+    "ARRIVED": {"QR_VALIDATED", "FUELING", "CANCELLED", "NO_SHOW"},
+    "QR_VALIDATED": {"FUELING", "COMPLETED", "CANCELLED"},
+    "FUELING": {"COMPLETED", "REFUND_PENDING"},
+    "COMPLETED": {"REFUND_PENDING", "REFUNDED"},
+    "CANCELLED": {"REFUND_PENDING", "REFUNDED"},
+    "EXPIRED": {"REFUND_PENDING", "REFUNDED"},
+    "NO_SHOW": {"REFUND_PENDING", "REFUNDED"},
+    "REFUND_PENDING": {"REFUNDED"},
+    "REFUNDED": set(),
 }
 
 
@@ -64,6 +70,8 @@ class BookingService:
         if not pump or not date_str or not time_slot or not fuel_type or not estimated_amount:
             raise ValidationError("Missing required booking fields")
 
+        from server.database.connection import get_db
+        db = get_db()
         pump_id = pump.get("id")
 
         # ─── Strict Atomic Concurrency Slot Locking ─────────────
@@ -163,9 +171,9 @@ class BookingService:
                 "pumpName": pump.get("name", "HP Station"),
                 "pumpBrand": pump.get("brand", "HP"),
                 "pumpAddress": pump.get("address", "Chennai"),
-                "customerId": params.get("customerId", "cust-current"),
-                "customerName": params.get("customerName", "Mohan K."),
-                "customerPhone": params.get("customerPhone", "+91 98765 43210"),
+                "customerId": params.get("customerId") or "cust-current",
+                "customerName": params.get("customerName") or "Mohan K.",
+                "customerPhone": params.get("customerPhone") or "+91 98765 43210",
                 "vehicleNumber": vehicle_number,
                 "date": date_str,
                 "timeSlot": time_slot,
@@ -192,6 +200,16 @@ class BookingService:
                 price_per_unit=fuel_rate,
                 currency="INR",
                 source=price_source
+            )
+
+            # Record Outbox Event for zero message loss
+            from server.infrastructure.outbox_service import outbox_service
+            outbox_service.record_event(
+                db=db,
+                event_type="booking.created",
+                aggregate_type="booking",
+                aggregate_id=booking_id,
+                payload={"booking": saved, "pumpId": pump_id}
             )
 
             event_bus.emit("booking.created", {"booking": saved, "pumpId": pump_id})
@@ -278,7 +296,7 @@ class BookingService:
             raise NotFoundError("Booking", booking_id)
 
         current_status = booking.get("bookingStatus", "").upper()
-        if current_status not in ("CONFIRMED", "ARRIVING", "FUELING"):
+        if current_status not in ("CONFIRMED", "ARRIVING", "ARRIVED", "QR_VALIDATED", "FUELING"):
             raise ConflictError(f"Cannot complete fueling for a booking in '{current_status}' status.")
 
         actual = float(actual_amount) if actual_amount else float(booking.get("estimatedAmount", 0))
@@ -307,6 +325,61 @@ class BookingService:
             "attendantName": attendant_name or "Ramesh Babu (Attendant)",
             "paymentStatus": "REFUNDED" if refund_amount > 0 else "PAID"
         })
+
+        # ─── Financial Ledger Entries (Immutable Audit Trail) ────────
+        from server.database.repositories.financial_ledger_repository import financial_ledger_repository
+        from server.infrastructure.outbox_service import outbox_service
+        from server.database.connection import get_db
+        db = get_db()
+        pump_id = booking.get("pumpId", "unknown-pump")
+
+        # 1. Pump Forecourt Payable
+        financial_ledger_repository.record_entry(
+            transaction_id=f"tx-{booking_id}",
+            entry_type="PUMP_PAYABLE",
+            account_from="CUSTOMER_ESCROW",
+            account_to=f"PUMP_{pump_id}",
+            amount_rupees=actual,
+            booking_id=booking_id,
+            pump_id=pump_id,
+            description=f"Dispenser meter fuel delivered: {actual_litres}L @ Rs.{fuel_rate}",
+            db=db
+        )
+        # 2. Platform Commission Fee
+        fee = float(booking.get("convenienceFee", 15.0))
+        financial_ledger_repository.record_entry(
+            transaction_id=f"tx-{booking_id}",
+            entry_type="PLATFORM_FEE",
+            account_from="CUSTOMER_ESCROW",
+            account_to="FUELSLOT_COMMISSION",
+            amount_rupees=fee,
+            booking_id=booking_id,
+            pump_id=pump_id,
+            description="FuelSlot Express Forecourt Platform Reservation Fee",
+            db=db
+        )
+        # 3. Unspent Fuel Refund Entry
+        if refund_amount > 0:
+            financial_ledger_repository.record_entry(
+                transaction_id=f"tx-{booking_id}",
+                entry_type="REFUND_DEBIT",
+                account_from="CUSTOMER_ESCROW",
+                account_to="CUSTOMER_ACCOUNT",
+                amount_rupees=refund_amount,
+                booking_id=booking_id,
+                pump_id=pump_id,
+                description=f"Unspent pre-authorization refund ({refund_amount} INR)",
+                db=db
+            )
+
+        # Record Outbox Event for zero message loss
+        outbox_service.record_event(
+            db=db,
+            event_type="fuel.completed",
+            aggregate_type="booking",
+            aggregate_id=booking_id,
+            payload={"booking": updated, "actual": actual, "refundAmount": refund_amount}
+        )
 
         # Process refund via Razorpay if unspent balance exists and payment was captured
         if refund_amount > 0 and booking.get("paymentMethod") == "RAZORPAY":
@@ -341,6 +414,33 @@ class BookingService:
         })
 
         slot_repository.release_slot(booking["pumpId"], booking["date"], booking["timeSlot"])
+
+        from server.database.repositories.financial_ledger_repository import financial_ledger_repository
+        from server.infrastructure.outbox_service import outbox_service
+        from server.database.connection import get_db
+        db = get_db()
+
+        if total_paid > 0:
+            financial_ledger_repository.record_entry(
+                transaction_id=f"tx-cancel-{booking_id}",
+                entry_type="REFUND_DEBIT",
+                account_from="CUSTOMER_ESCROW",
+                account_to="CUSTOMER_ACCOUNT",
+                amount_rupees=total_paid,
+                booking_id=booking_id,
+                pump_id=booking.get("pumpId"),
+                description="Full cancellation refund",
+                db=db
+            )
+
+        # Record Outbox Event for zero message loss
+        outbox_service.record_event(
+            db=db,
+            event_type="booking.cancelled",
+            aggregate_type="booking",
+            aggregate_id=booking_id,
+            payload={"booking": updated}
+        )
 
         # Issue full refund if payment was already captured
         if booking.get("paymentStatus") == "PAID" and booking.get("paymentMethod") == "RAZORPAY":

@@ -1,0 +1,26 @@
+# Development Docker Compose override
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  api:
+    command: ["python", "-m", "uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "5000", "--reload"]
+    volumes:
+      - ./server:/app/server
+    environment:
+      APP_ENV: development
+      DEMO_MODE: "true"
+      LOG_LEVEL: DEBUG
+      WEB_CONCURRENCY: "1"
+
+  worker:
+    volumes:
+      - ./server:/app/server
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: DEBUG
+
+  scheduler:
+    volumes:
+      - ./server:/app/server
+    environment:
+      APP_ENV: development
+      LOG_LEVEL: DEBUG

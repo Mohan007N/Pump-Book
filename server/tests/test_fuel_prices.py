@@ -8,6 +8,8 @@ from server.database.migrations.migration_001_initial_schema import up as mig1
 from server.database.migrations.migration_002_users_auth import up as mig2
 from server.database.migrations.migration_003_slots_table import up as mig3
 from server.database.migrations.migration_004_fuel_prices import up as mig4
+from server.database.migrations.migration_005_payments import up as mig5
+from server.database.migrations.migration_006_cloud_ready import up as mig6
 from server.database.seed import seed_database
 from server.modules.fuel_prices.fuel_price_service import fuel_price_service
 from server.modules.fuel_prices.fuel_price_cache_service import fuel_price_cache_service
@@ -24,6 +26,8 @@ class TestFuelPriceEngine(unittest.TestCase):
         mig2(db)
         mig3(db)
         mig4(db)
+        mig5(db)
+        mig6(db)
         seed_database(db)
         cls.client = TestClient(app)
 
