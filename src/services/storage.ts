@@ -84,7 +84,18 @@ export const storageService = {
       return INITIAL_PUMPS;
     }
     try {
-      return JSON.parse(raw);
+      const parsed: PumpStation[] = JSON.parse(raw);
+      // Ensure coordinates are present on all pumps
+      const withCoords = parsed.map(p => {
+        if (!p.latitude || !p.longitude) {
+          const match = INITIAL_PUMPS.find(ip => ip.id === p.id);
+          if (match && match.latitude && match.longitude) {
+            return { ...p, latitude: match.latitude, longitude: match.longitude };
+          }
+        }
+        return p;
+      });
+      return withCoords;
     } catch {
       return INITIAL_PUMPS;
     }
@@ -171,7 +182,24 @@ export const storageService = {
       return INITIAL_BOOKINGS;
     }
     try {
-      return JSON.parse(raw);
+      const parsed: Booking[] = JSON.parse(raw);
+      // Clean up any stale ₹15 convenience fee from previous records
+      const cleaned = parsed.map(b => {
+        if (b.convenienceFee && b.convenienceFee > 0) {
+          return {
+            ...b,
+            convenienceFee: 0,
+            totalPaid: b.estimatedAmount,
+            timeline: b.timeline?.map(t =>
+              t.status === 'Payment Confirmed' && t.description?.includes('₹')
+                ? { ...t, description: `₹${b.estimatedAmount} prepaid via ${b.paymentMethod}` }
+                : t
+            ) || b.timeline
+          };
+        }
+        return b;
+      });
+      return cleaned;
     } catch {
       return INITIAL_BOOKINGS;
     }
@@ -208,8 +236,8 @@ export const storageService = {
       fuelRate = params.pump.prices[params.fuelType] || 0;
     }
     const estimatedLitres = fuelRate > 0 ? Number((params.estimatedAmount / fuelRate).toFixed(2)) : 0;
-    const convenienceFee = 15;
-    const totalPaid = params.estimatedAmount + convenienceFee;
+    const convenienceFee = 0;
+    const totalPaid = params.estimatedAmount;
 
     const newBooking: Booking = {
       id,

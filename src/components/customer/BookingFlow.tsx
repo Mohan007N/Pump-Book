@@ -72,8 +72,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const fuelRate = selectedPriceItem?.pricePerLitre || 0;
   const isPriceAvailable = fuelRate > 0;
   const estimatedLitres = isPriceAvailable ? Number((estimatedAmount / fuelRate).toFixed(2)) : 0;
-  const convenienceFee = 15;
-  const totalAmount = estimatedAmount + convenienceFee;
+  const totalAmount = estimatedAmount;
 
   // Customer & Vehicle State
   const [customerName, setCustomerName] = React.useState('Mohan K.');
@@ -740,18 +739,23 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             </div>
 
             {/* Price Breakdown */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2.5 text-xs">
+            <div className="bg-slate-50/80 p-4 rounded-xl border border-slate-200/80 space-y-2.5 text-xs">
               <div className="flex items-center justify-between text-slate-600">
-                <span>Prepaid Fuel Amount</span>
-                <span className="font-mono-nums font-semibold">₹{estimatedAmount}.00</span>
+                <span className="font-medium">Prepaid Fuel Amount</span>
+                <span className="font-mono-nums font-semibold text-slate-900">₹{estimatedAmount}.00</span>
               </div>
               <div className="flex items-center justify-between text-slate-600">
-                <span>Express Lane Reservation Fee</span>
-                <span className="font-mono-nums font-semibold">₹{convenienceFee}.00</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-medium">Express Lane Reservation</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
+                    FREE
+                  </span>
+                </div>
+                <span className="font-mono-nums font-bold text-emerald-600">₹0.00</span>
               </div>
               <div className="border-t border-slate-200 pt-2.5 flex items-center justify-between text-sm font-bold text-slate-900">
                 <span>Total Payable</span>
-                <span className="text-blue-700 font-mono-nums text-lg">₹{totalAmount}.00</span>
+                <span className="text-blue-600 font-mono-nums text-lg font-extrabold">₹{totalAmount}.00</span>
               </div>
             </div>
 

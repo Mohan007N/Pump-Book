@@ -307,8 +307,15 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-slate-600">
-                <span>Express Lane Reservation Fee</span>
-                <span className="font-mono-nums font-semibold text-slate-900">₹{booking.convenienceFee}.00</span>
+                <div className="flex items-center gap-1.5">
+                  <span>Express Lane Reservation</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
+                    FREE
+                  </span>
+                </div>
+                <span className="font-mono-nums font-bold text-emerald-600">
+                  {booking.convenienceFee && booking.convenienceFee > 0 ? `₹${booking.convenienceFee}.00` : '₹0.00'}
+                </span>
               </div>
 
               {booking.actualAmount ? (

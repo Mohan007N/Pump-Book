@@ -36,7 +36,7 @@ export const AdminDashboard: React.FC = () => {
   const activePumps = pumps.filter(p => p.approvalStatus === 'APPROVED');
 
   const todayGMV = bookings.reduce((sum, b) => sum + (b.actualAmount || b.estimatedAmount), 0);
-  const platformRevenue = Math.round(todayGMV * 0.02 + bookings.length * 15);
+  const platformRevenue = Math.round(todayGMV * 0.02);
 
   const handleApprove = (id: string) => {
     storageService.approvePump(id);
@@ -140,7 +140,7 @@ export const AdminDashboard: React.FC = () => {
               <div className="bg-white p-4.5 rounded-xl border border-slate-200 shadow-xs">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Platform Net Cut</span>
                 <div className="text-2xl font-bold text-blue-700 font-mono-nums mt-1">₹{platformRevenue.toLocaleString()}</div>
-                <span className="text-xs text-slate-500 mt-1 block">2% GMV + ₹15 fee</span>
+                <span className="text-xs text-slate-500 mt-1 block">2% Station Take Rate (₹0 User Fee)</span>
               </div>
 
               <div className="bg-white p-4.5 rounded-xl border border-slate-200 shadow-xs">

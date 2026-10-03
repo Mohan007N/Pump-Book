@@ -50,7 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-2xs">
       <div className="flex items-center justify-between gap-4 lg:gap-8 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-3">
         {/* Left: Brand Logo & Tag */}
         <div className="flex items-center gap-6 lg:gap-10">
@@ -63,17 +63,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             }}
             className="flex items-center gap-3 text-left cursor-pointer group"
           >
-            <div className="w-9 h-9 rounded-lg bg-blue-600 group-hover:bg-blue-700 flex items-center justify-center text-white shadow-xs transition-colors">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 group-hover:scale-105 flex items-center justify-center text-white shadow-sm shadow-blue-500/25 transition-all">
               <Fuel className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2 leading-none">
-                <span className="font-extrabold text-lg text-slate-900 tracking-tight">FuelSlot</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 px-2 py-0.5 rounded border border-blue-200">
+                <span className="font-extrabold text-lg text-slate-900 tracking-tight font-heading">FuelSlot</span>
+                <span className="text-[10px] font-extrabold uppercase tracking-wider bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-200/80">
                   Express
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 font-normal hidden sm:block mt-0.5">Petrol Pump Booking & Queue Management</p>
+              <p className="text-[11px] text-slate-500 font-medium hidden sm:block mt-0.5">Petrol Pump Booking & Forecourt Queue</p>
             </div>
           </button>
 
@@ -91,14 +91,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                 Find Fuel
               </button>
               <button
-                onClick={() => onNavigate('/customer/pumps')}
-                className={`transition-colors cursor-pointer py-1 border-b-2 ${
-                  currentRoute.startsWith('/customer/pumps')
+                onClick={() => onNavigate('/customer/map')}
+                className={`transition-colors cursor-pointer py-1 border-b-2 flex items-center gap-1.5 ${
+                  currentRoute.startsWith('/customer/pumps') || currentRoute === '/customer/map'
                     ? 'text-blue-700 border-blue-700 font-bold'
                     : 'text-slate-600 hover:text-slate-900 border-transparent'
                 }`}
               >
-                Stations & Radar
+                <span>Stations & Map</span>
               </button>
               <button
                 onClick={() => onNavigate('/customer/bookings')}
@@ -143,7 +143,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {onOpenGuidedJourney && (
             <button
               onClick={onOpenGuidedJourney}
-              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 text-xs font-bold text-blue-800 transition-colors cursor-pointer"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 border border-blue-200/80 text-xs font-bold text-blue-800 transition-all shadow-2xs cursor-pointer active:scale-95"
               title="Open Interactive Demo Journey Simulator"
             >
               <Sparkles className="w-3.5 h-3.5 text-blue-600" />
@@ -155,7 +155,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {currentRole === 'customer' && (
             <button
               onClick={onChangeLocation}
-              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-medium text-slate-700 max-w-[160px] sm:max-w-xs truncate transition-colors cursor-pointer"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-slate-700 max-w-[170px] sm:max-w-xs truncate transition-all shadow-2xs cursor-pointer active:scale-95"
               title="Change your station area"
             >
               <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -168,7 +168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="relative">
             <button
               onClick={() => setIsLangOpen(!isLangOpen)}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-slate-700 transition-all shadow-2xs cursor-pointer active:scale-95"
               title="Change language / மொழியை மாற்றுக / ಭಾಷೆಯನ್ನು ಬದಲಾಯಿಸಿ / భాషను మార్చండి"
             >
               <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />
@@ -214,7 +214,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
 
           {/* Portal Switcher Segmented Control */}
-          <div className="hidden sm:flex items-center gap-1 bg-slate-100 rounded-lg p-1 border border-slate-200">
+          <div className="hidden sm:flex items-center gap-1 bg-slate-100/90 rounded-xl p-1 border border-slate-200/90">
             {(['customer', 'attendant', 'owner', 'admin'] as UserRole[]).map((r) => {
               const isActive = currentRole === r;
               const labels: Record<UserRole, string> = {
@@ -227,10 +227,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <button
                   key={r}
                   onClick={() => onRoleChange(r)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
+                  className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                     isActive
-                      ? 'bg-white text-blue-700 shadow-xs border border-slate-200'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/50'
+                      ? 'bg-white text-blue-700 shadow-2xs border border-slate-200/80 font-extrabold'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
                   }`}
                 >
                   {labels[r]}
@@ -243,7 +243,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {currentRole === 'customer' && (
             <button
               onClick={() => onNavigate('/customer/notifications')}
-              className="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer border border-slate-200"
+              className="relative p-2.5 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-all cursor-pointer border border-slate-200/90 shadow-2xs active:scale-95"
               aria-label="Notifications"
             >
               <Bell className="w-4 h-4" />
@@ -261,10 +261,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               if (onOpenAuth) onOpenAuth();
               else if (currentRole === 'customer') onNavigate('/customer/profile');
             }}
-            className="flex items-center gap-2 p-1 sm:px-2.5 sm:py-1 rounded-lg hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+            className="flex items-center gap-2 p-1 sm:px-3 sm:py-1.5 rounded-xl hover:bg-slate-100 border border-slate-200/90 transition-all cursor-pointer shadow-2xs active:scale-95"
             title="Switch Persona / Sign In"
           >
-            <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center text-xs font-bold shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-2xs">
               {getInitials(storedUser?.name)}
             </div>
             <div className="hidden md:flex flex-col text-left leading-none">

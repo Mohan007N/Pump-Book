@@ -123,9 +123,9 @@ class BookingService:
             if fuel_rate is None or fuel_rate <= 0:
                 raise ValidationError(f"Price unavailable for '{fuel_type}' at {pump.get('name', 'this station')}. FuelSlot requires a verified price to create an express reservation.")
 
-            # Financial correctness: exact integer paise arithmetic
+            # Financial correctness: exact integer paise arithmetic (0 reservation fee for customer)
             estimated_paise = rupees_to_paise(estimated_amount)
-            convenience_fee_paise = rupees_to_paise(15.0)
+            convenience_fee_paise = rupees_to_paise(0.0)
             total_paid_paise = estimated_paise + convenience_fee_paise
             total_paid = paise_to_rupees(total_paid_paise)
             estimated_litres = round(float(estimated_amount) / fuel_rate, 2)
@@ -345,19 +345,20 @@ class BookingService:
             description=f"Dispenser meter fuel delivered: {actual_litres}L @ Rs.{fuel_rate}",
             db=db
         )
-        # 2. Platform Commission Fee
-        fee = float(booking.get("convenienceFee", 15.0))
-        financial_ledger_repository.record_entry(
-            transaction_id=f"tx-{booking_id}",
-            entry_type="PLATFORM_FEE",
-            account_from="CUSTOMER_ESCROW",
-            account_to="FUELSLOT_COMMISSION",
-            amount_rupees=fee,
-            booking_id=booking_id,
-            pump_id=pump_id,
-            description="FuelSlot Express Forecourt Platform Reservation Fee",
-            db=db
-        )
+        # 2. Platform Commission Fee (if applicable)
+        fee = float(booking.get("convenienceFee", 0.0) or 0.0)
+        if fee > 0:
+            financial_ledger_repository.record_entry(
+                transaction_id=f"tx-{booking_id}",
+                entry_type="PLATFORM_FEE",
+                account_from="CUSTOMER_ESCROW",
+                account_to="FUELSLOT_COMMISSION",
+                amount_rupees=fee,
+                booking_id=booking_id,
+                pump_id=pump_id,
+                description="FuelSlot Express Forecourt Platform Reservation Fee",
+                db=db
+            )
         # 3. Unspent Fuel Refund Entry
         if refund_amount > 0:
             financial_ledger_repository.record_entry(

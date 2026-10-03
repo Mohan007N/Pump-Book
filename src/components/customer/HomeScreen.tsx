@@ -192,13 +192,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </button>
               </div>
 
-              <Button
-                size="sm"
-                onClick={() => onNavigate('/customer/pumps')}
-                rightIcon={<ArrowRight className="w-4 h-4" />}
-              >
-                {t('viewAll')}
-              </Button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => onNavigate('/customer/map')}
+                  className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs flex items-center gap-1.5 transition-all shadow-2xs border border-blue-200/80 cursor-pointer active:scale-95"
+                >
+                  <Compass className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Live Map</span>
+                </button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => onNavigate('/customer/pumps')}
+                  rightIcon={<ArrowRight className="w-4 h-4" />}
+                >
+                  {t('viewAll')}
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -267,9 +278,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           </button>
 
-          {/* Action 2: Nearby Stations Radar */}
+          {/* Action 2: Nearby Stations Live Map */}
           <button
-            onClick={() => onNavigate('/customer/pumps')}
+            onClick={() => onNavigate('/customer/map')}
             className="group text-left p-5 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md hover:shadow-lg transition-all duration-200 transform hover:-translate-y-0.5 border border-emerald-500/20 cursor-pointer flex flex-col justify-between min-h-[140px]"
           >
             <div className="flex items-start justify-between">
@@ -279,8 +290,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <ArrowRight className="w-5 h-5 text-emerald-200 group-hover:translate-x-1 transition-transform" />
             </div>
             <div className="mt-4">
-              <h3 className="font-bold text-base text-white">{t('nearbyStations')}</h3>
-              <p className="text-xs text-emerald-100 mt-1 leading-snug line-clamp-2">{t('nearbyStationsDesc')}</p>
+              <h3 className="font-bold text-base text-white">Live Forecourt Map</h3>
+              <p className="text-xs text-emerald-100 mt-1 leading-snug line-clamp-2">Interactive GPS map & area pump search</p>
             </div>
           </button>
 

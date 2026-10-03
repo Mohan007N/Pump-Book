@@ -1,5 +1,6 @@
-import React from 'react';
-import { X, MapPin, Navigation, Check } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, MapPin, Navigation, Check, Loader2, AlertCircle } from 'lucide-react';
+import { fetchLiveLocation } from '../../services/geolocation';
 
 interface LocationModalProps {
   isOpen: boolean;
@@ -14,6 +15,9 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   currentLocation,
   onSelectLocation,
 }) => {
+  const [isLocating, setIsLocating] = useState(false);
+  const [locError, setLocError] = useState<string | null>(null);
+
   if (!isOpen) return null;
 
   const popularLocations = [
@@ -23,8 +27,30 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     'OMR IT Corridor, Perungudi',
     'T. Nagar Panagal Park, Chennai',
     'Velachery Bypass, Chennai',
+    'Tambaram Sanatorium, Chennai',
     'Airport GST Road, Chennai',
   ];
+
+  const handleUseExactGps = async () => {
+    setIsLocating(true);
+    setLocError(null);
+    try {
+      const res = await fetchLiveLocation();
+      const detectedName = res.areaName || `GPS: ${res.coords.latitude.toFixed(4)}, ${res.coords.longitude.toFixed(4)}`;
+      onSelectLocation(detectedName);
+      onClose();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not fetch GPS position.';
+      setLocError(msg);
+      // Fallback after brief notice
+      setTimeout(() => {
+        onSelectLocation('Anna Nagar West, Chennai (GPS Default)');
+        onClose();
+      }, 1200);
+    } finally {
+      setIsLocating(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-xs">
@@ -33,11 +59,11 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <MapPin className="w-4 h-4 text-blue-600" />
-            <h3 className="text-sm font-bold text-slate-900">Select Location</h3>
+            <h3 className="text-sm font-bold text-slate-900">Select Forecourt Location</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-800"
+            className="p-1 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-800 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -45,29 +71,45 @@ export const LocationModal: React.FC<LocationModalProps> = ({
 
         {/* Content */}
         <div className="p-4 space-y-3">
-          {/* Current GPS Simulation Button */}
+          {/* Live GPS Detection Button */}
           <button
-            onClick={() => {
-              onSelectLocation('Anna Nagar West, Chennai (GPS Detected)');
-              onClose();
-            }}
-            className="w-full p-3 rounded-xl bg-blue-50/80 hover:bg-blue-100/80 border border-blue-200 text-left flex items-center gap-3 transition-colors"
+            onClick={handleUseExactGps}
+            disabled={isLocating}
+            className="w-full p-3.5 rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 border border-blue-200 text-left flex items-center gap-3 transition-all cursor-pointer shadow-2xs active:scale-[0.98]"
           >
-            <div className="p-2 rounded-lg bg-blue-600 text-white">
-              <Navigation className="w-4 h-4" />
+            <div className="p-2.5 rounded-xl bg-blue-600 text-white shadow-xs shrink-0">
+              {isLocating ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Navigation className="w-4 h-4" />
+              )}
             </div>
-            <div>
-              <div className="text-xs font-bold text-blue-900">Use Exact GPS Location</div>
-              <div className="text-[11px] text-slate-500">Anna Nagar West, Chennai (Accurate to 15m)</div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
+                <span>{isLocating ? 'Acquiring GPS Signal...' : 'Use Live GPS Location'}</span>
+                {!isLocating && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">
+                {isLocating ? 'Detecting high-precision coordinates...' : 'Auto-detect nearest stations & re-sort distances'}
+              </div>
             </div>
           </button>
 
+          {locError && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>{locError} (Using default location)</span>
+            </div>
+          )}
+
           <div className="pt-2">
-            <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-              Popular Fuel Hubs
+            <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+              Popular Chennai Fuel Corridors
             </span>
-            <div className="space-y-1 mt-1.5">
-              {popularLocations.map(loc => {
+            <div className="space-y-1 mt-1.5 max-h-60 overflow-y-auto pr-1">
+              {popularLocations.map((loc) => {
                 const isSelected = currentLocation === loc;
                 return (
                   <button
@@ -76,14 +118,17 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                       onSelectLocation(loc);
                       onClose();
                     }}
-                    className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-colors ${
+                    className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-blue-50 text-blue-700 font-bold border border-blue-100'
-                        : 'text-slate-700 hover:bg-slate-100'
+                        ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200/80 shadow-2xs'
+                        : 'text-slate-700 hover:bg-slate-50 border border-transparent'
                     }`}
                   >
-                    <span>{loc}</span>
-                    {isSelected && <Check className="w-3.5 h-3.5 text-blue-600" />}
+                    <span className="flex items-center gap-2">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                      <span>{loc}</span>
+                    </span>
+                    {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                   </button>
                 );
               })}

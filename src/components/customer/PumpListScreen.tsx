@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Radio } from 'lucide-react';
+import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Map as MapIcon } from 'lucide-react';
 import { PumpStation, FuelType, FuelPriceItem } from '../../types';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
@@ -10,18 +10,20 @@ import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 interface PumpListScreenProps {
   onBack: () => void;
   onSelectPump: (pumpId: string) => void;
+  initialViewMode?: 'list' | 'radar';
 }
 
 export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   onBack,
   onSelectPump,
+  initialViewMode = 'list',
 }) => {
   const [pumps, setPumps] = React.useState<PumpStation[]>(() =>
     storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED')
   );
   const [stationPrices, setStationPrices] = React.useState<Record<string, FuelPriceItem[]>>({});
   const [search, setSearch] = React.useState('');
-  const [viewMode, setViewMode] = React.useState<'list' | 'radar'>('list');
+  const [viewMode, setViewMode] = React.useState<'list' | 'radar'>(initialViewMode);
   const [selectedBrand, setSelectedBrand] = React.useState<string>('ALL');
   const [selectedFuel, setSelectedFuel] = React.useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = React.useState(false);
@@ -88,28 +90,29 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
         </div>
 
         {/* View Mode Switcher */}
-        <div className="flex items-center bg-slate-100 border border-slate-200 rounded-lg p-0.5 self-start sm:self-auto">
+        <div className="flex items-center bg-slate-100/90 border border-slate-200/90 rounded-xl p-1 self-start sm:self-auto shadow-2xs">
           <button
             onClick={() => setViewMode('list')}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               viewMode === 'list'
-                ? 'bg-white text-blue-700 shadow-xs'
+                ? 'bg-white text-blue-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <List className="w-3.5 h-3.5" />
-            <span>Card Grid</span>
+            <span>List View</span>
           </button>
           <button
             onClick={() => setViewMode('radar')}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               viewMode === 'radar'
-                ? 'bg-white text-blue-700 shadow-xs'
+                ? 'bg-white text-blue-700 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Radio className="w-3.5 h-3.5" />
-            <span>Forecourt Radar</span>
+            <MapIcon className="w-3.5 h-3.5 text-blue-600" />
+            <span>Interactive Map</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5"></span>
           </button>
         </div>
       </div>
@@ -181,11 +184,11 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
         </div>
       </div>
 
-      {/* Radar Map View vs Card Grid */}
+      {/* Interactive Map View vs Card Grid */}
       {viewMode === 'radar' ? (
         <PumpRadarMap
-          pumps={filteredPumps}
-          selectedPumpId={filteredPumps[0]?.id}
+          pumps={pumps}
+          selectedPumpId={pumps[0]?.id}
           onSelectPump={onSelectPump}
           onProceedToBooking={(pump) => onSelectPump(pump.id)}
           currentLocation="Chennai"
