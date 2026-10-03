@@ -144,17 +144,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left 7/12: Greeting, Subtitle & Large Search Bar */}
         <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-xs flex flex-col justify-between space-y-6">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold mb-3">
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              <span>{t('expressReservation')}</span>
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-800 text-xs font-semibold mb-3">
+                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                <span>{t('expressReservation')}</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
+                {getGreeting()}, {userName}
+              </h1>
+              <p className="text-sm sm:text-base text-slate-600 mt-2 max-w-xl">
+                {t('dashboardSubtitle')}
+              </p>
             </div>
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
-              {getGreeting()}, {userName}
-            </h1>
-            <p className="text-sm sm:text-base text-slate-600 mt-2 max-w-xl">
-              {t('dashboardSubtitle')}
-            </p>
+
+            <button
+              onClick={() => onNavigate('/customer/profile')}
+              className="hidden sm:flex items-center gap-3 p-2 pr-3.5 rounded-2xl bg-slate-50 hover:bg-slate-100/90 border border-slate-200/90 transition-all cursor-pointer shadow-2xs group shrink-0 active:scale-95"
+              title="View Account Profile"
+            >
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white flex items-center justify-center font-extrabold text-sm shadow-xs group-hover:scale-105 transition-transform ring-2 ring-white">
+                {userName.slice(0, 2).toUpperCase()}
+              </div>
+              <div className="text-left">
+                <div className="text-xs font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
+                  {userName}
+                </div>
+                <div className="text-[10px] text-emerald-600 font-bold flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>VIP FastLane</span>
+                </div>
+              </div>
+            </button>
           </div>
 
           {/* Search & Location Bar */}

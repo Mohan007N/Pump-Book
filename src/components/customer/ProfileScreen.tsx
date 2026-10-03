@@ -91,20 +91,28 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         {/* Left Column (5/12): User Identity, FuelPass Wallet & Fuel Metrics */}
         <div className="lg:col-span-5 space-y-6">
           {/* User Card */}
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-lg font-bold shadow-xs shrink-0">
-              MK
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex items-center gap-5">
+            <div className="relative shrink-0">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white flex items-center justify-center text-xl font-extrabold shadow-md shadow-blue-500/25 ring-4 ring-blue-50">
+                MK
+              </div>
+              <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 ring-2 ring-white flex items-center justify-center text-[10px] text-white font-bold" title="Verified Driver">
+                ✓
+              </span>
             </div>
             <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-bold text-slate-900 truncate">Mohan Kumar</h2>
-                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-bold">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-bold text-slate-900 tracking-tight truncate">Mohan Kumar</h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold uppercase tracking-wide">
                   Express VIP
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-0.5 font-mono-nums">+91 98765 43210</p>
-              <p className="text-xs text-slate-400">mohan.k@fuelslot.in</p>
-              <div className="flex items-center gap-2 mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+              <p className="text-xs text-slate-500 mt-1 font-mono-nums flex items-center gap-1.5 flex-wrap">
+                <span className="font-semibold text-slate-700">+91 98765 43210</span>
+                <span className="text-slate-300">•</span>
+                <span className="text-slate-400">mohan.k@fuelslot.in</span>
+              </p>
+              <div className="flex items-center gap-2 mt-2.5 pt-2.5 border-t border-slate-100 text-xs text-slate-500">
                 <span>Primary Zone:</span>
                 <strong className="text-slate-800 font-semibold">Anna Nagar & Mogappair</strong>
               </div>

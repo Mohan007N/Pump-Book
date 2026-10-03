@@ -167,5 +167,130 @@ app.include_router(admin_router, prefix="/api")
 app.include_router(ws_router)
 
 
+# ─── Root & API Index Endpoints (Prevents '{"detail":"Not Found"}') ─
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    return Response(status_code=204)
+
+
+@app.get("/api", include_in_schema=False)
+@app.get("/api/", include_in_schema=False)
+async def api_index() -> dict[str, Any]:
+    """FuelSlot REST API Directory"""
+    return {
+        "service": "FuelSlot Backend API",
+        "version": "2.0.0",
+        "status": "online",
+        "environment": config.APP_ENV,
+        "docs": "/docs",
+        "redoc": "/redoc",
+        "health": "/api/health",
+        "metrics": "/metrics",
+        "endpoints": {
+            "pumps": "/api/pumps",
+            "pumps_with_prices": "/api/pumps/with-prices",
+            "fuel_prices": "/api/fuel-prices",
+            "bookings": "/api/bookings",
+            "slots": "/api/slots",
+            "auth": "/api/auth",
+            "payments": "/api/payments",
+            "notifications": "/api/notifications",
+            "staff": "/api/staff",
+            "settlements": "/api/settlements",
+            "admin": "/api/admin",
+        },
+        "websocket": "/ws",
+    }
+
+
+@app.get("/", include_in_schema=False)
+async def root_index(request: Request) -> Any:
+    """Root endpoint welcoming browser visitors and API clients."""
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept:
+        html_content = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FuelSlot API v2.0.0 — Engine Active</title>
+  <style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }}
+    body {{ background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }}
+    .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 20px; max-width: 640px; width: 100%; padding: 36px; box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5); }}
+    .header {{ display: flex; align-items: center; justify-content: space-between; margin-bottom: 24px; }}
+    .brand {{ display: flex; align-items: center; gap: 14px; }}
+    .logo {{ width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, #2563eb, #4f46e5); display: flex; align-items: center; justify-content: center; font-size: 22px; color: white; font-weight: bold; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4); }}
+    .title {{ font-size: 22px; font-weight: 800; letter-spacing: -0.5px; color: #ffffff; }}
+    .subtitle {{ font-size: 13px; color: #94a3b8; margin-top: 2px; }}
+    .badge {{ display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.3); color: #34d399; font-size: 12px; font-weight: 700; }}
+    .pulse {{ width: 8px; height: 8px; border-radius: 50%; background: #10b981; box-shadow: 0 0 10px #10b981; }}
+    .description {{ font-size: 14px; line-height: 1.6; color: #cbd5e1; margin-bottom: 28px; }}
+    .btn-grid {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 28px; }}
+    .btn {{ display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 18px; border-radius: 12px; font-size: 13px; font-weight: 700; text-decoration: none; transition: all 0.15s ease; }}
+    .btn-primary {{ background: #2563eb; color: #ffffff; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3); }}
+    .btn-primary:hover {{ background: #1d4ed8; }}
+    .btn-secondary {{ background: #334155; color: #f1f5f9; border: 1px solid #475569; }}
+    .btn-secondary:hover {{ background: #475569; }}
+    .endpoints {{ background: #0f172a; border-radius: 12px; padding: 16px; border: 1px solid #1e293b; }}
+    .endpoints-title {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; color: #64748b; margin-bottom: 10px; }}
+    .row {{ display: flex; justify-content: space-between; font-size: 12px; padding: 6px 0; border-bottom: 1px solid #1e293b; font-family: monospace; }}
+    .row:last-child {{ border-bottom: none; }}
+    .row a {{ color: #60a5fa; text-decoration: none; }}
+    .row a:hover {{ text-decoration: underline; }}
+    .tag {{ color: #34d399; font-weight: 600; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="brand">
+        <div class="logo">⚡</div>
+        <div>
+          <div class="title">FuelSlot API</div>
+          <div class="subtitle">Cloud-Ready Forecourt Engine v2.0.0</div>
+        </div>
+      </div>
+      <span class="badge"><span class="pulse"></span>Online</span>
+    </div>
+    <p class="description">
+      The backend service is actively running and healthy. You can explore the interactive API documentation, inspect OpenAPI contracts, or launch the React frontend web application.
+    </p>
+    <div class="btn-grid">
+      <a href="http://localhost:5173" class="btn btn-primary" target="_blank">🌐 Open Frontend Web App</a>
+      <a href="/docs" class="btn btn-secondary" target="_blank">📖 Interactive Swagger Docs</a>
+      <a href="/api/health" class="btn btn-secondary" target="_blank">💓 Health Probe</a>
+      <a href="/metrics" class="btn btn-secondary" target="_blank">📊 Prometheus Metrics</a>
+    </div>
+    <div class="endpoints">
+      <div class="endpoints-title">Core API Endpoints</div>
+      <div class="row"><span>Stations & Forecourts</span><a href="/api/pumps">/api/pumps</a></div>
+      <div class="row"><span>Verified Fuel Prices</span><a href="/api/fuel-prices">/api/fuel-prices</a></div>
+      <div class="row"><span>Forecourt Slots</span><a href="/api/slots">/api/slots</a></div>
+      <div class="row"><span>Express Bookings</span><a href="/api/bookings">/api/bookings</a></div>
+      <div class="row"><span>WebSocket Cluster</span><span class="tag">ws://localhost:5000/ws</span></div>
+    </div>
+  </div>
+</body>
+</html>"""
+        return HTMLResponse(content=html_content, status_code=200)
+
+    return {
+        "service": "FuelSlot Backend API",
+        "version": "2.0.0",
+        "status": "online",
+        "environment": config.APP_ENV,
+        "docs": "/docs",
+        "health": "/api/health",
+        "api": "/api",
+        "frontend": "http://localhost:5173",
+        "websocket": "/ws",
+    }
+
+
+
 if __name__ == "__main__":
     uvicorn.run("server.main:app", host="0.0.0.0", port=config.PORT, reload=True)
