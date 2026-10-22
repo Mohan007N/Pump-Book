@@ -172,8 +172,10 @@ export const App: React.FC = () => {
 
             {(currentRoute === '/customer/pumps' || currentRoute === '/customer/map') && (
               <PumpListScreen
+                key={currentRoute}
                 onBack={() => setCurrentRoute('/customer/home')}
                 initialViewMode={currentRoute === '/customer/map' ? 'radar' : 'list'}
+                currentLocation={currentLocation}
                 onSelectPump={(id) => {
                   setSelectedPumpId(id);
                   setCurrentRoute(`/customer/pumps/${id}`);

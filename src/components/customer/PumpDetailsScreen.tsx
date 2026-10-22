@@ -137,51 +137,99 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     };
   }, [pump.id, selectedDate]);
 
+  const getSlotTraffic = (slot: TimeSlot) => {
+    const isBooked = slot.status === 'BOOKED' || slot.status === 'BLOCKED';
+    const isAlmostFull = slot.status === 'ALMOST_FULL' || (slot.capacity - slot.bookedCount <= 1);
+    
+    // Extract hour for peak traffic determination
+    const timeStart = slot.time.split(' – ')[0] || '';
+    const hour = parseInt(timeStart.split(':')[0], 10) || 8;
+    const isPM = timeStart.includes('PM');
+    const normalizedHour = (isPM && hour !== 12) ? hour + 12 : (!isPM && hour === 12) ? 0 : hour;
+    const isRushHour = (normalizedHour >= 8 && normalizedHour <= 9) || (normalizedHour >= 18 && normalizedHour <= 19);
+
+    if (isBooked || (isRushHour && isAlmostFull)) {
+      return {
+        level: 'peak',
+        label: isBooked ? 'Full' : 'Peak Rush',
+        wait: isBooked ? 'Full' : '~8-10m wait',
+        dotColor: 'bg-rose-500',
+        barColor: 'bg-rose-500',
+        badgeBg: 'bg-rose-50 text-rose-700 border-rose-200',
+        trafficDesc: isBooked ? 'Forecourt Full' : 'Heavy Rush',
+      };
+    }
+
+    if (isAlmostFull || isRushHour) {
+      return {
+        level: 'moderate',
+        label: 'Moderate',
+        wait: '~3-5m wait',
+        dotColor: 'bg-amber-500',
+        barColor: 'bg-amber-500',
+        badgeBg: 'bg-amber-50 text-amber-700 border-amber-200',
+        trafficDesc: 'Steady Flow',
+      };
+    }
+
+    return {
+      level: 'normal',
+      label: 'Normal Flow',
+      wait: '<2m wait',
+      dotColor: 'bg-emerald-500',
+      barColor: 'bg-emerald-500',
+      badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      trafficDesc: 'Immediate Bay',
+    };
+  };
+
   const renderSlotGroup = (groupName: string, groupKey: SlotGroup) => {
     const groupSlots = slotsList.filter(s => s.group === groupKey);
     if (groupSlots.length === 0) return null;
 
     return (
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <h4 className="text-xs uppercase font-bold tracking-wider text-slate-500">{groupName}</h4>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {groupSlots.map(slot => {
             const isSelected = selectedSlotTime === slot.time;
             const isBooked = slot.status === 'BOOKED' || slot.status === 'BLOCKED';
-            const isAlmostFull = slot.status === 'ALMOST_FULL' || (slot.capacity - slot.bookedCount === 1);
-            const remaining = Math.max(0, slot.capacity - slot.bookedCount);
+            const traffic = getSlotTraffic(slot);
 
             return (
               <button
                 key={slot.id}
                 disabled={isBooked}
                 onClick={() => setSelectedSlotTime(slot.time)}
-                className={`touch-target p-3 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
+                className={`relative overflow-hidden p-3.5 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
                   isSelected
-                    ? 'bg-blue-50 border-blue-600 text-blue-900 ring-1 ring-blue-600 shadow-xs'
+                    ? 'bg-blue-50/80 border-blue-600 text-blue-900 ring-2 ring-blue-500/30 shadow-xs'
                     : isBooked
-                    ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                    : isAlmostFull
-                    ? 'bg-white border-amber-300 text-slate-800 hover:border-amber-500 shadow-xs'
-                    : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300 shadow-xs'
+                    ? 'bg-slate-50 border-slate-200 text-slate-400 cursor-not-allowed opacity-60'
+                    : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-2xs text-slate-800'
                 }`}
               >
+                {/* Traffic Color Line on Bottom */}
+                <div className={`absolute bottom-0 inset-x-0 h-1 ${traffic.barColor}`} />
+
                 <div className="flex items-center justify-between w-full">
-                  <span className="text-xs font-bold font-mono-nums">{slot.time.split(' – ')[0]}</span>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                  <span className="text-xs font-black font-mono-nums tracking-tight">
+                    {slot.time.split(' – ')[0]}
+                  </span>
+                  
+                  {/* Real-time traffic badge */}
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 border ${traffic.badgeBg}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${traffic.dotColor} ${traffic.level === 'normal' ? 'animate-pulse' : ''}`} />
+                    <span>{traffic.label}</span>
+                  </span>
                 </div>
-                <div className="flex items-center justify-between w-full mt-1.5 text-[11px]">
-                  <span className="text-slate-500 font-mono-nums">{remaining}/{slot.capacity} left</span>
-                  <span
-                    className={`font-semibold ${
-                      isBooked
-                        ? 'text-slate-400'
-                        : isAlmostFull
-                        ? 'text-amber-600'
-                        : 'text-emerald-600'
-                    }`}
-                  >
-                    {isBooked ? 'Full' : isAlmostFull ? '⚡ 1 Left' : 'Available'}
+
+                <div className="flex items-center justify-between w-full mt-2 text-[11px]">
+                  <span className="text-slate-500 font-medium">
+                    {traffic.trafficDesc}
+                  </span>
+                  <span className="font-bold font-mono-nums text-slate-700">
+                    {traffic.wait}
                   </span>
                 </div>
               </button>
@@ -375,6 +423,28 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
                 {pump.availableSlotsCount} slots available
               </span>
+            </div>
+
+            {/* Live Forecourt Road-Traffic Density Legend */}
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80 text-[11px] text-slate-600">
+              <span className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">Forecourt Congestion:</span>
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="font-bold text-slate-900">Normal Flow</span>
+                  <span className="text-slate-400">(&lt;2m wait)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+                  <span className="font-bold text-slate-900">Moderate</span>
+                  <span className="text-slate-400">(3-5m wait)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
+                  <span className="font-bold text-slate-900">Peak Rush</span>
+                  <span className="text-slate-400">(Heavy Queue)</span>
+                </div>
+              </div>
             </div>
 
             {renderSlotGroup('Morning Hours (08:00 AM – 12:00 PM)', 'morning')}

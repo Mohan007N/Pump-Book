@@ -98,4 +98,16 @@ def up(db: sqlite3.Connection) -> None:
     if "timezone" not in columns:
         db.execute("ALTER TABLE pumps ADD COLUMN timezone TEXT DEFAULT 'Asia/Kolkata'")
 
+    # Set accurate coordinates for standard seeded stations
+    station_coords = [
+        (13.0850, 80.2101, "pump-hp-annanagar"),
+        (13.0418, 80.2341, "pump-iocl-tnagar"),
+        (13.0012, 80.2565, "pump-bpcl-adyar"),
+        (12.9654, 80.2461, "pump-shell-omr"),
+        (12.9750, 80.2200, "pump-hp-velachery"),
+        (12.9249, 80.1000, "pump-iocl-tambaram"),
+    ]
+    for lat, lng, pid in station_coords:
+        db.execute("UPDATE pumps SET latitude = ?, longitude = ? WHERE id = ? AND (latitude = 13.0827 OR latitude IS NULL)", (lat, lng, pid))
+
     db.commit()

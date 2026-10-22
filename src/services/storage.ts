@@ -37,7 +37,17 @@ async function hydrateFromBackend() {
     ]);
 
     if (pumps.status === 'fulfilled' && Array.isArray(pumps.value) && pumps.value.length > 0) {
-      localStorage.setItem(KEYS.PUMPS, JSON.stringify(pumps.value));
+      const sanitizedPumps = pumps.value.map(p => {
+        const isDummy = Math.abs((p.latitude || 0) - 13.0827) < 0.0001 && Math.abs((p.longitude || 0) - 80.2707) < 0.0001;
+        if (!p.latitude || !p.longitude || isDummy) {
+          const match = INITIAL_PUMPS.find(ip => ip.id === p.id);
+          if (match?.latitude && match?.longitude) {
+            return { ...p, latitude: match.latitude, longitude: match.longitude };
+          }
+        }
+        return p;
+      });
+      localStorage.setItem(KEYS.PUMPS, JSON.stringify(sanitizedPumps));
     }
     if (bookings.status === 'fulfilled' && Array.isArray(bookings.value) && bookings.value.length > 0) {
       localStorage.setItem(KEYS.BOOKINGS, JSON.stringify(bookings.value));
@@ -85,9 +95,10 @@ export const storageService = {
     }
     try {
       const parsed: PumpStation[] = JSON.parse(raw);
-      // Ensure coordinates are present on all pumps
+      // Ensure coordinates are present and distinct on all pumps
       const withCoords = parsed.map(p => {
-        if (!p.latitude || !p.longitude) {
+        const isDummy = Math.abs((p.latitude || 0) - 13.0827) < 0.0001 && Math.abs((p.longitude || 0) - 80.2707) < 0.0001;
+        if (!p.latitude || !p.longitude || isDummy) {
           const match = INITIAL_PUMPS.find(ip => ip.id === p.id);
           if (match && match.latitude && match.longitude) {
             return { ...p, latitude: match.latitude, longitude: match.longitude };

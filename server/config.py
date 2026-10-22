@@ -57,6 +57,9 @@ class Settings:
     RABBITMQ_ENABLED: bool = os.getenv("RABBITMQ_ENABLED", "true").lower() not in ("false", "0", "no")
     RABBITMQ_CONNECT_TIMEOUT: float = float(os.getenv("RABBITMQ_CONNECT_TIMEOUT", "3.0"))
 
+    # ─── Google Maps Configuration ──────────────────────────────
+    GOOGLE_MAPS_API_KEY: str = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+
     # ─── JWT Authentication ─────────────────────────────────────
     JWT_SECRET: str = os.getenv("JWT_SECRET", secrets.token_hex(32))
     JWT_ALGORITHM: str = "HS256"

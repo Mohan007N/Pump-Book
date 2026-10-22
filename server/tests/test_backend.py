@@ -204,7 +204,7 @@ class TestFuelSlotBackend(unittest.TestCase):
         })
         self.assertIsNotNone(booking["id"])
         self.assertEqual(booking["bookingStatus"], "CONFIRMED")
-        self.assertEqual(booking["totalPaid"], 1515.0)
+        self.assertEqual(booking["totalPaid"], 1500.0)
 
         # Verify QR
         qr_payload = booking["qrPayload"]

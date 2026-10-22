@@ -1,6 +1,7 @@
-// src/components/customer/PumpRadarMap.tsx — Interactive Google Maps-style Forecourt Map & Live Location Search
+// src/components/customer/PumpRadarMap.tsx — Official Google Maps + Resilient Leaflet Fallback
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
   MapPin,
   Star,
@@ -10,19 +11,31 @@ import {
   ChevronRight,
   ExternalLink,
   X,
-  Radio,
-  SlidersHorizontal,
+  Route,
+  Play,
+  Square,
+  Zap,
+  Maximize2,
+  Minimize2,
+  Layers,
+  Fuel,
+  Clock,
+  Car,
+  Activity,
 } from 'lucide-react';
 import { PumpStation, FuelType, FuelPriceItem } from '../../types';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
 import {
   fetchLiveLocation,
+  watchLiveLocation,
   calculateDistance,
   Coordinates,
   CHENNAI_HUBS,
   DEFAULT_COORDS,
 } from '../../services/geolocation';
+
+declare const google: any;
 
 interface PumpRadarMapProps {
   pumps: PumpStation[];
@@ -33,14 +46,15 @@ interface PumpRadarMapProps {
   onLocationChange?: (locationName: string, coords?: Coordinates) => void;
 }
 
-// Brand color schemes for custom map markers
-const BRAND_COLORS: Record<string, { bg: string; border: string; text: string; label: string; pinBg: string }> = {
+// Brand color themes for stations
+const BRAND_COLORS: Record<string, { bg: string; border: string; text: string; label: string; pinBg: string; ringColor: string }> = {
   HP: {
     bg: '#1E40AF',
     border: '#1D4ED8',
     text: '#FFFFFF',
     label: 'HP',
     pinBg: '#2563EB',
+    ringColor: 'rgba(37, 99, 235, 0.4)',
   },
   IndianOil: {
     bg: '#EA580C',
@@ -48,6 +62,7 @@ const BRAND_COLORS: Record<string, { bg: string; border: string; text: string; l
     text: '#FFFFFF',
     label: 'IOCL',
     pinBg: '#F97316',
+    ringColor: 'rgba(249, 115, 22, 0.4)',
   },
   'Bharat Petroleum': {
     bg: '#CA8A04',
@@ -55,6 +70,7 @@ const BRAND_COLORS: Record<string, { bg: string; border: string; text: string; l
     text: '#FFFFFF',
     label: 'BPCL',
     pinBg: '#EAB308',
+    ringColor: 'rgba(234, 179, 8, 0.4)',
   },
   Shell: {
     bg: '#DC2626',
@@ -62,6 +78,29 @@ const BRAND_COLORS: Record<string, { bg: string; border: string; text: string; l
     text: '#FFFFFF',
     label: 'SHELL',
     pinBg: '#EF4444',
+    ringColor: 'rgba(239, 68, 68, 0.4)',
+  },
+};
+
+type MapEngineType = 'google' | 'leaflet';
+type MapLayerType = 'streets' | 'satellite' | 'osm';
+
+const TILE_LAYERS: Record<MapLayerType, { name: string; url: string; maxZoom: number; subdomains?: string }> = {
+  streets: {
+    name: 'Street View',
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    maxZoom: 19,
+    subdomains: 'abcd',
+  },
+  satellite: {
+    name: 'Satellite View',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    maxZoom: 18,
+  },
+  osm: {
+    name: 'OpenStreetMap',
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    maxZoom: 19,
   },
 };
 
@@ -74,46 +113,63 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   onLocationChange,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
+  
+  // Google Maps References
+  const googleMapRef = useRef<any>(null);
+  const googleMarkersRef = useRef<any[]>([]);
+  const googleUserMarkerRef = useRef<any>(null);
+  const googleDirectionsRendererRef = useRef<any>(null);
+  const googleTrafficLayerRef = useRef<any>(null);
+  const infoWindowRef = useRef<any>(null);
+
+  // Leaflet References
+  const leafletMapRef = useRef<L.Map | null>(null);
+  const baseTileLayerRef = useRef<L.TileLayer | null>(null);
+  const satelliteLabelsLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const userMarkerLayerRef = useRef<L.LayerGroup | null>(null);
+  const routeLayerRef = useRef<L.LayerGroup | null>(null);
+  const simMarkerRef = useRef<any>(null);
+  const simulationTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Active Selected Station
+  // Active Station & Filtering State
   const [activePumpId, setActivePumpId] = useState<string>(selectedPumpId || pumps[0]?.id || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [fuelFilter, setFuelFilter] = useState<FuelType | 'all'>('all');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = useState(false);
 
-  // Live Location State
-  const [userCoords, setUserCoords] = useState<Coordinates | null>(null);
-  const [isLocating, setIsLocating] = useState(false);
-  const [locationName, setLocationName] = useState(initialLocation);
-  const [locationError, setLocationError] = useState<string | null>(null);
-
-  // Map Navigation & Area Search State
-  const [hasMovedMap, setHasMovedMap] = useState(false);
-  const [mapBounds, setMapBounds] = useState<L.LatLngBounds | null>(null);
-  const [isAreaFiltered, setIsAreaFiltered] = useState(false);
-  const [stationPrices, setStationPrices] = useState<FuelPriceItem[]>([]);
+  // Engine & Layer State
+  const [engine, setEngine] = useState<MapEngineType>(() => {
+    return typeof google !== 'undefined' && google.maps ? 'google' : 'leaflet';
+  });
+  const [activeLayer, setActiveLayer] = useState<MapLayerType>('streets');
+  const [showTraffic, setShowTraffic] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
-  // Initial Center Coordinates Ref (avoids re-creating map on selectedPump changes)
-  const initialMapCenterRef = useRef<[number, number]>([
-    pumps.find((p) => p.id === (selectedPumpId || pumps[0]?.id))?.latitude || DEFAULT_COORDS.latitude,
-    pumps.find((p) => p.id === (selectedPumpId || pumps[0]?.id))?.longitude || DEFAULT_COORDS.longitude,
-  ]);
+  // Real-Time GPS & Navigation State
+  const [userCoords, setUserCoords] = useState<Coordinates>(DEFAULT_COORDS);
+  const [isLocating, setIsLocating] = useState(false);
+  const [isRealtimeTracking, setIsRealtimeTracking] = useState(false);
+  const [followUser, setFollowUser] = useState(false);
+  const [locationName, setLocationName] = useState(initialLocation);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [isSimulatingDrive, setIsSimulatingDrive] = useState(false);
+  const [selectedHub, setSelectedHub] = useState<string>('Anna Nagar, Chennai');
+
+  // Dynamic Prices
+  const [stationPrices, setStationPrices] = useState<FuelPriceItem[]>([]);
 
   // Selected pump details
   const selectedPump = useMemo(() => {
     return pumps.find((p) => p.id === activePumpId) || pumps[0] || null;
   }, [pumps, activePumpId]);
 
-  // Compute dynamic distance from userCoords if available
+  // Compute dynamic distance from userCoords in real time
   const pumpsWithDynamicDistance = useMemo(() => {
-    if (!userCoords) return pumps;
     return pumps.map((p) => {
-      if (p.latitude && p.longitude) {
+      if (p.latitude && p.longitude && userCoords) {
         const dist = calculateDistance(userCoords.latitude, userCoords.longitude, p.latitude, p.longitude);
         return { ...p, distanceKm: dist };
       }
@@ -121,7 +177,14 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     });
   }, [pumps, userCoords]);
 
-  // Filtered stations based on search, fuel, brand, open, and map bounds
+  // Estimated driving time to selected station (assuming 25 km/h urban Chennai traffic)
+  const estimatedDriveMinutes = useMemo(() => {
+    if (!selectedPump?.latitude || !selectedPump?.longitude || !userCoords) return 5;
+    const dist = calculateDistance(userCoords.latitude, userCoords.longitude, selectedPump.latitude, selectedPump.longitude);
+    return Math.max(1, Math.round((dist / 25) * 60));
+  }, [userCoords, selectedPump]);
+
+  // Filtered stations based on search, fuel, and brand
   const filteredPumps = useMemo(() => {
     return pumpsWithDynamicDistance
       .filter((p) => {
@@ -132,16 +195,10 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         const matchesFuel = fuelFilter === 'all' || p.fuels.includes(fuelFilter);
         const matchesBrand = brandFilter === 'ALL' || p.brand === brandFilter;
         const matchesOpen = !onlyOpen || p.isOpen;
-
-        let inBounds = true;
-        if (isAreaFiltered && mapBounds && p.latitude && p.longitude) {
-          inBounds = mapBounds.contains([p.latitude, p.longitude]);
-        }
-
-        return matchesQuery && matchesFuel && matchesBrand && matchesOpen && inBounds;
+        return matchesQuery && matchesFuel && matchesBrand && matchesOpen;
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [pumpsWithDynamicDistance, searchQuery, fuelFilter, brandFilter, onlyOpen, isAreaFiltered, mapBounds]);
+  }, [pumpsWithDynamicDistance, searchQuery, fuelFilter, brandFilter, onlyOpen]);
 
   // Fetch prices for selected station
   useEffect(() => {
@@ -161,193 +218,608 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     };
   }, [selectedPump?.id]);
 
-  // Handle Live Location Request
-  const handleFetchLiveLocation = useCallback(async () => {
-    setIsLocating(true);
-    setLocationError(null);
-    try {
-      const res = await fetchLiveLocation();
-      setUserCoords(res.coords);
-      if (res.areaName) {
-        setLocationName(res.areaName);
-        onLocationChange?.(res.areaName, res.coords);
-      }
-
-      if (mapRef.current) {
-        mapRef.current.flyTo([res.coords.latitude, res.coords.longitude], 14, {
-          duration: 1.5,
-        });
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not fetch live location';
-      setLocationError(msg);
-      // Fall back to default centroid
-      if (!userCoords) {
-        setUserCoords(DEFAULT_COORDS);
-      }
-    } finally {
-      setIsLocating(false);
-    }
-  }, [onLocationChange, userCoords]);
-
-  // Initialize Leaflet Map
+  // Sync selectedPumpId prop changes
   useEffect(() => {
-    if (!mapContainerRef.current || mapRef.current) return;
+    if (selectedPumpId && selectedPumpId !== activePumpId) {
+      setActivePumpId(selectedPumpId);
+    }
+  }, [selectedPumpId]);
 
-    const [initialLat, initialLng] = initialMapCenterRef.current;
+  // Check if Google Maps is loaded asynchronously
+  useEffect(() => {
+    if (typeof google !== 'undefined' && google.maps && engine !== 'google') {
+      setEngine('google');
+    }
+  }, []);
 
-    const map = L.map(mapContainerRef.current, {
-      center: [initialLat, initialLng],
-      zoom: 13,
-      zoomControl: false,
-      attributionControl: false,
-    });
+  // ─── Initialize Map (Google Maps or Leaflet) ──────────────────
+  useEffect(() => {
+    if (!mapContainerRef.current) return;
 
-    // Add CartoDB Voyager tiles (crisp modern street map resembling Google Maps)
-    L.tileLayer(
-      'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-      {
-        maxZoom: 19,
-        subdomains: 'abcd',
+    const initialLat = selectedPump?.latitude || DEFAULT_COORDS.latitude;
+    const initialLng = selectedPump?.longitude || DEFAULT_COORDS.longitude;
+
+    if (engine === 'google' && typeof google !== 'undefined' && google.maps) {
+      try {
+        // Destroy leaflet if it was mounted
+        if (leafletMapRef.current) {
+          leafletMapRef.current.remove();
+          leafletMapRef.current = null;
+        }
+
+        const mapOptions = {
+          center: { lat: initialLat, lng: initialLng },
+          zoom: 13,
+          mapTypeId: activeLayer === 'satellite' ? google.maps.MapTypeId.HYBRID : google.maps.MapTypeId.ROADMAP,
+          disableDefaultUI: false,
+          zoomControl: true,
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false,
+        };
+
+        const gMap = new google.maps.Map(mapContainerRef.current, mapOptions);
+        googleMapRef.current = gMap;
+
+        // InfoWindow
+        infoWindowRef.current = new google.maps.InfoWindow();
+
+        // Directions Renderer
+        googleDirectionsRendererRef.current = new google.maps.DirectionsRenderer({
+          map: gMap,
+          suppressMarkers: true,
+          polylineOptions: {
+            strokeColor: '#2563EB',
+            strokeWeight: 4,
+            strokeOpacity: 0.85,
+          },
+        });
+
+        // Traffic Layer
+        googleTrafficLayerRef.current = new google.maps.TrafficLayer();
+        if (showTraffic) {
+          googleTrafficLayerRef.current.setMap(gMap);
+        }
+
+        return () => {
+          if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
+          googleMapRef.current = null;
+        };
+      } catch (e) {
+        console.warn('Google Maps initialization failed, switching to resilient Leaflet engine', e);
+        setEngine('leaflet');
       }
-    ).addTo(map);
+    }
 
-    // Create layer groups for markers
-    markersLayerRef.current = L.layerGroup().addTo(map);
-    userMarkerLayerRef.current = L.layerGroup().addTo(map);
+    // Leaflet Fallback / Engine
+    if (engine === 'leaflet') {
+      const map = L.map(mapContainerRef.current, {
+        center: [initialLat, initialLng],
+        zoom: 13,
+        zoomControl: false,
+        attributionControl: false,
+      });
 
-    mapRef.current = map;
+      const baseLayer = L.tileLayer(TILE_LAYERS[activeLayer].url, {
+        maxZoom: TILE_LAYERS[activeLayer].maxZoom,
+        subdomains: TILE_LAYERS[activeLayer].subdomains || 'abc',
+      }).addTo(map);
 
-    // Listen to user map movement
-    map.on('moveend', () => {
-      setHasMovedMap(true);
-      setMapBounds(map.getBounds());
-    });
+      baseTileLayerRef.current = baseLayer;
+      routeLayerRef.current = L.layerGroup().addTo(map);
+      markersLayerRef.current = L.layerGroup().addTo(map);
+      userMarkerLayerRef.current = L.layerGroup().addTo(map);
+
+      leafletMapRef.current = map;
+
+      const timer = setTimeout(() => map.invalidateSize(), 200);
+
+      return () => {
+        clearTimeout(timer);
+        if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
+        map.remove();
+        leafletMapRef.current = null;
+      };
+    }
+  }, [engine]);
+
+  // ─── Toggle Google Traffic Layer ──────────────────────────────
+  const handleToggleTraffic = useCallback(() => {
+    const next = !showTraffic;
+    setShowTraffic(next);
+    if (googleTrafficLayerRef.current && googleMapRef.current) {
+      googleTrafficLayerRef.current.setMap(next ? googleMapRef.current : null);
+    }
+  }, [showTraffic]);
+
+  // ─── Switch Map Tile Layer / Type ─────────────────────────────
+  const handleSwitchLayer = useCallback((layerType: MapLayerType) => {
+    setActiveLayer(layerType);
+
+    if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      if (layerType === 'satellite') {
+        googleMapRef.current.setMapTypeId(google.maps.MapTypeId.HYBRID);
+      } else if (layerType === 'osm') {
+        googleMapRef.current.setMapTypeId(google.maps.MapTypeId.TERRAIN);
+      } else {
+        googleMapRef.current.setMapTypeId(google.maps.MapTypeId.ROADMAP);
+      }
+      return;
+    }
+
+    if (engine === 'leaflet' && leafletMapRef.current) {
+      const map = leafletMapRef.current;
+      if (baseTileLayerRef.current && map.hasLayer(baseTileLayerRef.current)) {
+        map.removeLayer(baseTileLayerRef.current);
+      }
+      if (satelliteLabelsLayerRef.current && map.hasLayer(satelliteLabelsLayerRef.current)) {
+        map.removeLayer(satelliteLabelsLayerRef.current);
+        satelliteLabelsLayerRef.current = null;
+      }
+
+      const cfg = TILE_LAYERS[layerType];
+      const newBase = L.tileLayer(cfg.url, {
+        maxZoom: cfg.maxZoom,
+        subdomains: cfg.subdomains || 'abc',
+      }).addTo(map);
+
+      baseTileLayerRef.current = newBase;
+
+      if (layerType === 'satellite') {
+        const labels = L.tileLayer(
+          'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png',
+          { maxZoom: 19, subdomains: 'abcd', opacity: 0.9 }
+        ).addTo(map);
+        satelliteLabelsLayerRef.current = labels;
+      }
+    }
+  }, [engine]);
+
+  // Invalidate map size on sidebar toggle or fullscreen toggle
+  useEffect(() => {
+    if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      google.maps.event.trigger(googleMapRef.current, 'resize');
+    } else if (leafletMapRef.current) {
+      const t = setTimeout(() => leafletMapRef.current?.invalidateSize(), 200);
+      return () => clearTimeout(t);
+    }
+  }, [sidebarOpen, isFullscreen, engine]);
+
+  // ─── Real-Time GPS Location Watcher Effect ───────────────────
+  useEffect(() => {
+    if (!isRealtimeTracking) return;
+
+    const unwatch = watchLiveLocation(
+      (newCoords) => {
+        setUserCoords(newCoords);
+        if (followUser) {
+          if (engine === 'google' && googleMapRef.current) {
+            googleMapRef.current.panTo({ lat: newCoords.latitude, lng: newCoords.longitude });
+          } else if (leafletMapRef.current) {
+            leafletMapRef.current.panTo([newCoords.latitude, newCoords.longitude], {
+              animate: true,
+              duration: 0.8,
+            });
+          }
+        }
+      },
+      (err) => {
+        setLocationError(err.message);
+      }
+    );
 
     return () => {
-      map.remove();
-      mapRef.current = null;
+      unwatch();
     };
-  }, []); // Run once on mount
+  }, [isRealtimeTracking, followUser, engine]);
 
-  // Update User Marker Layer
+  // ─── Render Live User Marker ──────────────────────────────────
   useEffect(() => {
-    if (!mapRef.current || !userMarkerLayerRef.current) return;
-    userMarkerLayerRef.current.clearLayers();
+    if (!userCoords) return;
 
-    if (userCoords) {
+    if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      if (googleUserMarkerRef.current) {
+        googleUserMarkerRef.current.setMap(null);
+      }
+
+      const userMarker = new google.maps.Marker({
+        position: { lat: userCoords.latitude, lng: userCoords.longitude },
+        map: googleMapRef.current,
+        title: `Your Location: ${locationName}`,
+        zIndex: 1000,
+        icon: {
+          path: google.maps.SymbolPath.CIRCLE,
+          scale: 8,
+          fillColor: '#2563EB',
+          fillOpacity: 1,
+          strokeColor: '#FFFFFF',
+          strokeWeight: 3,
+        },
+      });
+
+      googleUserMarkerRef.current = userMarker;
+      return;
+    }
+
+    if (engine === 'leaflet' && leafletMapRef.current && userMarkerLayerRef.current) {
+      userMarkerLayerRef.current.clearLayers();
+
       const userHtml = `
-        <div class="relative flex items-center justify-center -translate-x-1/2 -translate-y-1/2 pointer-events-none">
-          <span class="absolute w-9 h-9 rounded-full bg-blue-500/25 animate-ping"></span>
-          <span class="absolute w-6 h-6 rounded-full bg-blue-500/40"></span>
-          <span class="w-4 h-4 rounded-full bg-blue-600 border-2 border-white shadow-md"></span>
+        <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; pointer-events: none;">
+          <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: rgba(59, 130, 246, 0.25); animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+          <div style="position: absolute; width: 22px; height: 22px; border-radius: 50%; background: rgba(37, 99, 235, 0.35);"></div>
+          <div style="width: 14px; height: 14px; border-radius: 50%; background: #2563EB; border: 2.5px solid #FFFFFF; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3); z-index: 10;"></div>
         </div>
       `;
 
       const userIcon = L.divIcon({
         className: 'user-live-pin',
         html: userHtml,
-        iconSize: [24, 24],
-        iconAnchor: [12, 12],
+        iconSize: [32, 32],
+        iconAnchor: [16, 16],
       });
 
       L.marker([userCoords.latitude, userCoords.longitude], {
         icon: userIcon,
         zIndexOffset: 1000,
       })
-        .bindTooltip('<b>Your Live Location</b>', { direction: 'top', offset: [0, -10] })
+        .bindTooltip(`<b>Your Live Location</b><br/><span style="font-size:11px;color:#64748b;">${locationName}</span>`, {
+          direction: 'top',
+          offset: [0, -12],
+          className: 'shadow-sm',
+        })
         .addTo(userMarkerLayerRef.current);
     }
-  }, [userCoords]);
+  }, [userCoords, locationName, engine]);
 
-  // Update Station Pins on Map
+  // ─── Render Turn-by-Turn Route ────────────────────────────────
   useEffect(() => {
-    if (!mapRef.current || !markersLayerRef.current) return;
-    markersLayerRef.current.clearLayers();
+    if (!userCoords || !selectedPump?.latitude || !selectedPump?.longitude) return;
 
-    filteredPumps.forEach((pump) => {
-      if (!pump.latitude || !pump.longitude) return;
+    if (engine === 'google' && googleMapRef.current && googleDirectionsRendererRef.current && typeof google !== 'undefined') {
+      const directionsService = new google.maps.DirectionsService();
+      directionsService.route(
+        {
+          origin: { lat: userCoords.latitude, lng: userCoords.longitude },
+          destination: { lat: selectedPump.latitude, lng: selectedPump.longitude },
+          travelMode: google.maps.TravelMode.DRIVING,
+        },
+        (result: any, status: any) => {
+          if (status === google.maps.DirectionsStatus.OK) {
+            googleDirectionsRendererRef.current.setDirections(result);
+          }
+        }
+      );
+      return;
+    }
 
-      const isSelected = pump.id === activePumpId;
-      const brandStyle = BRAND_COLORS[pump.brand] || BRAND_COLORS.HP;
+    if (engine === 'leaflet' && leafletMapRef.current && routeLayerRef.current) {
+      routeLayerRef.current.clearLayers();
+      const userPoint: [number, number] = [userCoords.latitude, userCoords.longitude];
+      const pumpPoint: [number, number] = [selectedPump.latitude, selectedPump.longitude];
 
-      const markerHtml = `
-        <div class="group relative flex flex-col items-center -translate-x-1/2 -translate-y-full cursor-pointer transition-transform duration-200 ${
-          isSelected ? 'scale-110 z-50' : 'hover:scale-105 z-10'
-        }">
-          <!-- Price/Rating Floating Chip -->
-          <div class="mb-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold shadow-md flex items-center gap-1 whitespace-nowrap border ${
-            isSelected
-              ? 'bg-blue-600 text-white border-blue-700 ring-2 ring-blue-400/40'
-              : 'bg-white text-slate-800 border-slate-200'
-          }">
-            <span class="w-1.5 h-1.5 rounded-full ${pump.isOpen ? 'bg-emerald-500' : 'bg-red-500'}"></span>
-            <span>${pump.brand.slice(0, 4)}</span>
-            <span class="text-slate-400">·</span>
-            <span>★${pump.rating}</span>
-          </div>
+      L.polyline([userPoint, pumpPoint], {
+        color: '#2563EB',
+        weight: 3.5,
+        opacity: 0.85,
+        dashArray: '8, 8',
+      }).addTo(routeLayerRef.current);
+    }
+  }, [userCoords, selectedPump, engine]);
 
-          <!-- Teardrop Pin -->
-          <div class="w-8 h-8 rounded-full rounded-br-none rotate-45 flex items-center justify-center shadow-lg border-2 border-white transition-all" style="background-color: ${brandStyle.pinBg}">
-            <div class="-rotate-45 flex items-center justify-center text-white font-black text-[9px] tracking-tight">
-              ${brandStyle.label}
+  // ─── Render Station Markers (Google Maps or Leaflet) ──────────
+  useEffect(() => {
+    if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      // Clear existing Google markers
+      googleMarkersRef.current.forEach((m) => m.setMap(null));
+      googleMarkersRef.current = [];
+
+      filteredPumps.forEach((pump) => {
+        if (!pump.latitude || !pump.longitude) return;
+        const brandStyle = BRAND_COLORS[pump.brand] || BRAND_COLORS.HP;
+        const isSelected = pump.id === activePumpId;
+
+        const marker = new google.maps.Marker({
+          position: { lat: pump.latitude, lng: pump.longitude },
+          map: googleMapRef.current,
+          title: pump.name,
+          zIndex: isSelected ? 500 : 10,
+          label: {
+            text: brandStyle.label,
+            color: '#FFFFFF',
+            fontSize: '10px',
+            fontWeight: '900',
+          },
+          icon: {
+            path: 'M 0,0 C -2,-20 -14,-20 -14,-32 A 14,14 0 1,1 14,-32 C 14,-20 2,-20 0,0 Z',
+            fillColor: brandStyle.pinBg,
+            fillOpacity: 1,
+            strokeColor: '#FFFFFF',
+            strokeWeight: 2,
+            scale: isSelected ? 1.3 : 1.1,
+            labelOrigin: new google.maps.Point(0, -32),
+          },
+        });
+
+        marker.addListener('click', () => {
+          setActivePumpId(pump.id);
+          onSelectPump(pump.id);
+
+          const popupContent = `
+            <div style="width: 240px; font-family: sans-serif; padding: 4px;">
+              <h4 style="margin: 0; font-size: 13px; font-weight: 800; color: #0F172A;">${pump.name}</h4>
+              <p style="margin: 2px 0 8px 0; font-size: 11px; color: #64748B;">${pump.area} · <b>${pump.distanceKm} km</b></p>
+              <div style="background: #F1F5F9; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;">
+                <b style="color: #059669;">⚡ ${pump.availableSlotsCount} Express Bays</b> · ★ ${pump.rating}
+              </div>
+              <button onclick="window.dispatchEvent(new CustomEvent('fs-reserve-pump', { detail: '${pump.id}' }))" style="width: 100%; background: #2563EB; color: #FFF; font-weight: 700; font-size: 11px; padding: 7px; border-radius: 6px; border: none; cursor: pointer;">
+                Reserve Express Bay →
+              </button>
+            </div>
+          `;
+
+          if (infoWindowRef.current) {
+            infoWindowRef.current.setContent(popupContent);
+            infoWindowRef.current.open(googleMapRef.current, marker);
+          }
+        });
+
+        googleMarkersRef.current.push(marker);
+      });
+      return;
+    }
+
+    // Leaflet Markers
+    if (engine === 'leaflet' && leafletMapRef.current && markersLayerRef.current) {
+      markersLayerRef.current.clearLayers();
+
+      filteredPumps.forEach((pump) => {
+        if (!pump.latitude || !pump.longitude) return;
+
+        const isSelected = pump.id === activePumpId;
+        const brandStyle = BRAND_COLORS[pump.brand] || BRAND_COLORS.HP;
+
+        const pinHtml = `
+          <div style="position: relative; width: 44px; height: 50px; display: flex; flex-direction: column; align-items: center; cursor: pointer; transition: transform 0.2s ease;">
+            ${
+              isSelected
+                ? `<div style="position: absolute; top: -6px; width: 52px; height: 52px; border-radius: 50%; background: ${brandStyle.ringColor}; animation: pulse 1.8s infinite;"></div>`
+                : ''
+            }
+            
+            <div style="background: ${isSelected ? brandStyle.pinBg : '#0F172A'}; color: #FFFFFF; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 9999px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.25); white-space: nowrap; margin-bottom: 2px; border: 1.5px solid #FFFFFF;">
+              <span>${pump.distanceKm}km</span>
+              <span style="opacity: 0.7; margin: 0 2px;">·</span>
+              <span style="color: #FBBF24;">★${pump.rating}</span>
+            </div>
+
+            <div style="width: 32px; height: 32px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: ${brandStyle.pinBg}; border: 2.5px solid #FFFFFF; box-shadow: 0 6px 10px -2px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center;">
+              <div style="transform: rotate(45deg); color: #FFFFFF; font-size: 10px; font-weight: 900; letter-spacing: -0.5px;">
+                ${brandStyle.label}
+              </div>
             </div>
           </div>
-        </div>
-      `;
+        `;
 
-      const customIcon = L.divIcon({
-        className: 'station-map-pin',
-        html: markerHtml,
-        iconSize: [36, 44],
-        iconAnchor: [18, 44],
-      });
+        const customIcon = L.divIcon({
+          className: 'station-map-pin',
+          html: pinHtml,
+          iconSize: [44, 50],
+          iconAnchor: [22, 50],
+          popupAnchor: [0, -48],
+        });
 
-      const marker = L.marker([pump.latitude, pump.longitude], { icon: customIcon });
+        const marker = L.marker([pump.latitude, pump.longitude], {
+          icon: customIcon,
+          zIndexOffset: isSelected ? 500 : 10,
+        });
 
-      marker.on('click', () => {
-        setActivePumpId(pump.id);
-        onSelectPump(pump.id);
-        if (mapRef.current) {
-          mapRef.current.panTo([pump.latitude!, pump.longitude!], {
-            animate: true,
-            duration: 0.8,
-          });
-        }
-      });
+        marker.on('click', () => {
+          setActivePumpId(pump.id);
+          onSelectPump(pump.id);
+          if (leafletMapRef.current) {
+            leafletMapRef.current.panTo([pump.latitude!, pump.longitude!], {
+              animate: true,
+              duration: 0.6,
+            });
+          }
+        });
 
-      marker.addTo(markersLayerRef.current!);
-    });
-  }, [filteredPumps, activePumpId, onSelectPump]);
-
-  // Center on a specific pump when activePumpId changes from external props
-  const handleSelectPumpOnMap = (pump: PumpStation) => {
-    setActivePumpId(pump.id);
-    onSelectPump(pump.id);
-    if (mapRef.current && pump.latitude && pump.longitude) {
-      mapRef.current.panTo([pump.latitude, pump.longitude], {
-        animate: true,
-        duration: 0.8,
+        marker.addTo(markersLayerRef.current!);
       });
     }
-  };
+  }, [filteredPumps, activePumpId, onSelectPump, engine]);
 
-  // Quick Preset Area Jump
-  const handlePresetAreaJump = (hubName: string) => {
-    const coords = CHENNAI_HUBS[hubName];
-    if (coords && mapRef.current) {
+  // Listen to popup custom booking events
+  useEffect(() => {
+    const handleReserveEvent = (e: any) => {
+      const pId = e.detail;
+      const targetPump = pumps.find((p) => p.id === pId);
+      if (targetPump && onProceedToBooking) {
+        onProceedToBooking(targetPump);
+      }
+    };
+    window.addEventListener('fs-reserve-pump', handleReserveEvent);
+    return () => window.removeEventListener('fs-reserve-pump', handleReserveEvent);
+  }, [pumps, onProceedToBooking]);
+
+  // ─── Instant Quick Jump to Chennai Hub ────────────────────────
+  const handleSelectHub = useCallback(
+    (hubName: string) => {
+      setSelectedHub(hubName);
+      const coords = CHENNAI_HUBS[hubName];
+      if (!coords) return;
+
       setUserCoords(coords);
       setLocationName(hubName);
       onLocationChange?.(hubName, coords);
-      mapRef.current.flyTo([coords.latitude, coords.longitude], 13.5, { duration: 1.2 });
+
+      if (engine === 'google' && googleMapRef.current) {
+        googleMapRef.current.panTo({ lat: coords.latitude, lng: coords.longitude });
+        googleMapRef.current.setZoom(13.5);
+      } else if (leafletMapRef.current) {
+        leafletMapRef.current.flyTo([coords.latitude, coords.longitude], 13.5, {
+          duration: 1.2,
+        });
+      }
+
+      // Auto-select closest station in that hub
+      const closest = [...pumps]
+        .filter((p) => p.latitude && p.longitude)
+        .sort((a, b) => {
+          const distA = calculateDistance(coords.latitude, coords.longitude, a.latitude!, a.longitude!);
+          const distB = calculateDistance(coords.latitude, coords.longitude, b.latitude!, b.longitude!);
+          return distA - distB;
+        })[0];
+
+      if (closest) {
+        setActivePumpId(closest.id);
+        onSelectPump(closest.id);
+      }
+    },
+    [pumps, onLocationChange, onSelectPump, engine]
+  );
+
+  // ─── Real-Time GPS Geolocation Fetch ──────────────────────────
+  const handleFetchLiveLocation = useCallback(async () => {
+    setIsLocating(true);
+    setLocationError(null);
+    try {
+      const res = await fetchLiveLocation();
+      setUserCoords(res.coords);
+      setIsRealtimeTracking(true);
+      setFollowUser(true);
+      if (res.areaName) {
+        setLocationName(res.areaName);
+        onLocationChange?.(res.areaName, res.coords);
+      }
+
+      if (engine === 'google' && googleMapRef.current) {
+        googleMapRef.current.panTo({ lat: res.coords.latitude, lng: res.coords.longitude });
+        googleMapRef.current.setZoom(14);
+      } else if (leafletMapRef.current) {
+        leafletMapRef.current.flyTo([res.coords.latitude, res.coords.longitude], 14, {
+          duration: 1.4,
+        });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not fetch live location';
+      setLocationError(msg);
+      setUserCoords(DEFAULT_COORDS);
+    } finally {
+      setIsLocating(false);
+    }
+  }, [onLocationChange, engine]);
+
+  // ─── Simulate Drive Along Route ───────────────────────────────
+  const handleToggleSimulateDrive = () => {
+    if (isSimulatingDrive) {
+      if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
+      if (simMarkerRef.current) {
+        if (engine === 'google') {
+          simMarkerRef.current.setMap(null);
+        } else if (leafletMapRef.current) {
+          leafletMapRef.current.removeLayer(simMarkerRef.current);
+        }
+        simMarkerRef.current = null;
+      }
+      setIsSimulatingDrive(false);
+      return;
+    }
+
+    if (!userCoords || !selectedPump?.latitude || !selectedPump?.longitude) return;
+
+    setIsSimulatingDrive(true);
+    const startLat = userCoords.latitude;
+    const startLng = userCoords.longitude;
+    const endLat = selectedPump.latitude;
+    const endLng = selectedPump.longitude;
+
+    const totalSteps = 24;
+    let step = 0;
+
+    if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      simMarkerRef.current = new google.maps.Marker({
+        position: { lat: startLat, lng: startLng },
+        map: googleMapRef.current,
+        title: 'Your Vehicle',
+        label: '🚗',
+        zIndex: 2000,
+      });
+
+      simulationTimerRef.current = setInterval(() => {
+        step++;
+        const progress = step / totalSteps;
+        const nextLat = startLat + (endLat - startLat) * progress;
+        const nextLng = startLng + (endLng - startLng) * progress;
+
+        if (simMarkerRef.current) {
+          simMarkerRef.current.setPosition({ lat: nextLat, lng: nextLng });
+        }
+
+        if (step >= totalSteps) {
+          if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
+          setIsSimulatingDrive(false);
+        }
+      }, 1000);
+      return;
+    }
+
+    if (engine === 'leaflet' && leafletMapRef.current) {
+      const carHtml = `
+        <div style="background: #2563EB; color: #FFFFFF; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 16px rgba(37,99,235,0.4); border: 2px solid #FFFFFF;">
+          🚗
+        </div>
+      `;
+      const carIcon = L.divIcon({
+        className: 'sim-car-pin',
+        html: carHtml,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+      });
+
+      simMarkerRef.current = L.marker([startLat, startLng], { icon: carIcon, zIndexOffset: 2000 }).addTo(leafletMapRef.current);
+
+      simulationTimerRef.current = setInterval(() => {
+        step++;
+        const progress = step / totalSteps;
+        const nextLat = startLat + (endLat - startLat) * progress;
+        const nextLng = startLng + (endLng - startLng) * progress;
+
+        if (simMarkerRef.current && leafletMapRef.current) {
+          simMarkerRef.current.setLatLng([nextLat, nextLng]);
+          leafletMapRef.current.panTo([nextLat, nextLng], { animate: true, duration: 0.6 });
+        }
+
+        if (step >= totalSteps) {
+          if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
+          setIsSimulatingDrive(false);
+        }
+      }, 1000);
     }
   };
 
+  // ─── Launch Google Maps Driving Directions ────────────────────
+  const handleStartTurnByTurn = () => {
+    if (!selectedPump?.latitude || !selectedPump?.longitude) return;
+    const destination = `${selectedPump.latitude},${selectedPump.longitude}`;
+    const origin = userCoords ? `${userCoords.latitude},${userCoords.longitude}` : '';
+    const url = origin
+      ? `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&travelmode=driving`
+      : `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving`;
+    window.open(url, '_blank');
+  };
+
   return (
-    <div className="relative w-full h-[620px] sm:h-[720px] rounded-3xl overflow-hidden border border-slate-200/90 shadow-lg bg-slate-100 flex flex-col">
-      {/* ─── Top Floating Search & Filter Bar (Google Maps Style) ─── */}
+    <div
+      className={`relative w-full rounded-3xl overflow-hidden border border-slate-200/90 shadow-xl bg-slate-100 flex flex-col transition-all duration-300 ${
+        isFullscreen ? 'fixed inset-0 z-[9999] rounded-none h-screen' : 'h-[650px] sm:h-[750px]'
+      }`}
+    >
+      {/* ─── Top Floating Search, Hubs & Controls Bar ─── */}
       <div className="absolute top-3 inset-x-3 sm:inset-x-5 z-[500] flex flex-col gap-2 pointer-events-none">
-        <div className="flex items-center gap-2 max-w-2xl pointer-events-auto">
+        {/* Row 1: Search Input & Quick Action Badges */}
+        <div className="flex items-center gap-2 max-w-4xl pointer-events-auto">
           {/* Main Search Input */}
           <div className="relative flex-1 bg-white/95 backdrop-blur-md rounded-2xl shadow-md border border-slate-200/90 flex items-center px-3.5 py-2.5">
             <Search className="w-4 h-4 text-slate-400 shrink-0 mr-2.5" />
@@ -368,126 +840,118 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             )}
           </div>
 
-          {/* Live Location GPS Button */}
+          {/* Live GPS Locate Button */}
           <button
             onClick={handleFetchLiveLocation}
             disabled={isLocating}
-            className={`flex items-center gap-1.5 px-4 py-2.5 rounded-2xl font-bold text-xs shadow-md border transition-all cursor-pointer whitespace-nowrap active:scale-95 ${
-              userCoords
-                ? 'bg-blue-600 text-white border-blue-700 hover:bg-blue-700 ring-2 ring-blue-400/30'
+            className={`flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 rounded-2xl font-bold text-xs shadow-md border transition-all cursor-pointer whitespace-nowrap active:scale-95 ${
+              isRealtimeTracking
+                ? 'bg-blue-600 text-white border-blue-700 ring-2 ring-blue-400/30'
                 : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'
             }`}
-            title="Fetch your exact GPS location"
+            title="Fetch your real GPS position"
           >
-            <Navigation className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : userCoords ? 'text-white' : 'text-blue-600'}`} />
-            <span className="hidden sm:inline">{isLocating ? 'Locating...' : userCoords ? 'Live GPS Active' : 'Locate Me'}</span>
+            <Navigation className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : isRealtimeTracking ? 'text-white' : 'text-blue-600'}`} />
+            <span className="hidden sm:inline">
+              {isLocating ? 'Acquiring GPS...' : isRealtimeTracking ? 'GPS Active' : 'Locate Me'}
+            </span>
           </button>
 
-          {/* Toggle Sidebar Button (Desktop) */}
-          <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="hidden lg:flex items-center gap-1 px-3 py-2.5 rounded-2xl bg-white text-slate-700 hover:bg-slate-50 border border-slate-200 shadow-md font-semibold text-xs cursor-pointer active:scale-95"
-            title="Toggle Station List Panel"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
-            <span>{sidebarOpen ? 'Hide List' : 'Show List'}</span>
-          </button>
-        </div>
-
-        {/* Floating "Search this area" Button (appears after panning) */}
-        {hasMovedMap && (
-          <div className="flex justify-center pointer-events-auto">
+          {/* Engine Selector (Google Maps vs Leaflet) */}
+          <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-md border border-slate-200/90 p-1 flex items-center gap-1">
             <button
-              onClick={() => {
-                setIsAreaFiltered(true);
-                setHasMovedMap(false);
-              }}
-              className="px-4 py-1.5 rounded-full bg-white hover:bg-slate-50 text-blue-700 font-bold text-xs shadow-md border border-slate-200 flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95 animate-in fade-in zoom-in-95"
+              onClick={() => setEngine('google')}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                engine === 'google'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+              title="Official Google Maps Engine"
             >
-              <Radio className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-              <span>Search this area</span>
-              {isAreaFiltered && (
-                <span
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsAreaFiltered(false);
-                  }}
-                  className="ml-1 text-[10px] text-slate-400 hover:text-slate-700"
-                >
-                  ✕
-                </span>
-              )}
+              <span>Google Maps</span>
+            </button>
+            <button
+              onClick={() => setEngine('leaflet')}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-all cursor-pointer ${
+                engine === 'leaflet'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+              title="OpenStreetMap & Satellite Engine"
+            >
+              <span>OSM / Carto</span>
             </button>
           </div>
-        )}
 
-        {/* Quick Filter Chips (Pill Bar) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full pointer-events-auto no-scrollbar">
-          {/* Preset Hub Dropdown Chips */}
-          {['Anna Nagar, Chennai', 'Guindy, Chennai', 'Adyar, Chennai', 'OMR / Perungudi, Chennai', 'T. Nagar, Chennai'].map((hub) => (
+          {/* Google Live Traffic Toggle */}
+          {engine === 'google' && (
             <button
-              key={hub}
-              onClick={() => handlePresetAreaJump(hub)}
-              className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
-                locationName.includes(hub.split(',')[0])
-                  ? 'bg-blue-600 text-white border-blue-700'
-                  : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200/90 hover:bg-slate-100'
+              onClick={handleToggleTraffic}
+              className={`px-3 py-2.5 rounded-2xl font-bold text-xs shadow-md border transition-all cursor-pointer flex items-center gap-1 ${
+                showTraffic
+                  ? 'bg-emerald-600 text-white border-emerald-700'
+                  : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'
               }`}
+              title="Toggle Live Traffic Layer"
             >
-              <MapPin className="w-2.5 h-2.5 inline mr-1" />
-              {hub.split(',')[0]}
+              <Activity className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Traffic</span>
             </button>
-          ))}
+          )}
 
-          {/* Fuel Filters */}
-          {(['all', 'petrol', 'diesel', 'premium'] as (FuelType | 'all')[]).map((f) => (
-            <button
-              key={f}
-              onClick={() => setFuelFilter(f)}
-              className={`px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
-                fuelFilter === f
-                  ? 'bg-slate-900 text-white border-slate-900'
-                  : 'bg-white/95 backdrop-blur-md text-slate-600 border-slate-200/90 hover:bg-slate-100'
-              }`}
-            >
-              {f}
-            </button>
-          ))}
+          {/* Layer Selector Pill */}
+          <div className="bg-white/95 backdrop-blur-md rounded-2xl shadow-md border border-slate-200/90 p-1 flex items-center gap-1">
+            {(['streets', 'satellite', 'osm'] as MapLayerType[]).map((layer) => (
+              <button
+                key={layer}
+                onClick={() => handleSwitchLayer(layer)}
+                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold capitalize transition-all cursor-pointer ${
+                  activeLayer === layer
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+                title={`Switch to ${layer} map view`}
+              >
+                {layer === 'streets' ? 'Roads' : layer === 'satellite' ? 'Satellite' : 'Terrain'}
+              </button>
+            ))}
+          </div>
 
-          {/* Brand Filters */}
-          {[
-            { label: 'All Brands', value: 'ALL' },
-            { label: 'HP', value: 'HP' },
-            { label: 'IOCL', value: 'IndianOil' },
-            { label: 'BPCL', value: 'Bharat Petroleum' },
-            { label: 'Shell', value: 'Shell' },
-          ].map((b) => (
-            <button
-              key={b.value}
-              onClick={() => setBrandFilter(b.value)}
-              className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
-                brandFilter === b.value
-                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
-                  : 'bg-white/95 backdrop-blur-md text-slate-600 border-slate-200/90 hover:bg-slate-100'
-              }`}
-            >
-              {b.label}
-            </button>
-          ))}
-
+          {/* Fullscreen Expand Button */}
           <button
-            onClick={() => setOnlyOpen(!onlyOpen)}
-            className={`px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
-              onlyOpen
-                ? 'bg-emerald-600 text-white border-emerald-700'
-                : 'bg-white/95 backdrop-blur-md text-slate-600 border-slate-200/90 hover:bg-slate-100'
-            }`}
+            onClick={() => setIsFullscreen(!isFullscreen)}
+            className="w-10 h-10 rounded-2xl bg-white/95 backdrop-blur-md text-slate-700 hover:text-slate-900 border border-slate-200/90 shadow-md flex items-center justify-center transition-all cursor-pointer active:scale-95 shrink-0"
+            title={isFullscreen ? 'Exit Fullscreen' : 'View Fullscreen Map'}
           >
-            ● Open Now
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
         </div>
 
-        {/* Location error notice */}
+        {/* Row 2: Hub Quick Centroid Jump Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-4xl pointer-events-auto no-scrollbar">
+          <span className="text-[10px] font-black uppercase text-slate-500 bg-white/90 backdrop-blur-md px-2 py-1 rounded-lg border border-slate-200/90 shrink-0">
+            Hubs:
+          </span>
+          {Object.keys(CHENNAI_HUBS).map((hubName) => {
+            const shortName = hubName.replace(', Chennai', '');
+            const isCurrent = selectedHub === hubName;
+            return (
+              <button
+                key={hubName}
+                onClick={() => handleSelectHub(hubName)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
+                  isCurrent
+                    ? 'bg-blue-600 text-white border-blue-700'
+                    : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200/90 hover:bg-slate-100'
+                }`}
+              >
+                {shortName}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Location error notice if any */}
         {locationError && (
           <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs px-3 py-1.5 rounded-xl shadow-sm flex items-center justify-between max-w-md pointer-events-auto">
             <span>{locationError}</span>
@@ -496,20 +960,21 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         )}
       </div>
 
-      {/* ─── Map Surface & Left Station Sidebar ─── */}
+      {/* ─── Map Canvas & Left Forecourt Rail ─── */}
       <div className="relative flex-1 flex overflow-hidden">
-        {/* Left Floating Station List (Desktop Google Maps Side-Rail) */}
+        {/* Left Floating Station List (Desktop) */}
         {sidebarOpen && (
-          <div className="hidden lg:flex w-84 xl:w-96 bg-white/95 backdrop-blur-md border-r border-slate-200 z-[400] flex-col justify-between overflow-hidden shadow-xl mt-20 mb-3 ml-3 rounded-2xl">
-            <div className="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+          <div className="hidden lg:flex w-84 xl:w-92 bg-white/95 backdrop-blur-md border-r border-slate-200 z-[400] flex-col justify-between overflow-hidden shadow-xl mt-24 mb-3 ml-3 rounded-2xl">
+            <div className="p-3.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">Area Stations</span>
+                <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">Nearby Forecourts</span>
                 <h4 className="text-xs font-bold text-slate-900">
-                  {filteredPumps.length} Pumps Near {locationName.split(',')[0]}
+                  {filteredPumps.length} Pumps Near {locationName.replace(', Chennai', '')}
                 </h4>
               </div>
-              <span className="text-[11px] font-mono-nums font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
-                Live Forecourt
+              <span className="text-[11px] font-mono-nums font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>{engine === 'google' ? 'Google Maps' : 'Live Map'}</span>
               </span>
             </div>
 
@@ -517,26 +982,36 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-2 space-y-1">
               {filteredPumps.map((pump) => {
                 const isSelected = pump.id === activePumpId;
+                const brandColor = BRAND_COLORS[pump.brand]?.pinBg || '#2563EB';
                 return (
                   <div
                     key={pump.id}
-                    onClick={() => handleSelectPumpOnMap(pump)}
-                    className={`p-3 rounded-xl cursor-pointer transition-all ${
+                    onClick={() => {
+                      setActivePumpId(pump.id);
+                      onSelectPump(pump.id);
+                      if (engine === 'google' && googleMapRef.current && pump.latitude && pump.longitude) {
+                        googleMapRef.current.panTo({ lat: pump.latitude, lng: pump.longitude });
+                      } else if (leafletMapRef.current && pump.latitude && pump.longitude) {
+                        leafletMapRef.current.panTo([pump.latitude, pump.longitude], { animate: true });
+                      }
+                    }}
+                    className={`p-3 rounded-xl transition-all cursor-pointer border ${
                       isSelected
-                        ? 'bg-blue-50/80 border border-blue-300 ring-1 ring-blue-500/20 shadow-xs'
-                        : 'hover:bg-slate-50 border border-transparent'
+                        ? 'bg-blue-50/90 border-blue-300 shadow-2xs'
+                        : 'hover:bg-slate-50 border-transparent'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
-                          {pump.brand}
-                        </span>
-                        <h5 className="text-xs font-bold text-slate-900 truncate">{pump.name}</h5>
-                        <p className="text-[11px] text-slate-500 truncate mt-0.5">{pump.address}</p>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: brandColor }} />
+                          <h5 className="font-extrabold text-xs text-slate-900 truncate">{pump.name}</h5>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">{pump.area}</p>
                       </div>
+
                       <div className="text-right shrink-0">
-                        <span className="font-mono-nums font-bold text-xs text-blue-700 block">
+                        <span className="text-xs font-extrabold text-slate-900 font-mono-nums block">
                           {pump.distanceKm} km
                         </span>
                         <span className="text-[10px] font-semibold text-amber-600 flex items-center justify-end gap-0.5">
@@ -552,7 +1027,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
                         {pump.availableSlotsCount} slots open
                       </span>
                       <span className="text-blue-700 font-bold hover:underline">
-                        View details →
+                        Select →
                       </span>
                     </div>
                   </div>
@@ -562,149 +1037,122 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
           </div>
         )}
 
-        {/* Leaflet Map Canvas */}
-        <div ref={mapContainerRef} className="w-full h-full flex-1 z-0 outline-none" />
+        {/* Map Canvas (Google Maps or Leaflet) */}
+        <div
+          ref={mapContainerRef}
+          id="forecourt-map-canvas"
+          className="w-full h-full flex-1 z-0 outline-none"
+          style={{ width: '100%', height: '100%', minHeight: '520px' }}
+        />
 
-        {/* ─── Map Controls in Bottom Right ─── */}
-        <div className="absolute right-4 bottom-24 sm:bottom-6 z-[500] flex flex-col gap-2">
-          {/* Zoom Controls */}
-          <div className="bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden flex flex-col">
-            <button
-              onClick={() => mapRef.current?.zoomIn()}
-              className="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 font-bold text-lg border-b border-slate-100 transition-colors cursor-pointer"
-              title="Zoom In"
-            >
-              +
-            </button>
-            <button
-              onClick={() => mapRef.current?.zoomOut()}
-              className="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 font-bold text-lg transition-colors cursor-pointer"
-              title="Zoom Out"
-            >
-              −
-            </button>
-          </div>
-
-          {/* Quick Recentering GPS Button */}
+        {/* ─── Map Controls Bottom Right ─── */}
+        <div className="absolute right-4 bottom-32 sm:bottom-6 z-[500] flex flex-col gap-2">
+          {/* Quick Recenter GPS Button */}
           <button
             onClick={handleFetchLiveLocation}
             className="w-10 h-10 rounded-2xl bg-white hover:bg-slate-50 text-blue-600 flex items-center justify-center shadow-lg border border-slate-200 transition-all cursor-pointer active:scale-95"
-            title="Recenter on Live Location"
+            title="Recenter on Live GPS Position"
           >
             <Compass className={`w-5 h-5 ${isLocating ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
-        {/* ─── Bottom Floating Station Card (Google Maps Bottom Sheet) ─── */}
+        {/* ─── Floating Selected Station Card ─── */}
         {selectedPump && (
-          <div className="absolute bottom-3 inset-x-3 sm:inset-x-auto sm:right-16 sm:left-auto sm:w-[420px] z-[500] bg-white/95 backdrop-blur-md rounded-3xl border border-slate-200 shadow-2xl p-4 sm:p-5 transition-all animate-in slide-in-from-bottom-4">
-            {/* Top Row: Brand & Close */}
+          <div className="absolute bottom-3 inset-x-3 sm:inset-x-auto sm:right-16 sm:left-auto sm:w-[440px] z-[500] bg-white/95 backdrop-blur-md rounded-3xl border border-slate-200 shadow-2xl p-4 sm:p-5 transition-all animate-in slide-in-from-bottom-4">
+            {/* Top Row: Station Brand & Rating */}
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div
-                  className="w-11 h-11 rounded-2xl flex items-center justify-center font-black text-xs text-white shrink-0 shadow-sm"
+                  className="w-11 h-11 rounded-2xl flex items-center justify-center text-white font-black text-xs shadow-md shrink-0"
                   style={{ backgroundColor: BRAND_COLORS[selectedPump.brand]?.pinBg || '#2563EB' }}
                 >
-                  {selectedPump.brand.slice(0, 2).toUpperCase()}
+                  {selectedPump.brand}
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                      {selectedPump.brand} Express Bay
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold px-2 py-0.2 rounded-full border ${
-                        selectedPump.isOpen
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-red-50 text-red-700 border-red-200'
-                      }`}
-                    >
-                      {selectedPump.isOpen ? 'Open 24/7' : 'Closed'}
-                    </span>
-                  </div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate mt-0.5">
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 leading-tight truncate">
                     {selectedPump.name}
                   </h3>
+                  <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1 truncate">
+                    <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>{selectedPump.address}</span>
+                  </p>
                 </div>
               </div>
 
-              <button
-                onClick={() => {
-                  window.open(
-                    `https://maps.google.com/?q=${encodeURIComponent(selectedPump.address)}`,
-                    '_blank'
-                  );
-                }}
-                className="p-2 rounded-xl text-slate-400 hover:text-blue-600 hover:bg-slate-100 transition-colors"
-                title="Open in Google Maps"
-              >
-                <ExternalLink className="w-4 h-4" />
-              </button>
+              <div className="text-right shrink-0">
+                <span className="text-xs font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 flex items-center gap-1">
+                  <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
+                  <span>{selectedPump.rating}</span>
+                </span>
+              </div>
             </div>
 
-            {/* Address & Live Distance */}
-            <p className="text-xs text-slate-500 mt-2 flex items-center gap-1 truncate">
-              <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span className="truncate">{selectedPump.address}</span>
-            </p>
-
-            {/* Stats Row */}
-            <div className="grid grid-cols-3 gap-2 my-3 p-2.5 bg-slate-50 rounded-2xl border border-slate-100 text-center">
+            {/* Quick Metrics Bar */}
+            <div className="grid grid-cols-3 gap-2 mt-3 p-2.5 bg-slate-50 rounded-2xl border border-slate-200 text-center">
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Distance</span>
-                <span className="text-xs font-extrabold text-slate-900 font-mono-nums mt-0.5 block">
+                <span className="font-extrabold text-slate-900 text-xs sm:text-sm font-mono-nums">
                   {selectedPump.distanceKm} km
                 </span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Rating</span>
-                <span className="text-xs font-extrabold text-amber-600 font-mono-nums mt-0.5 flex items-center justify-center gap-0.5">
-                  <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
-                  {selectedPump.rating}
+              <div className="border-x border-slate-200">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Drive ETA</span>
+                <span className="font-extrabold text-emerald-700 text-xs sm:text-sm font-mono-nums">
+                  ~{estimatedDriveMinutes} mins
                 </span>
               </div>
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Slots Left</span>
-                <span className="text-xs font-extrabold text-emerald-700 font-mono-nums mt-0.5 flex items-center justify-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  {selectedPump.availableSlotsCount}
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Express Bay</span>
+                <span className="font-extrabold text-blue-700 text-xs sm:text-sm font-mono-nums">
+                  {selectedPump.availableSlotsCount} Open
                 </span>
               </div>
             </div>
 
-            {/* Fuel Prices Preview Chip Row */}
+            {/* Live Station Prices Pill */}
             {stationPrices.length > 0 && (
-              <div className="flex items-center gap-1.5 mb-3 overflow-x-auto pb-1 text-[11px] font-mono-nums">
+              <div className="mt-2.5 flex items-center gap-2 overflow-x-auto py-1 no-scrollbar">
                 {stationPrices.slice(0, 3).map((item) => (
-                  <div
-                    key={item.fuelType}
-                    className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-slate-800 flex items-center gap-1.5 shadow-2xs shrink-0"
-                  >
-                    <span className="font-bold text-[10px] text-slate-400 uppercase">
-                      {item.fuelType.replace('PREMIUM_PETROL', 'XP95')}
-                    </span>
-                    <strong className="text-slate-900 font-bold">₹{item.pricePerLitre.toFixed(2)}</strong>
+                  <div key={item.priceId} className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] whitespace-nowrap">
+                    <span className="font-bold text-slate-600">{item.productName}:</span>
+                    <span className="font-extrabold text-slate-900 font-mono-nums">₹{item.pricePerLitre.toFixed(2)}</span>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Action CTA Buttons */}
-            <div className="flex items-center gap-2 pt-1">
+            {/* Action Buttons: Reserve Slot + Google Maps Directions */}
+            <div className="mt-3.5 flex items-center gap-2">
               <Button
                 size="md"
-                className="flex-1 font-bold shadow-md"
-                onClick={() => {
-                  if (onProceedToBooking) {
-                    onProceedToBooking(selectedPump);
-                  } else {
-                    onSelectPump(selectedPump.id);
-                  }
-                }}
+                className="flex-1 font-bold text-xs shadow-md"
+                onClick={() => onProceedToBooking ? onProceedToBooking(selectedPump) : onSelectPump(selectedPump.id)}
                 rightIcon={<ChevronRight className="w-4 h-4" />}
               >
-                Reserve Slot at {selectedPump.brand}
+                Reserve Express Bay
               </Button>
+
+              <button
+                onClick={handleStartTurnByTurn}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-300 shadow-xs flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                title="Open Directions in Google Maps"
+              >
+                <Route className="w-4 h-4 text-blue-600" />
+                <span className="hidden sm:inline">Directions</span>
+              </button>
+
+              <button
+                onClick={handleToggleSimulateDrive}
+                className={`p-2.5 rounded-xl border text-xs font-bold shadow-xs flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
+                  isSimulatingDrive
+                    ? 'bg-rose-50 text-rose-700 border-rose-300'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300'
+                }`}
+                title={isSimulatingDrive ? 'Stop Drive Simulation' : 'Simulate Live Drive to Station'}
+              >
+                {isSimulatingDrive ? <Square className="w-4 h-4 fill-rose-600 text-rose-600" /> : <Play className="w-4 h-4 fill-slate-700 text-slate-700" />}
+              </button>
             </div>
           </div>
         )}

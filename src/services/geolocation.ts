@@ -153,3 +153,46 @@ export function fetchLiveLocation(): Promise<GeolocationResult> {
     );
   });
 }
+
+/**
+ * Starts continuous real-time GPS tracking using navigator.geolocation.watchPosition.
+ * Returns an unwatch callback function to stop tracking when unmounted.
+ */
+export function watchLiveLocation(
+  onUpdate: (coords: Coordinates) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (typeof window === 'undefined' || !navigator.geolocation) {
+    onError?.(new Error('Geolocation is not supported by your browser'));
+    return () => {};
+  }
+
+  const watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      onUpdate({
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+      });
+    },
+    (err) => {
+      let msg = 'Live GPS update failed';
+      if (err.code === err.PERMISSION_DENIED) {
+        msg = 'Location permission was denied. Please enable GPS in your browser.';
+      } else if (err.code === err.TIMEOUT) {
+        msg = 'Live GPS signal timed out.';
+      }
+      onError?.(new Error(msg));
+    },
+    {
+      enableHighAccuracy: true,
+      maximumAge: 3000,
+      timeout: 10000,
+    }
+  );
+
+  return () => {
+    navigator.geolocation.clearWatch(watchId);
+  };
+}
+

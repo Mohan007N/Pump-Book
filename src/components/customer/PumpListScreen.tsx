@@ -11,12 +11,14 @@ interface PumpListScreenProps {
   onBack: () => void;
   onSelectPump: (pumpId: string) => void;
   initialViewMode?: 'list' | 'radar';
+  currentLocation?: string;
 }
 
 export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   onBack,
   onSelectPump,
   initialViewMode = 'list',
+  currentLocation = 'Anna Nagar, Chennai',
 }) => {
   const [pumps, setPumps] = React.useState<PumpStation[]>(() =>
     storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED')
@@ -28,6 +30,11 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [selectedFuel, setSelectedFuel] = React.useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = React.useState(false);
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
+
+  // Ensure viewMode syncs when navigating between /customer/pumps and /customer/map
+  React.useEffect(() => {
+    setViewMode(initialViewMode);
+  }, [initialViewMode]);
 
   React.useEffect(() => {
     let isMounted = true;
@@ -191,7 +198,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           selectedPumpId={pumps[0]?.id}
           onSelectPump={onSelectPump}
           onProceedToBooking={(pump) => onSelectPump(pump.id)}
-          currentLocation="Chennai"
+          currentLocation={currentLocation}
         />
       ) : (
         /* List View */
