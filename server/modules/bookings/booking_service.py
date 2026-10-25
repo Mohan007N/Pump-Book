@@ -186,6 +186,8 @@ class BookingService:
                 "paymentMethod": "RAZORPAY" if is_razorpay else params.get("paymentMethod", "UPI"),
                 "paymentStatus": payment_status,
                 "bookingStatus": booking_status,
+                "slotBay": params.get("slotBay") or "Bay 1",
+                "vehicleType": params.get("vehicleType") or "four_wheeler",
                 "qrPayload": f"FUELSLOT-PASS:{booking_id}:{pump_id}:{date_str}:{time_slot}:{vehicle_number}",
                 "createdAt": date_time_str,
                 "timeline": timeline,

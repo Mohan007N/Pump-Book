@@ -1,11 +1,29 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, Share2, Star, MapPin, Check, Radio, AlertCircle } from 'lucide-react';
-import { PumpStation, FuelType, TimeSlot, SlotGroup, FuelPriceItem } from '../../types';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Share2,
+  Star,
+  MapPin,
+  Check,
+  Radio,
+  AlertCircle,
+  Bike,
+  Car,
+  Truck,
+  Flame,
+  Calculator,
+  ShieldCheck,
+} from 'lucide-react';
+import { PumpStation, FuelType, TimeSlot, SlotGroup, FuelPriceItem, VehicleCategory } from '../../types';
 import { Button } from '../common/Button';
 import { api } from '../../services/api';
 import { wsClient } from '../../services/websocket';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 import { formatVerificationTime } from '../../utils/fuelPriceHelpers';
+import { VEHICLE_CONFIGS, VehicleConfig } from '../../constants/vehicleConfigs';
+
+export type { VehicleConfig };
 
 interface PumpDetailsScreenProps {
   pump: PumpStation;
@@ -15,6 +33,10 @@ interface PumpDetailsScreenProps {
     selectedDate: string;
     selectedSlot: string;
     selectedFuel: FuelType;
+    vehicleType?: VehicleCategory;
+    fuelAmount?: number;
+    fuelLitres?: number;
+    allocatedBay?: string;
   }) => void;
 }
 
@@ -53,8 +75,18 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     { label: '22 Sep', dateStr: '22 Sep 2026', day: 'Tue' },
   ];
 
-  const [selectedDateIndex, setSelectedDateIndex] = React.useState(0);
+  // ─── Step 1: Vehicle Type State ─────────────────────────────
+  const [selectedVehicleType, setSelectedVehicleType] = React.useState<VehicleCategory>('four_wheeler');
+
+  // ─── Step 2: Fuel Type & Amount State ────────────────────────
   const [selectedFuel, setSelectedFuel] = React.useState<FuelType>('petrol');
+  const [fuelAmount, setFuelAmount] = React.useState<number>(1000);
+  const [customAmountStr, setCustomAmountStr] = React.useState<string>('1000');
+  const [calcInputMode, setCalcInputMode] = React.useState<'amount' | 'litres'>('amount');
+  const [customLitresStr, setCustomLitresStr] = React.useState<string>('9.93');
+
+  // ─── Step 3: Slot & Date State ──────────────────────────────
+  const [selectedDateIndex, setSelectedDateIndex] = React.useState(0);
   const [selectedSlotTime, setSelectedSlotTime] = React.useState<string>('07:30 PM – 07:45 PM');
   const [slotsList, setSlotsList] = React.useState<TimeSlot[]>(FALLBACK_SLOTS);
   const [liveSyncCount, setLiveSyncCount] = React.useState(0);
@@ -64,6 +96,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   const [loadingPrices, setLoadingPrices] = React.useState(true);
 
   const selectedDate = dates[selectedDateIndex].dateStr;
+  const currentVehicleConfig = VEHICLE_CONFIGS[selectedVehicleType];
 
   // Load verified prices and subscribe to live price updates
   React.useEffect(() => {
@@ -86,7 +119,6 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
     loadPrices();
 
-    // Subscribe to WebSocket live price updates for this pump
     const unsubPrices = wsClient.subscribe(`pump:${pump.id}`, (msg: any) => {
       if (msg?.type === 'fuel-price.updated' || msg?.type === 'fuel-price.batch-updated') {
         loadPrices();
@@ -125,7 +157,6 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
     loadSlots();
 
-    // Subscribe to WebSocket live updates for this station
     const unsub = wsClient.subscribe(`slots:${pump.id}`, () => {
       setLiveSyncCount(c => c + 1);
       loadSlots();
@@ -137,11 +168,76 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     };
   }, [pump.id, selectedDate]);
 
+  // Resolve active price item
+  const selectedPriceItem = stationPrices.find(
+    (p) =>
+      p.fuelType.toLowerCase() === selectedFuel ||
+      (p.fuelType === 'PREMIUM_PETROL' && selectedFuel === 'premium')
+  ) || stationPrices[0] || null;
+
+  const currentPricePerLitre = selectedPriceItem?.pricePerLitre || pump.prices?.[selectedFuel] || 100.75;
+  const isPriceAvailable = Boolean(currentPricePerLitre && currentPricePerLitre > 0);
+
+  // Automatic Litre Calculation: Amount -> Litres
+  const calculatedLitres = React.useMemo(() => {
+    if (!currentPricePerLitre || currentPricePerLitre <= 0 || !fuelAmount) return '0.00';
+    return (fuelAmount / currentPricePerLitre).toFixed(2);
+  }, [fuelAmount, currentPricePerLitre]);
+
+  // Handle vehicle type selection
+  const handleSelectVehicle = (vType: VehicleCategory) => {
+    setSelectedVehicleType(vType);
+    const cfg = VEHICLE_CONFIGS[vType];
+
+    // Ensure selected fuel is compatible
+    if (!cfg.compatibleFuels.includes(selectedFuel)) {
+      setSelectedFuel(cfg.defaultFuel);
+    }
+
+    // Set suggested default amount for this vehicle
+    setFuelAmount(cfg.defaultAmount);
+    setCustomAmountStr(cfg.defaultAmount.toString());
+  };
+
+  // Handle amount change (User types the fuel amount in Rupees)
+  const handleAmountInputChange = (val: string) => {
+    setCustomAmountStr(val);
+    const parsed = parseFloat(val);
+    if (!isNaN(parsed) && parsed > 0) {
+      setFuelAmount(parsed);
+      if (currentPricePerLitre > 0) {
+        setCustomLitresStr((parsed / currentPricePerLitre).toFixed(2));
+      }
+    } else {
+      setFuelAmount(0);
+      setCustomLitresStr('0.00');
+    }
+  };
+
+  // Handle litres change (User types in litres, calculates amount)
+  const handleLitresInputChange = (val: string) => {
+    setCustomLitresStr(val);
+    const parsedLitres = parseFloat(val);
+    if (!isNaN(parsedLitres) && parsedLitres > 0 && currentPricePerLitre > 0) {
+      const calculatedAmt = Math.round(parsedLitres * currentPricePerLitre);
+      setFuelAmount(calculatedAmt);
+      setCustomAmountStr(calculatedAmt.toString());
+    }
+  };
+
+  // Handle quick amount preset chip
+  const handleQuickPreset = (amt: number) => {
+    setFuelAmount(amt);
+    setCustomAmountStr(amt.toString());
+    if (currentPricePerLitre > 0) {
+      setCustomLitresStr((amt / currentPricePerLitre).toFixed(2));
+    }
+  };
+
   const getSlotTraffic = (slot: TimeSlot) => {
     const isBooked = slot.status === 'BOOKED' || slot.status === 'BLOCKED';
     const isAlmostFull = slot.status === 'ALMOST_FULL' || (slot.capacity - slot.bookedCount <= 1);
     
-    // Extract hour for peak traffic determination
     const timeStart = slot.time.split(' – ')[0] || '';
     const hour = parseInt(timeStart.split(':')[0], 10) || 8;
     const isPM = timeStart.includes('PM');
@@ -152,11 +248,11 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
       return {
         level: 'peak',
         label: isBooked ? 'Full' : 'Peak Rush',
-        wait: isBooked ? 'Full' : '~8-10m wait',
+        wait: selectedVehicleType === 'two_wheeler' ? '~3-4m wait' : '~8-10m wait',
         dotColor: 'bg-rose-500',
         barColor: 'bg-rose-500',
         badgeBg: 'bg-rose-50 text-rose-700 border-rose-200',
-        trafficDesc: isBooked ? 'Forecourt Full' : 'Heavy Rush',
+        trafficDesc: isBooked ? 'Lane Full' : 'Heavy Queue',
       };
     }
 
@@ -164,7 +260,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
       return {
         level: 'moderate',
         label: 'Moderate',
-        wait: '~3-5m wait',
+        wait: selectedVehicleType === 'two_wheeler' ? '< 2m wait' : '~3-5m wait',
         dotColor: 'bg-amber-500',
         barColor: 'bg-amber-500',
         badgeBg: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -175,7 +271,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     return {
       level: 'normal',
       label: 'Normal Flow',
-      wait: '<2m wait',
+      wait: selectedVehicleType === 'two_wheeler' ? 'Zero Wait (<1m)' : '< 2m wait',
       dotColor: 'bg-emerald-500',
       barColor: 'bg-emerald-500',
       badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -209,7 +305,6 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                     : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-2xs text-slate-800'
                 }`}
               >
-                {/* Traffic Color Line on Bottom */}
                 <div className={`absolute bottom-0 inset-x-0 h-1 ${traffic.barColor}`} />
 
                 <div className="flex items-center justify-between w-full">
@@ -217,7 +312,6 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                     {slot.time.split(' – ')[0]}
                   </span>
                   
-                  {/* Real-time traffic badge */}
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 border ${traffic.badgeBg}`}>
                     <span className={`w-1.5 h-1.5 rounded-full ${traffic.dotColor} ${traffic.level === 'normal' ? 'animate-pulse' : ''}`} />
                     <span>{traffic.label}</span>
@@ -225,10 +319,10 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between w-full mt-2 text-[11px]">
-                  <span className="text-slate-500 font-medium">
+                  <span className="text-slate-500 font-medium truncate mr-1">
                     {traffic.trafficDesc}
                   </span>
-                  <span className="font-bold font-mono-nums text-slate-700">
+                  <span className="font-bold font-mono-nums text-slate-700 shrink-0">
                     {traffic.wait}
                   </span>
                 </div>
@@ -240,13 +334,37 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     );
   };
 
-  const selectedPriceItem = stationPrices.find(
-    (p) =>
-      p.fuelType.toLowerCase() === selectedFuel ||
-      (p.fuelType === 'PREMIUM_PETROL' && selectedFuel === 'premium')
-  ) || stationPrices[0] || null;
+  // Helper for vehicle icon
+  const renderVehicleIcon = (type: VehicleCategory, className: string = 'w-5 h-5') => {
+    switch (type) {
+      case 'two_wheeler':
+        return <Bike className={className} />;
+      case 'four_wheeler':
+        return <Car className={className} />;
+      case 'auto_gas':
+        return (
+          <div className="relative inline-flex items-center justify-center">
+            <Flame className={className} />
+          </div>
+        );
+      case 'lorry_heavy':
+        return <Truck className={className} />;
+    }
+  };
 
-  const isPriceAvailable = Boolean(selectedPriceItem && selectedPriceItem.pricePerLitre > 0);
+  const handleProceed = () => {
+    if (!isPriceAvailable || fuelAmount <= 0) return;
+    onProceedToBooking({
+      pump,
+      selectedDate,
+      selectedSlot: selectedSlotTime,
+      selectedFuel,
+      vehicleType: selectedVehicleType,
+      fuelAmount,
+      fuelLitres: parseFloat(calculatedLitres),
+      allocatedBay: currentVehicleConfig.allocatedBay,
+    });
+  };
 
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-32 lg:pb-12 space-y-6">
@@ -280,9 +398,58 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
         </div>
       </div>
 
-      {/* Desktop 2-Column Responsive Layout */}
+      {/* 4-Step Process Breadcrumb Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3.5 sm:p-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4">
+          {/* Step 1 Pill */}
+          <div className="flex items-center gap-2.5 p-2 rounded-xl bg-blue-50/80 border border-blue-200/80">
+            <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+              1
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 block">Step 1</span>
+              <span className="text-xs font-bold text-slate-900 truncate block">Vehicle Type</span>
+            </div>
+          </div>
+
+          {/* Step 2 Pill */}
+          <div className="flex items-center gap-2.5 p-2 rounded-xl bg-blue-50/80 border border-blue-200/80">
+            <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+              2
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 block">Step 2</span>
+              <span className="text-xs font-bold text-slate-900 truncate block">Fuel & Amount</span>
+            </div>
+          </div>
+
+          {/* Step 3 Pill */}
+          <div className="flex items-center gap-2.5 p-2 rounded-xl bg-blue-50/80 border border-blue-200/80">
+            <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+              3
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 block">Step 3</span>
+              <span className="text-xs font-bold text-slate-900 truncate block">Vehicle Slots</span>
+            </div>
+          </div>
+
+          {/* Step 4 Pill */}
+          <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-200">
+            <span className="w-6 h-6 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+              4
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Step 4</span>
+              <span className="text-xs font-bold text-slate-700 truncate block">Payment (₹{fuelAmount})</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main 2-Column Responsive Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column (8/12 on desktop): Station Hero, Fuels, Dates, Slot Grid */}
+        {/* Left Column (8/12): Station Hero + Step 1 + Step 2 + Step 3 */}
         <div className="lg:col-span-8 space-y-6">
           {/* Station Overview Hero */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -333,13 +500,8 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               </div>
             </div>
 
-            <p className="text-xs text-slate-600 flex items-center gap-1.5 pt-2 border-t border-slate-100">
-              <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
-              <span>{pump.address}</span>
-            </p>
-
             {/* Forecourt Amenities Pill Strip */}
-            <div className="flex flex-wrap gap-2 pt-1">
+            <div className="flex flex-wrap gap-2 px-6 pb-4 pt-1 border-t border-slate-100">
               {pump.amenities.map(a => (
                 <span
                   key={a}
@@ -351,114 +513,380 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             </div>
           </div>
 
-          {/* Available Fuel Products & Pricing Selector */}
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">
-                Step 1: Select Fuel Product
-              </h3>
-              {stationPrices.length > 0 && (
-                <span className="text-[11px] text-slate-400 font-medium">
-                  {formatVerificationTime(stationPrices[0]?.verifiedAt)}
+          {/* ─────────────────────────────────────────────────────────────
+              STEP 1: VEHICLE TYPE SELECTION
+              ───────────────────────────────────────────────────────────── */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-xs">
+                  1
                 </span>
-              )}
-            </div>
-
-            {loadingPrices ? (
-              <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
-                Loading verified station prices...
-              </div>
-            ) : stationPrices.length === 0 ? (
-              <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center gap-2.5">
-                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
                 <div>
-                  <strong className="block font-bold">Price unavailable for this station</strong>
-                  <span className="text-[11px] text-amber-700">Verification in progress with pump manager. Direct pump rates will appear here.</span>
+                  <h3 className="text-sm font-bold text-slate-900">Step 1: Select Vehicle Type</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Allocates matching forecourt bay and nozzle pressure for your vehicle
+                  </p>
                 </div>
               </div>
-            ) : (
-              <FuelPriceDisplay
-                prices={stationPrices}
-                variant="selector"
-                selectedFuelId={selectedFuel}
-                onSelectFuel={(item) => {
-                  const mappedType = item.fuelType === 'PREMIUM_PETROL' ? 'premium' : item.fuelType.toLowerCase() as FuelType;
-                  setSelectedFuel(mappedType);
-                }}
-              />
-            )}
-          </div>
+              <span className="text-[11px] font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200">
+                {currentVehicleConfig.bayShort} Allocated
+              </span>
+            </div>
 
-          {/* Date Selector Tabs */}
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-            <h3 className="text-xs uppercase font-bold tracking-wider text-slate-500">Step 2: Select Booking Date</h3>
+            {/* Vehicle Options Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {dates.map((d, index) => {
-                const isSelected = selectedDateIndex === index;
+              {(Object.keys(VEHICLE_CONFIGS) as VehicleCategory[]).map((vKey) => {
+                const cfg = VEHICLE_CONFIGS[vKey];
+                const isSelected = selectedVehicleType === vKey;
+
                 return (
                   <button
-                    key={d.dateStr}
-                    onClick={() => setSelectedDateIndex(index)}
-                    className={`p-3 rounded-xl border text-center cursor-pointer transition-all ${
+                    key={vKey}
+                    type="button"
+                    onClick={() => handleSelectVehicle(vKey)}
+                    className={`relative p-4 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
                       isSelected
-                        ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-semibold ring-2 ring-blue-300'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        ? 'bg-blue-50/90 border-blue-600 text-blue-900 ring-2 ring-blue-500/30 shadow-xs'
+                        : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 text-slate-800'
                     }`}
                   >
-                    <span className="text-[10px] uppercase block opacity-80 font-bold">{d.day}</span>
-                    <span className="text-sm font-bold mt-0.5 block">{d.label}</span>
+                    {isSelected && (
+                      <span className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </span>
+                    )}
+
+                    <div className="space-y-2">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                          isSelected ? 'bg-blue-600 text-white shadow-2xs' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {renderVehicleIcon(vKey, 'w-5 h-5')}
+                      </div>
+
+                      <div>
+                        <span className="text-xs font-black block text-slate-900 leading-tight">
+                          {cfg.title}
+                        </span>
+                        <span className="text-[10px] text-slate-500 block mt-0.5 leading-tight">
+                          {cfg.badge}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 pt-2.5 border-t border-slate-100/80">
+                      <span className="text-[10px] font-bold text-blue-700 block truncate">
+                        {cfg.bayShort}
+                      </span>
+                      <span className="text-[10px] text-slate-500 block truncate">
+                        {cfg.avgTurnaround}
+                      </span>
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Time Slot Selection Grid */}
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
+          {/* ─────────────────────────────────────────────────────────────
+              STEP 2: FUEL TYPE & PREPAID AMOUNT (LIVE LITRE CALCULATION)
+              ───────────────────────────────────────────────────────────── */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Step 3: Choose 15-Minute Service Slot</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Reserve dedicated express forecourt bay for {selectedDate}</p>
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-xs">
+                  2
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Step 2: Select Fuel Grade & Type Amount
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Compatible fuels for <strong className="text-slate-700">{currentVehicleConfig.title}</strong> · Litres calculated automatically
+                  </p>
+                </div>
               </div>
-              <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
+
+              {stationPrices.length > 0 && (
+                <span className="text-[11px] text-slate-400 font-medium hidden sm:inline">
+                  {formatVerificationTime(stationPrices[0]?.verifiedAt)}
+                </span>
+              )}
+            </div>
+
+            {/* Fuel Product Selector */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Available Fuel Products:
+                </label>
+                <span className="text-xs font-mono-nums font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                  Rate: ₹{currentPricePerLitre.toFixed(2)}/L
+                </span>
+              </div>
+
+              {loadingPrices ? (
+                <div className="py-6 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
+                  Loading verified station fuel prices...
+                </div>
+              ) : stationPrices.length === 0 ? (
+                <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-xs flex items-center gap-2.5">
+                  <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+                  <div>
+                    <strong className="block font-bold">Price unavailable for this station</strong>
+                    <span className="text-[11px] text-amber-700">Verification in progress with pump manager. Direct pump rates will appear here.</span>
+                  </div>
+                </div>
+              ) : (
+                <FuelPriceDisplay
+                  prices={stationPrices}
+                  variant="selector"
+                  selectedFuelId={selectedFuel}
+                  onSelectFuel={(item) => {
+                    const mappedType = item.fuelType === 'PREMIUM_PETROL' ? 'premium' : item.fuelType.toLowerCase() as FuelType;
+                    setSelectedFuel(mappedType);
+                  }}
+                />
+              )}
+            </div>
+
+            {/* ─── Type Fuel Amount & Automatic Litre Calculation ─── */}
+            <div className="bg-slate-50/80 rounded-2xl border border-slate-200/90 p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <label className="text-xs font-black text-slate-900 uppercase tracking-wider block">
+                    Type Prepaid Fuel Amount (₹)
+                  </label>
+                  <span className="text-[11px] text-slate-500 block">
+                    Enter the amount you wish to fuel. Litres update in real time.
+                  </span>
+                </div>
+
+                {/* Amount vs Litres mode toggle */}
+                <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5 text-xs font-bold shadow-2xs self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setCalcInputMode('amount')}
+                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                      calcInputMode === 'amount'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Enter in ₹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalcInputMode('litres')}
+                    className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                      calcInputMode === 'litres'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Enter in Litres
+                  </button>
+                </div>
+              </div>
+
+              {/* Dynamic Input & Live Conversion Card */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                {/* Main Input Field */}
+                <div className="sm:col-span-7 relative">
+                  <div className="relative">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-black text-slate-400 font-mono-nums">
+                      {calcInputMode === 'amount' ? '₹' : 'L'}
+                    </span>
+                    {calcInputMode === 'amount' ? (
+                      <input
+                        type="number"
+                        min="50"
+                        step="50"
+                        value={customAmountStr}
+                        onChange={(e) => handleAmountInputChange(e.target.value)}
+                        placeholder="e.g. 1000"
+                        className="w-full bg-white border-2 border-blue-600/60 focus:border-blue-600 rounded-xl pl-9 pr-4 py-3 text-xl font-black text-slate-900 font-mono-nums focus:outline-none focus:ring-4 focus:ring-blue-100 transition-all shadow-xs"
+                      />
+                    ) : (
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.5"
+                        value={customLitresStr}
+                        onChange={(e) => handleLitresInputChange(e.target.value)}
+                        placeholder="e.g. 10"
+                        className="w-full bg-white border-2 border-blue-600/60 focus:border-blue-600 rounded-xl pl-9 pr-4 py-3 text-xl font-black text-slate-900 font-mono-nums focus:outline-none focus:ring-4 focus:ring-blue-100 transition-all shadow-xs"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Automatic Calculated Output Badge */}
+                <div className="sm:col-span-5 bg-blue-600 text-white rounded-xl p-3 shadow-xs flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-blue-200 tracking-wider block">
+                      {calcInputMode === 'amount' ? 'Dispenser Litres' : 'Total Payable'}
+                    </span>
+                    <strong className="text-lg font-black font-mono-nums block mt-0.5">
+                      {calcInputMode === 'amount' ? `≈ ${calculatedLitres} L` : `₹${fuelAmount.toLocaleString('en-IN')}`}
+                    </strong>
+                  </div>
+                  <Calculator className="w-6 h-6 text-blue-200 shrink-0" />
+                </div>
+              </div>
+
+              {/* Quick Amount Chips (tailored to selected vehicle) */}
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Quick Amount Presets for {currentVehicleConfig.title}:
+                </span>
+                <div className="grid grid-cols-5 gap-2">
+                  {currentVehicleConfig.presetAmounts.map((amt) => {
+                    const isSelected = fuelAmount === amt;
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => handleQuickPreset(amt)}
+                        className={`py-2 px-1 rounded-xl text-xs font-black font-mono-nums border cursor-pointer transition-all ${
+                          isSelected
+                            ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        ₹{amt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Automated Refund Note */}
+              <div className="flex items-center gap-2.5 text-xs text-slate-600 bg-emerald-50/80 border border-emerald-200/80 p-3 rounded-xl">
+                <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  <strong>100% Automated Refund:</strong> Pump meter dispenses to exact paise. Any unspent balance (e.g. ₹920 pumped vs ₹1000 prepaid) is reversed back to your source account automatically.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ─────────────────────────────────────────────────────────────
+              STEP 3: SERVICE SLOTS (BASED ON CHOSEN VEHICLE)
+              ───────────────────────────────────────────────────────────── */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-3 gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-xs">
+                  3
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Step 3: Reserve 15-Minute Slot ({currentVehicleConfig.title})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Dedicated express bay reserved for {selectedDate}
+                  </p>
+                </div>
+              </div>
+
+              <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 self-start sm:self-auto">
                 {pump.availableSlotsCount} slots available
               </span>
             </div>
 
-            {/* Live Forecourt Road-Traffic Density Legend */}
+            {/* Vehicle Bay Allocation Banner */}
+            <div className="flex items-center gap-3 p-3.5 bg-gradient-to-r from-blue-50 to-indigo-50/60 rounded-xl border border-blue-200/80">
+              <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                {renderVehicleIcon(selectedVehicleType, 'w-5 h-5')}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-black text-blue-900">
+                    {currentVehicleConfig.allocatedBay}
+                  </span>
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/70 px-2 py-0.5 rounded-full">
+                    {currentVehicleConfig.avgTurnaround}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Calibrated for {currentVehicleConfig.title} dimensions & nozzle flow rate. Zero queue delay.
+                </p>
+              </div>
+            </div>
+
+            {/* Date Selector Tabs */}
+            <div className="space-y-2">
+              <span className="text-xs uppercase font-bold tracking-wider text-slate-500 block">
+                Select Service Date:
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {dates.map((d, index) => {
+                  const isSelected = selectedDateIndex === index;
+                  return (
+                    <button
+                      key={d.dateStr}
+                      onClick={() => setSelectedDateIndex(index)}
+                      className={`p-3 rounded-xl border text-center cursor-pointer transition-all ${
+                        isSelected
+                          ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-semibold ring-2 ring-blue-300'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="text-[10px] uppercase block opacity-80 font-bold">{d.day}</span>
+                      <span className="text-sm font-bold mt-0.5 block">{d.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Traffic Density Legend */}
             <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200/80 text-[11px] text-slate-600">
               <span className="font-bold text-slate-700 uppercase tracking-wider text-[10px]">Forecourt Congestion:</span>
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                   <span className="font-bold text-slate-900">Normal Flow</span>
-                  <span className="text-slate-400">(&lt;2m wait)</span>
+                  <span className="text-slate-400">(&lt;2m)</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                   <span className="font-bold text-slate-900">Moderate</span>
-                  <span className="text-slate-400">(3-5m wait)</span>
+                  <span className="text-slate-400">(3-5m)</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
                   <span className="font-bold text-slate-900">Peak Rush</span>
-                  <span className="text-slate-400">(Heavy Queue)</span>
+                  <span className="text-slate-400">(Queue)</span>
                 </div>
               </div>
             </div>
 
+            {/* Time Slot Grids */}
             {renderSlotGroup('Morning Hours (08:00 AM – 12:00 PM)', 'morning')}
             {renderSlotGroup('Afternoon Hours (12:00 PM – 05:00 PM)', 'afternoon')}
             {renderSlotGroup('Evening Hours (05:00 PM – 10:00 PM)', 'evening')}
           </div>
         </div>
 
-        {/* Right Column (4/12 on desktop): Sticky Booking Summary Card */}
+        {/* ─────────────────────────────────────────────────────────────
+            RIGHT COLUMN (4/12): STEP 4 PAYMENT & BOOKING SUMMARY
+            ───────────────────────────────────────────────────────────── */}
         <div className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-            <div className="border-b border-slate-100 pb-3">
-              <span className="text-[10px] uppercase font-bold text-blue-700 tracking-wider block">Express Reservation</span>
-              <h2 className="text-lg font-bold text-slate-900">Booking Summary</h2>
+            <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] uppercase font-bold text-blue-700 tracking-wider block">
+                  Step 4 Preview
+                </span>
+                <h2 className="text-lg font-bold text-slate-900">Booking Summary</h2>
+              </div>
+              <span className="w-6 h-6 rounded-lg bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-xs">
+                4
+              </span>
             </div>
 
             {/* Selected Station */}
@@ -472,59 +900,79 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               </div>
             </div>
 
-            {/* Parameter Rows */}
+            {/* 4 Steps Parameter Rows */}
             <div className="space-y-3 text-xs">
+              {/* Step 1 Vehicle */}
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span className="text-slate-500">Date</span>
-                <strong className="text-slate-900 font-semibold">{selectedDate}</strong>
+                <span className="text-slate-500 flex items-center gap-1.5">
+                  {renderVehicleIcon(selectedVehicleType, 'w-3.5 h-3.5 text-slate-400')}
+                  <span>Vehicle Type</span>
+                </span>
+                <strong className="text-slate-900 font-semibold">{currentVehicleConfig.title}</strong>
               </div>
 
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                <span className="text-slate-500">Time Window</span>
-                <strong className="text-blue-700 font-bold font-mono-nums">{selectedSlotTime}</strong>
-              </div>
-
+              {/* Step 2 Fuel */}
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Fuel Selected</span>
-                {isPriceAvailable ? (
-                  <strong className="text-slate-900 font-semibold capitalize">
-                    {selectedPriceItem.productName} (₹{selectedPriceItem.pricePerLitre.toFixed(2)}/{selectedPriceItem.unit || 'L'})
-                  </strong>
-                ) : (
-                  <span className="text-amber-700 bg-amber-50 px-2 py-0.5 rounded text-[11px] font-semibold border border-amber-200">
-                    Price unavailable
-                  </span>
-                )}
+                <strong className="text-slate-900 font-semibold capitalize">
+                  {selectedFuel} (₹{currentPricePerLitre.toFixed(2)}/L)
+                </strong>
               </div>
 
+              {/* Step 2 Amount & Litres */}
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Prepaid Value</span>
+                <strong className="text-blue-700 font-bold font-mono-nums">
+                  ₹{fuelAmount.toLocaleString('en-IN')} (≈ {calculatedLitres} L)
+                </strong>
+              </div>
+
+              {/* Step 3 Date & Time */}
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Reserved Slot</span>
+                <strong className="text-slate-900 font-bold font-mono-nums">
+                  {selectedSlotTime.split(' – ')[0]} · {selectedDate.split(' ')[0]} {selectedDate.split(' ')[1]}
+                </strong>
+              </div>
+
+              {/* Step 3 Allocated Bay */}
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Allocated Bay</span>
-                <strong className="text-emerald-700 font-bold">Express Bay 1</strong>
+                <strong className="text-emerald-700 font-bold">{currentVehicleConfig.allocatedBay}</strong>
+              </div>
+
+              {/* Step 4 Convenience Fee */}
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Convenience Fee</span>
+                <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded text-[10px]">
+                  ₹0 (FREE)
+                </span>
+              </div>
+
+              {/* Total Payable */}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-slate-900 font-bold text-sm">Total Payable</span>
+                <strong className="text-xl font-black text-slate-900 font-mono-nums">
+                  ₹{fuelAmount.toLocaleString('en-IN')}
+                </strong>
               </div>
             </div>
 
-            {/* Guarantee Tag */}
+            {/* Zero Queue Guarantee */}
             <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 text-xs text-blue-900 flex items-center gap-2">
               <Check className="w-4 h-4 text-blue-600 shrink-0" />
               <span>Zero-queue express lane entry upon presentation of boarding pass QR code.</span>
             </div>
 
-            {/* Desktop CTA Button */}
+            {/* Desktop Proceed to Step 4 CTA Button */}
             <Button
               size="lg"
-              disabled={!isPriceAvailable}
+              disabled={!isPriceAvailable || fuelAmount <= 0}
               className="w-full font-bold shadow-sm"
-              onClick={() =>
-                onProceedToBooking({
-                  pump,
-                  selectedDate,
-                  selectedSlot: selectedSlotTime,
-                  selectedFuel,
-                })
-              }
+              onClick={handleProceed}
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              {isPriceAvailable ? 'Proceed to Fast Checkout' : 'Price Unavailable'}
+              Proceed to Step 4: Payment (₹{fuelAmount.toLocaleString('en-IN')})
             </Button>
           </div>
         </div>
@@ -534,26 +982,23 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
       <div className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-4 z-40 shadow-lg">
         <div className="max-w-md mx-auto flex items-center justify-between gap-4">
           <div>
-            <span className="text-[10px] uppercase font-semibold text-slate-500 block">Selected Slot</span>
-            <div className="text-sm font-bold text-slate-900 font-mono-nums">{selectedSlotTime}</div>
-            <div className="text-xs text-slate-600 capitalize">
-              {selectedDate} · {selectedFuel}
+            <span className="text-[10px] uppercase font-semibold text-slate-500 block">
+              Step 4: Total Payable
+            </span>
+            <div className="text-base font-black text-slate-900 font-mono-nums">
+              ₹{fuelAmount.toLocaleString('en-IN')}
+            </div>
+            <div className="text-[11px] text-slate-600">
+              ≈ {calculatedLitres} L · {currentVehicleConfig.title}
             </div>
           </div>
 
           <Button
             size="md"
-            disabled={!isPriceAvailable}
-            onClick={() =>
-              onProceedToBooking({
-                pump,
-                selectedDate,
-                selectedSlot: selectedSlotTime,
-                selectedFuel,
-              })
-            }
+            disabled={!isPriceAvailable || fuelAmount <= 0}
+            onClick={handleProceed}
           >
-            {isPriceAvailable ? 'Checkout' : 'Price Unavailable'}
+            Step 4: Pay ₹{fuelAmount.toLocaleString('en-IN')}
           </Button>
         </div>
       </div>

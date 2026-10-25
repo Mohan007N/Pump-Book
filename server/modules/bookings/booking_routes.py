@@ -17,6 +17,8 @@ class CreateBookingRequest(BaseModel):
     customerName: Optional[str] = None
     customerPhone: Optional[str] = None
     vehicleNumber: Optional[str] = None
+    vehicleType: Optional[str] = "four_wheeler"
+    slotBay: Optional[str] = "Bay 1"
     paymentMethod: Optional[str] = "UPI"
 
 

@@ -2,6 +2,8 @@ export type UserRole = 'customer' | 'attendant' | 'owner' | 'admin';
 
 export type FuelType = 'petrol' | 'diesel' | 'premium' | 'cng';
 
+export type VehicleCategory = 'two_wheeler' | 'four_wheeler' | 'auto_gas' | 'lorry_heavy';
+
 export type FuelPriceSource = 'OMC_API' | 'THIRD_PARTY_API' | 'PUMP_VERIFIED' | 'ADMIN_VERIFIED' | 'AREA_INDICATIVE';
 
 export interface FuelPriceItem {
@@ -137,6 +139,8 @@ export interface Booking {
   qrPayload: string;
   createdAt: string;
   slotBay?: string;
+  vehicleType?: VehicleCategory;
+  vehicleNickname?: string;
   actualAmount?: number;
   actualLitres?: number;
   refundAmount?: number;

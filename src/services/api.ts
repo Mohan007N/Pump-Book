@@ -1,4 +1,4 @@
-import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus } from '../types';
+import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus, VehicleCategory } from '../types';
 
 const API_BASE = '/api';
 
@@ -219,6 +219,8 @@ export const api = {
     customerName?: string;
     customerPhone?: string;
     vehicleNumber?: string;
+    vehicleType?: VehicleCategory;
+    slotBay?: string;
     paymentMethod?: 'UPI' | 'CARD' | 'WALLET' | 'RAZORPAY';
   }): Promise<Booking> {
     const res = await authFetch(`${API_BASE}/bookings`, {

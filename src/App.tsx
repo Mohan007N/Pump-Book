@@ -1,5 +1,5 @@
 import React from 'react';
-import { UserRole, PumpStation, Booking, FuelType } from './types';
+import { UserRole, PumpStation, Booking, FuelType, VehicleCategory } from './types';
 import { storageService } from './services/storage';
 
 // Common Components
@@ -57,6 +57,10 @@ export const App: React.FC = () => {
     selectedDate: string;
     selectedSlot: string;
     selectedFuel: FuelType;
+    vehicleType?: VehicleCategory;
+    fuelAmount?: number;
+    fuelLitres?: number;
+    allocatedBay?: string;
   } | null>(null);
   const [lastCreatedBooking, setLastCreatedBooking] = React.useState<Booking | null>(null);
   const [viewBookingId, setViewBookingId] = React.useState<string>('FS-20260913-4821');
@@ -200,6 +204,10 @@ export const App: React.FC = () => {
                 initialDate={bookingSlotParams.selectedDate}
                 initialSlot={bookingSlotParams.selectedSlot}
                 initialFuel={bookingSlotParams.selectedFuel}
+                initialVehicleType={bookingSlotParams.vehicleType}
+                initialAmount={bookingSlotParams.fuelAmount}
+                initialLitres={bookingSlotParams.fuelLitres}
+                initialBay={bookingSlotParams.allocatedBay}
                 onBack={() => setCurrentRoute(`/customer/pumps/${bookingSlotParams.pump.id}`)}
                 onBookingSuccess={(booking) => {
                   setLastCreatedBooking(booking);

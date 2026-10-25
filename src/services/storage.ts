@@ -1,4 +1,4 @@
-import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus } from '../types';
+import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus, VehicleCategory } from '../types';
 import { INITIAL_PUMPS, INITIAL_BOOKINGS, INITIAL_STAFF, INITIAL_NOTIFICATIONS, INITIAL_SETTLEMENTS } from './mockData';
 import { api } from './api';
 
@@ -229,6 +229,8 @@ export const storageService = {
     customerName?: string;
     customerPhone?: string;
     vehicleNumber?: string;
+    vehicleType?: VehicleCategory;
+    slotBay?: string;
     paymentMethod: 'UPI' | 'CARD' | 'WALLET';
   }): Booking {
     const bookings = this.getBookings();
@@ -260,6 +262,8 @@ export const storageService = {
       customerName: params.customerName || 'Mohan K.',
       customerPhone: params.customerPhone || '+91 98765 43210',
       vehicleNumber: params.vehicleNumber || 'TN 09 BX 4589',
+      vehicleType: params.vehicleType || 'four_wheeler',
+      slotBay: params.slotBay || 'Bay 1',
       date: params.date,
       timeSlot: params.timeSlot,
       fuelType: params.fuelType,

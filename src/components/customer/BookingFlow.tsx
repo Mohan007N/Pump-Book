@@ -9,22 +9,26 @@ import {
   QrCode,
   Wallet,
   Lock,
-  MapPin,
   Building2,
   Smartphone,
 } from 'lucide-react';
-import { PumpStation, FuelType, Booking, FuelPriceItem } from '../../types';
+import { PumpStation, FuelType, Booking, FuelPriceItem, VehicleCategory } from '../../types';
 import { Button } from '../common/Button';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 import confetti from 'canvas-confetti';
+import { VEHICLE_CONFIGS } from '../../constants/vehicleConfigs';
 
 interface BookingFlowProps {
   pump: PumpStation;
   initialDate: string;
   initialSlot: string;
   initialFuel: FuelType;
+  initialVehicleType?: VehicleCategory;
+  initialAmount?: number;
+  initialLitres?: number;
+  initialBay?: string;
   onBack: () => void;
   onBookingSuccess: (booking: Booking) => void;
 }
@@ -37,21 +41,28 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   initialDate,
   initialSlot,
   initialFuel,
+  initialVehicleType = 'four_wheeler',
+  initialAmount = 1000,
+  initialLitres: _initialLitres,
+  initialBay,
   onBack,
   onBookingSuccess,
 }) => {
+  const vehicleConfig = VEHICLE_CONFIGS[initialVehicleType] || VEHICLE_CONFIGS.four_wheeler;
+
   // ─── Fuel & Value State ─────────────────────────────────────────
+  const [selectedVehicleType] = useState<VehicleCategory>(initialVehicleType);
   const [selectedFuel, setSelectedFuel] = useState<FuelType>(initialFuel);
-  const [estimatedAmount, setEstimatedAmount] = useState<number>(1000);
-  const [customAmountStr, setCustomAmountStr] = useState<string>('1000');
+  const [estimatedAmount, setEstimatedAmount] = useState<number>(initialAmount);
+  const [customAmountStr, setCustomAmountStr] = useState<string>(initialAmount.toString());
   const [stationPrices, setStationPrices] = useState<FuelPriceItem[]>([]);
   const [loadingPrices, setLoadingPrices] = useState(true);
 
   // ─── Customer & Vehicle State ───────────────────────────────────
   const [customerName, setCustomerName] = useState('Mohan K.');
   const [customerPhone, setCustomerPhone] = useState('+91 98765 43210');
-  const [vehicleNumber, setVehicleNumber] = useState('TN 09 BX 4589');
-  const [vehicleNickname, setVehicleNickname] = useState('Hyundai Creta SX');
+  const [vehicleNumber, setVehicleNumber] = useState(vehicleConfig.sampleNumber);
+  const [vehicleNickname, setVehicleNickname] = useState(vehicleConfig.sampleModel);
 
   // ─── Payment Architecture State ─────────────────────────────────
   const [paymentTab, setPaymentTab] = useState<PaymentTab>('upi');
@@ -197,6 +208,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           customerName,
           customerPhone,
           vehicleNumber,
+          vehicleType: selectedVehicleType,
+          slotBay: initialBay || vehicleConfig.allocatedBay,
           paymentMethod: paymentTab === 'card' ? 'CARD' : paymentTab === 'wallet' ? 'WALLET' : 'UPI',
         });
       } catch {
@@ -209,6 +222,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           customerName,
           customerPhone,
           vehicleNumber,
+          vehicleType: selectedVehicleType,
+          slotBay: initialBay || vehicleConfig.allocatedBay,
           paymentMethod: paymentTab.toUpperCase() as any,
         });
       }
@@ -292,13 +307,13 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           <div className="h-5 w-px bg-slate-200 hidden sm:block" />
           <div>
             <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <span>Forecourt Express Checkout</span>
+              <span>Step 4: Forecourt Express Checkout</span>
               <span className="text-[10px] font-bold uppercase tracking-wider bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md border border-blue-200">
-                Express Bay #1
+                {initialBay || vehicleConfig.bayShort}
               </span>
             </h1>
             <p className="text-xs text-slate-500 mt-0.5 hidden sm:block">
-              {pump.name} · {initialDate} · {initialSlot}
+              {pump.name} · {initialDate} · {initialSlot} · {vehicleConfig.title}
             </p>
           </div>
         </div>
@@ -306,6 +321,51 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
         <div className="flex items-center gap-2 self-start sm:self-auto bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">
           <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           <span>256-Bit SSL Encrypted Escrow</span>
+        </div>
+      </div>
+
+      {/* ─── 4-Step Process Progress Bar ─── */}
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3.5 sm:p-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+            <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+              ✓
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Step 1 Done</span>
+              <span className="text-xs font-bold text-slate-700 truncate block">{vehicleConfig.title}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+            <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+              ✓
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Step 2 Done</span>
+              <span className="text-xs font-bold text-slate-700 truncate block">₹{estimatedAmount} (≈{estimatedLitres}L)</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+            <span className="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+              ✓
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Step 3 Done</span>
+              <span className="text-xs font-bold text-slate-700 truncate block">{initialSlot.split(' – ')[0]}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 p-2 rounded-xl bg-blue-50/90 border border-blue-600/80 shadow-2xs">
+            <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0 animate-pulse">
+              4
+            </span>
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 block">Step 4 Active</span>
+              <span className="text-xs font-black text-blue-900 truncate block">Payment (₹{totalAmount})</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -338,8 +398,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">Station & Bay</span>
                   <strong className="text-slate-900 font-bold text-sm block mt-1 truncate">{pump.name}</strong>
-                  <span className="text-slate-500 mt-0.5 block flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" /> {pump.area}
+                  <span className="text-blue-700 font-bold mt-0.5 block flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-blue-600" />
+                    {initialBay || vehicleConfig.allocatedBay}
                   </span>
                 </div>
 
@@ -406,7 +467,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
 
               {/* Quick Amount Chips */}
               <div className="grid grid-cols-5 gap-2">
-                {[500, 1000, 1500, 2000, 2500].map((amt) => (
+                {vehicleConfig.presetAmounts.map((amt) => (
                   <button
                     key={amt}
                     type="button"
@@ -864,6 +925,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
 
             {/* Line Items */}
             <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Vehicle Type</span>
+                <strong className="text-slate-900 font-bold">{vehicleConfig.title}</strong>
+              </div>
+
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <span className="text-slate-500">Allocated Bay</span>
+                <strong className="text-emerald-700 font-bold">{initialBay || vehicleConfig.allocatedBay}</strong>
+              </div>
+
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Arrival Slot</span>
                 <strong className="text-slate-900 font-bold font-mono-nums">{initialSlot}</strong>
