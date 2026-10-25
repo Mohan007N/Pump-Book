@@ -291,6 +291,7 @@ export const storageService = {
       title: `Booking Confirmed: ${id}`,
       message: `Your slot at ${params.pump.name} for ${params.timeSlot} is reserved.`,
       type: 'booking',
+      bookingId: id,
     });
 
     notifyListeners();
@@ -378,6 +379,7 @@ export const storageService = {
       title: `Fueling Completed (${b.id})`,
       message: `Dispensed ₹${actualAmount} (${actualLitres}L). ${refund > 0 ? `₹${refund} refund processed.` : 'Thank you!'}`,
       type: 'payment',
+      bookingId: b.id,
     });
 
     notifyListeners();
@@ -403,6 +405,7 @@ export const storageService = {
         title: `Booking Cancelled: ${id}`,
         message: `Your booking was cancelled. Full refund of ₹${bookings[idx].totalPaid} initiated.`,
         type: 'alert',
+        bookingId: id,
       });
       notifyListeners();
 

@@ -256,7 +256,12 @@ export const App: React.FC = () => {
             )}
 
             {currentRoute === '/customer/notifications' && (
-              <NotificationsScreen />
+              <NotificationsScreen
+                onNavigateBooking={(bookingId) => {
+                  setViewBookingId(bookingId);
+                  setCurrentRoute(`/customer/bookings/${bookingId}`);
+                }}
+              />
             )}
 
             {/* Customer Mobile Bottom Navigation */}

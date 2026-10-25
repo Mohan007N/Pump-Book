@@ -9,19 +9,14 @@ import {
   Navigation,
   Search,
   ChevronRight,
-  ExternalLink,
   X,
   Route,
   Play,
   Square,
-  Zap,
   Maximize2,
   Minimize2,
-  Layers,
-  Fuel,
-  Clock,
-  Car,
   Activity,
+  Filter,
 } from 'lucide-react';
 import { PumpStation, FuelType, FuelPriceItem } from '../../types';
 import { api } from '../../services/api';
@@ -134,6 +129,12 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
 
   // Active Station & Filtering State
   const [activePumpId, setActivePumpId] = useState<string>(selectedPumpId || pumps[0]?.id || '');
+  const [prevSelectedPumpId, setPrevSelectedPumpId] = useState(selectedPumpId);
+  if (selectedPumpId && selectedPumpId !== prevSelectedPumpId) {
+    setPrevSelectedPumpId(selectedPumpId);
+    setActivePumpId(selectedPumpId);
+  }
+
   const [searchQuery, setSearchQuery] = useState('');
   const [fuelFilter, setFuelFilter] = useState<FuelType | 'all'>('all');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
@@ -147,6 +148,21 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const [showTraffic, setShowTraffic] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const activeLayerRef = useRef(activeLayer);
+  const showTrafficRef = useRef(showTraffic);
+  const initialCenterRef = useRef({
+    latitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.latitude || DEFAULT_COORDS.latitude) : DEFAULT_COORDS.latitude,
+    longitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.longitude || DEFAULT_COORDS.longitude) : DEFAULT_COORDS.longitude,
+  });
+
+  useEffect(() => {
+    activeLayerRef.current = activeLayer;
+  }, [activeLayer]);
+
+  useEffect(() => {
+    showTrafficRef.current = showTraffic;
+  }, [showTraffic]);
 
   // Real-Time GPS & Navigation State
   const [userCoords, setUserCoords] = useState<Coordinates>(DEFAULT_COORDS);
@@ -218,26 +234,22 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     };
   }, [selectedPump?.id]);
 
-  // Sync selectedPumpId prop changes
-  useEffect(() => {
-    if (selectedPumpId && selectedPumpId !== activePumpId) {
-      setActivePumpId(selectedPumpId);
-    }
-  }, [selectedPumpId]);
-
   // Check if Google Maps is loaded asynchronously
   useEffect(() => {
     if (typeof google !== 'undefined' && google.maps && engine !== 'google') {
-      setEngine('google');
+      const timer = setTimeout(() => setEngine('google'), 0);
+      return () => clearTimeout(timer);
     }
-  }, []);
+  }, [engine]);
 
   // ─── Initialize Map (Google Maps or Leaflet) ──────────────────
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const initialLat = selectedPump?.latitude || DEFAULT_COORDS.latitude;
-    const initialLng = selectedPump?.longitude || DEFAULT_COORDS.longitude;
+    const initialLat = initialCenterRef.current.latitude;
+    const initialLng = initialCenterRef.current.longitude;
+    const currentLayer = activeLayerRef.current;
+    const isTraffic = showTrafficRef.current;
 
     if (engine === 'google' && typeof google !== 'undefined' && google.maps) {
       try {
@@ -250,7 +262,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         const mapOptions = {
           center: { lat: initialLat, lng: initialLng },
           zoom: 13,
-          mapTypeId: activeLayer === 'satellite' ? google.maps.MapTypeId.HYBRID : google.maps.MapTypeId.ROADMAP,
+          mapTypeId: currentLayer === 'satellite' ? google.maps.MapTypeId.HYBRID : google.maps.MapTypeId.ROADMAP,
           disableDefaultUI: false,
           zoomControl: true,
           mapTypeControl: false,
@@ -277,7 +289,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
 
         // Traffic Layer
         googleTrafficLayerRef.current = new google.maps.TrafficLayer();
-        if (showTraffic) {
+        if (isTraffic) {
           googleTrafficLayerRef.current.setMap(gMap);
         }
 
@@ -287,7 +299,8 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         };
       } catch (e) {
         console.warn('Google Maps initialization failed, switching to resilient Leaflet engine', e);
-        setEngine('leaflet');
+        const timer = setTimeout(() => setEngine('leaflet'), 0);
+        return () => clearTimeout(timer);
       }
     }
 
@@ -300,9 +313,9 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         attributionControl: false,
       });
 
-      const baseLayer = L.tileLayer(TILE_LAYERS[activeLayer].url, {
-        maxZoom: TILE_LAYERS[activeLayer].maxZoom,
-        subdomains: TILE_LAYERS[activeLayer].subdomains || 'abc',
+      const baseLayer = L.tileLayer(TILE_LAYERS[currentLayer].url, {
+        maxZoom: TILE_LAYERS[currentLayer].maxZoom,
+        subdomains: TILE_LAYERS[currentLayer].subdomains || 'abc',
       }).addTo(map);
 
       baseTileLayerRef.current = baseLayer;
@@ -917,6 +930,16 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             ))}
           </div>
 
+          {/* Toggle Sidebar Desktop */}
+          <button
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            className="hidden lg:flex px-2.5 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md text-slate-700 hover:text-slate-900 border border-slate-200/90 shadow-md items-center gap-1 text-[11px] font-bold cursor-pointer transition-all shrink-0"
+            title={sidebarOpen ? 'Hide forecourt list' : 'Show forecourt list'}
+          >
+            <Filter className="w-3.5 h-3.5" />
+            <span>{sidebarOpen ? 'Hide List' : 'List'}</span>
+          </button>
+
           {/* Fullscreen Expand Button */}
           <button
             onClick={() => setIsFullscreen(!isFullscreen)}
@@ -927,28 +950,76 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
           </button>
         </div>
 
-        {/* Row 2: Hub Quick Centroid Jump Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-4xl pointer-events-auto no-scrollbar">
-          <span className="text-[10px] font-black uppercase text-slate-500 bg-white/90 backdrop-blur-md px-2 py-1 rounded-lg border border-slate-200/90 shrink-0">
-            Hubs:
-          </span>
-          {Object.keys(CHENNAI_HUBS).map((hubName) => {
-            const shortName = hubName.replace(', Chennai', '');
-            const isCurrent = selectedHub === hubName;
-            return (
-              <button
-                key={hubName}
-                onClick={() => handleSelectHub(hubName)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
-                  isCurrent
-                    ? 'bg-blue-600 text-white border-blue-700'
-                    : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200/90 hover:bg-slate-100'
-                }`}
-              >
-                {shortName}
-              </button>
-            );
-          })}
+        {/* Row 2: Hub Centroid Jump Pills & Brand/Fuel Filters */}
+        <div className="flex flex-col gap-1.5 max-w-4xl pointer-events-auto">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            <span className="text-[10px] font-black uppercase text-slate-500 bg-white/90 backdrop-blur-md px-2 py-1 rounded-lg border border-slate-200/90 shrink-0">
+              Hubs:
+            </span>
+            {Object.keys(CHENNAI_HUBS).map((hubName) => {
+              const shortName = hubName.replace(', Chennai', '');
+              const isCurrent = selectedHub === hubName;
+              return (
+                <button
+                  key={hubName}
+                  onClick={() => handleSelectHub(hubName)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap shadow-xs border transition-all cursor-pointer active:scale-95 ${
+                    isCurrent
+                      ? 'bg-blue-600 text-white border-blue-700'
+                      : 'bg-white/95 backdrop-blur-md text-slate-700 border-slate-200/90 hover:bg-slate-100'
+                  }`}
+                >
+                  {shortName}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Brand & Fuel Filters Bar */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
+            <div className="flex items-center gap-1 bg-white/95 backdrop-blur-md p-1 rounded-2xl border border-slate-200/90 shadow-xs shrink-0">
+              {['ALL', 'HP', 'IndianOil', 'Bharat Petroleum', 'Shell'].map((brand) => (
+                <button
+                  key={brand}
+                  onClick={() => setBrandFilter(brand)}
+                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    brandFilter === brand
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {brand === 'ALL' ? 'All Brands' : brand === 'IndianOil' ? 'IOCL' : brand === 'Bharat Petroleum' ? 'BPCL' : brand}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 bg-white/95 backdrop-blur-md p-1 rounded-2xl border border-slate-200/90 shadow-xs shrink-0">
+              {(['all', 'petrol', 'diesel', 'premium'] as (FuelType | 'all')[]).map((f) => (
+                <button
+                  key={f}
+                  onClick={() => setFuelFilter(f)}
+                  className={`px-2 py-0.5 rounded-xl text-[10px] font-bold capitalize transition-all cursor-pointer whitespace-nowrap ${
+                    fuelFilter === f
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {f === 'all' ? 'All Fuels' : f}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => setOnlyOpen(!onlyOpen)}
+              className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border transition-all cursor-pointer whitespace-nowrap shadow-xs shrink-0 ${
+                onlyOpen
+                  ? 'bg-emerald-600 text-white border-emerald-700'
+                  : 'bg-white/95 text-slate-700 border-slate-200/90 hover:bg-slate-100'
+              }`}
+            >
+              {onlyOpen ? '✓ Open Now Only' : 'All Hours'}
+            </button>
+          </div>
         </div>
 
         {/* Location error notice if any */}
@@ -972,10 +1043,19 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
                   {filteredPumps.length} Pumps Near {locationName.replace(', Chennai', '')}
                 </h4>
               </div>
-              <span className="text-[11px] font-mono-nums font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span>{engine === 'google' ? 'Google Maps' : 'Live Map'}</span>
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-mono-nums font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-100 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span>{engine === 'google' ? 'Google Maps' : 'Live Map'}</span>
+                </span>
+                <button
+                  onClick={() => setSidebarOpen(false)}
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  title="Close forecourt rail"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Scrollable Pump Items */}

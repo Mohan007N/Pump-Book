@@ -31,10 +31,11 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [onlyOpen, setOnlyOpen] = React.useState(false);
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
 
-  // Ensure viewMode syncs when navigating between /customer/pumps and /customer/map
-  React.useEffect(() => {
+  const [prevInitialViewMode, setPrevInitialViewMode] = React.useState(initialViewMode);
+  if (prevInitialViewMode !== initialViewMode) {
+    setPrevInitialViewMode(initialViewMode);
     setViewMode(initialViewMode);
-  }, [initialViewMode]);
+  }
 
   React.useEffect(() => {
     let isMounted = true;

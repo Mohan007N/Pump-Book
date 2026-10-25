@@ -9,24 +9,15 @@ import {
   QrCode,
   Wallet,
   Lock,
-  Fuel,
-  Car,
-  Clock,
   MapPin,
   Building2,
   Smartphone,
-  ChevronRight,
-  ShieldAlert,
-  HelpCircle,
-  RefreshCw,
-  ExternalLink,
 } from 'lucide-react';
 import { PumpStation, FuelType, Booking, FuelPriceItem } from '../../types';
 import { Button } from '../common/Button';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
-import { formatPriceSource } from '../../utils/fuelPriceHelpers';
 import confetti from 'canvas-confetti';
 
 interface BookingFlowProps {
@@ -86,9 +77,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authStep, setAuthStep] = useState<'waiting' | 'verifying' | 'success' | 'failed'>('waiting');
   const [authOtp, setAuthOtp] = useState('481920');
-  const [countdown, setCountdown] = useState(180);
+  const [countdown, setCountdown] = useState(165);
+  const [orderRefId, setOrderRefId] = useState('ORD-582910');
   const [activeBooking, setActiveBooking] = useState<Booking | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+
+  useEffect(() => {
+    if (!isAuthModalOpen) return;
+    const interval = setInterval(() => {
+      setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isAuthModalOpen]);
 
   // ─── Fetch Prices ───────────────────────────────────────────────
   useEffect(() => {
@@ -181,7 +181,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const handleInitiatePayment = async () => {
     setErrorMessage('');
     setAuthStep('waiting');
-    setCountdown(180);
+    setCountdown(165);
+    setOrderRefId(`ORD-${Math.floor(100000 + Math.random() * 900000)}`);
 
     try {
       // 1. Create booking on backend
@@ -634,6 +635,26 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                       <Check className="w-3 h-3 text-emerald-600" /> VPA Verified: Mohan Krishnan
                     </span>
                   )}
+
+                  <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => setShowQrCode(!showQrCode)}
+                      className="text-xs font-bold text-blue-700 hover:text-blue-900 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <QrCode className="w-4 h-4" />
+                      <span>{showQrCode ? 'Hide Forecourt QR' : 'Show Forecourt QR Pass'}</span>
+                    </button>
+                  </div>
+
+                  {showQrCode && (
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 text-center space-y-2">
+                      <div className="w-28 h-28 mx-auto bg-slate-50 p-2 rounded-xl border border-slate-300 flex items-center justify-center shadow-xs">
+                        <QrCode className="w-20 h-20 text-slate-800" />
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium">Scan with any UPI app to pre-authorize ₹{totalAmount}</p>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -674,7 +695,59 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                     <span className="text-xs font-mono-nums font-bold text-slate-700 block mt-1.5">•••• •••• •••• 9102</span>
                     <span className="text-[10px] text-slate-400 block mt-0.5">Expires 11/29</span>
                   </div>
+
+                  <div
+                    onClick={() => setSelectedCardId('new')}
+                    className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                      selectedCardId === 'new'
+                        ? 'bg-blue-50/70 border-blue-600 ring-2 ring-blue-500/20'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-slate-900">+ Add New Card</span>
+                      <CreditCard className="w-4 h-4 text-slate-400" />
+                    </div>
+                    <span className="text-[11px] text-slate-400 block mt-1.5">Debit or Credit Card</span>
+                  </div>
                 </div>
+
+                {selectedCardId === 'new' && (
+                  <div className="space-y-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-1">Card Number</label>
+                      <input
+                        type="text"
+                        value={cardNumber}
+                        onChange={(e) => setCardNumber(e.target.value)}
+                        placeholder="•••• •••• •••• ••••"
+                        className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono-nums font-bold text-slate-900"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 block mb-1">Expiry</label>
+                        <input
+                          type="text"
+                          value={cardExpiry}
+                          onChange={(e) => setCardExpiry(e.target.value)}
+                          placeholder="MM/YY"
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono-nums font-bold text-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-bold text-slate-700 block mb-1">Cardholder Name</label>
+                        <input
+                          type="text"
+                          value={cardName}
+                          onChange={(e) => setCardName(e.target.value)}
+                          placeholder="NAME ON CARD"
+                          className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-900"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* CVV Input for selected card */}
                 <div className="flex items-center gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200">
@@ -817,7 +890,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
 
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Assigned Vehicle</span>
-                <strong className="text-slate-900 font-mono-nums font-black">{vehicleNumber}</strong>
+                <strong className="text-slate-900 font-mono-nums font-black">
+                  {vehicleNumber} {vehicleNickname ? `(${vehicleNickname})` : ''}
+                </strong>
               </div>
             </div>
 
@@ -898,8 +973,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                   )}
 
                   <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-center justify-between font-mono-nums">
-                    <span>Order ID: ORD-{Date.now().toString().slice(-6)}</span>
-                    <span className="text-amber-700 font-bold">Expires in 02:45</span>
+                    <span>Order ID: {orderRefId}</span>
+                    <span className="text-amber-700 font-bold">
+                      Expires in {Math.floor(countdown / 60).toString().padStart(2, '0')}:{(countdown % 60).toString().padStart(2, '0')}
+                    </span>
                   </div>
 
                   {/* Simulate Approval Button */}
