@@ -1,6 +1,7 @@
 import React from 'react';
 import { UserRole, PumpStation, Booking, FuelType, VehicleCategory } from './types';
 import { storageService } from './services/storage';
+import { Coordinates, DEFAULT_COORDS, fetchLiveLocation } from './services/geolocation';
 
 // Common Components
 import { TopBar } from './components/common/TopBar';
@@ -43,7 +44,22 @@ export const App: React.FC = () => {
 
   // Location state
   const [currentLocation, setCurrentLocation] = React.useState('Anna Nagar, Chennai');
+  const [userCoords, setUserCoords] = React.useState<Coordinates>(DEFAULT_COORDS);
   const [isLocationModalOpen, setIsLocationModalOpen] = React.useState(false);
+
+  // Auto-detect user live location on startup
+  React.useEffect(() => {
+    fetchLiveLocation()
+      .then((res) => {
+        setUserCoords(res.coords);
+        if (res.areaName) {
+          setCurrentLocation(res.areaName);
+        }
+      })
+      .catch((err) => {
+        console.log('GPS initialization note (using default):', err.message);
+      });
+  }, []);
 
   // Modals
   const [isRegisterModalOpen, setIsRegisterModalOpen] = React.useState(false);
@@ -170,6 +186,7 @@ export const App: React.FC = () => {
                   setCurrentRoute(`/customer/pumps/${id}`);
                 }}
                 currentLocation={currentLocation}
+                userCoords={userCoords}
                 onChangeLocation={() => setIsLocationModalOpen(true)}
               />
             )}
@@ -180,6 +197,11 @@ export const App: React.FC = () => {
                 onBack={() => setCurrentRoute('/customer/home')}
                 initialViewMode={currentRoute === '/customer/map' ? 'radar' : 'list'}
                 currentLocation={currentLocation}
+                userCoords={userCoords}
+                onLocationChange={(loc, coords) => {
+                  setCurrentLocation(loc);
+                  if (coords) setUserCoords(coords);
+                }}
                 onSelectPump={(id) => {
                   setSelectedPumpId(id);
                   setCurrentRoute(`/customer/pumps/${id}`);
@@ -328,7 +350,10 @@ export const App: React.FC = () => {
         isOpen={isLocationModalOpen}
         onClose={() => setIsLocationModalOpen(false)}
         currentLocation={currentLocation}
-        onSelectLocation={(loc) => setCurrentLocation(loc)}
+        onSelectLocation={(loc, coords) => {
+          setCurrentLocation(loc);
+          if (coords) setUserCoords(coords);
+        }}
       />
 
       <PumpRegistrationModal

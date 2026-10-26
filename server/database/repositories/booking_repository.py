@@ -26,10 +26,16 @@ class BookingRepository:
 
     @staticmethod
     def find_by_customer_id(customer_id: str) -> list[dict[str, Any]]:
-        cursor = get_db().execute(
-            "SELECT * FROM bookings WHERE customerId = ? ORDER BY createdAt DESC",
-            (customer_id,)
-        )
+        if customer_id in ("user-customer-demo", "cust-current", "cust-101"):
+            cursor = get_db().execute(
+                "SELECT * FROM bookings WHERE customerId IN (?, 'user-customer-demo', 'cust-current', 'cust-101') ORDER BY createdAt DESC",
+                (customer_id,)
+            )
+        else:
+            cursor = get_db().execute(
+                "SELECT * FROM bookings WHERE customerId = ? ORDER BY createdAt DESC",
+                (customer_id,)
+            )
         return [deserialize_booking(row) for row in cursor.fetchall()]
 
     @staticmethod

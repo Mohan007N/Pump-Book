@@ -25,11 +25,13 @@ import { api } from '../../services/api';
 import { useTranslation } from '../../services/i18n';
 import { Button } from '../common/Button';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
+import { calculateDistance, Coordinates, DEFAULT_COORDS } from '../../services/geolocation';
 
 interface HomeScreenProps {
   onNavigate: (route: string) => void;
   onSelectPump: (pumpId: string) => void;
   currentLocation: string;
+  userCoords?: Coordinates;
   onChangeLocation: () => void;
 }
 
@@ -37,11 +39,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigate,
   onSelectPump,
   currentLocation,
+  userCoords,
   onChangeLocation,
 }) => {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<'all' | 'open' | 'petrol' | 'diesel' | 'premium' | 'ev'>('all');
+  const [selectedFilter, setSelectedFilter] = useState<'all' | 'within5km' | 'open' | 'petrol' | 'diesel' | 'premium' | 'ev'>('all');
   const [pumps, setPumps] = useState<PumpStation[]>([]);
   const [activeBooking, setActiveBooking] = useState<Booking | null>(null);
   const [storedUser, setStoredUser] = useState<{ name?: string } | null>(null);
@@ -52,17 +55,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [stationPrices, setStationPrices] = useState<Record<string, FuelPriceItem[]>>({});
   const [isLoadingPrices, setIsLoadingPrices] = useState(false);
 
+  const activeCoords = userCoords || DEFAULT_COORDS;
+
   useEffect(() => {
     let isMounted = true;
     const updateData = async () => {
+      // 1. Fetch pumps from storage & backend
       const allPumps = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
       setPumps(allPumps);
-      const bookings = storageService.getBookings();
-      const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING');
-      setActiveBooking(upcoming || null);
+
+      // 2. Fetch real database bookings from backend API
+      try {
+        const realBookings = await api.getBookings();
+        if (isMounted && Array.isArray(realBookings) && realBookings.length > 0) {
+          const upcoming = realBookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING');
+          setActiveBooking(upcoming || null);
+        } else {
+          const bookings = storageService.getBookings();
+          const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING');
+          setActiveBooking(upcoming || null);
+        }
+      } catch {
+        const bookings = storageService.getBookings();
+        const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING');
+        setActiveBooking(upcoming || null);
+      }
+
       setStoredUser(api.getStoredUser());
 
-      // Fetch verified nearby pump prices from backend API
+      // 3. Fetch verified nearby pump prices from backend API
       try {
         const nearbyData = await api.getNearbyPumpsWithPrices();
         if (isMounted && Array.isArray(nearbyData)) {
@@ -122,13 +143,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     return t('goodEvening');
   };
 
-  const filteredPumps = pumps.filter(p => {
+  const pumpsWithDistance = React.useMemo(() => {
+    return pumps.map((p) => {
+      if (p.latitude && p.longitude && activeCoords) {
+        const dist = calculateDistance(activeCoords.latitude, activeCoords.longitude, p.latitude, p.longitude);
+        return { ...p, distanceKm: dist };
+      }
+      return p;
+    }).sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [pumps, activeCoords]);
+
+  const stationsWithin5km = React.useMemo(() => {
+    return pumpsWithDistance.filter(p => p.distanceKm <= 5.0);
+  }, [pumpsWithDistance]);
+
+  const filteredPumps = pumpsWithDistance.filter(p => {
     const matchesSearch =
       p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.area.toLowerCase().includes(searchQuery.toLowerCase()) ||
       p.brand.toLowerCase().includes(searchQuery.toLowerCase());
     
     if (!matchesSearch) return false;
+    if (selectedFilter === 'within5km') return p.distanceKm <= 5.0;
     if (selectedFilter === 'open') return p.isOpen;
     if (selectedFilter === 'petrol') return p.fuels.includes('petrol');
     if (selectedFilter === 'diesel') return p.fuels.includes('diesel');
@@ -485,7 +521,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* Interactive Quick Filter Chips */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
           {[
-            { id: 'all', label: 'All Stations' },
+            { id: 'all', label: 'All Forecourts' },
+            { id: 'within5km', label: `📍 Near Me (≤ 5 km) · ${stationsWithin5km.length}` },
             { id: 'open', label: `⚡ ${t('open24Hours')}` },
             { id: 'petrol', label: t('petrol') },
             { id: 'diesel', label: t('diesel') },
@@ -495,19 +532,50 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               key={filter.id}
               onClick={() => setSelectedFilter(filter.id as any)}
-              className={`px-3 py-1.5 rounded-lg font-semibold border transition-all cursor-pointer whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-lg font-semibold border transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 selectedFilter === filter.id
                   ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                  : filter.id === 'within5km'
+                  ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 font-bold'
                   : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
               }`}
             >
-              {filter.label}
+              {filter.id === 'within5km' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              )}
+              <span>{filter.label}</span>
             </button>
           ))}
           <span className="text-slate-400 font-mono-nums text-[11px] ml-auto shrink-0 pl-2">
             Showing {filteredPumps.length} stations
           </span>
         </div>
+
+        {/* 5km Radius Live Location Info Notice */}
+        {selectedFilter === 'within5km' && stationsWithin5km.length === 0 && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                No partner pumps found within <strong>5 km</strong> of your current position (<em>{currentLocation}</em>). Nearest station is <strong>{pumpsWithDistance[0]?.name}</strong> ({pumpsWithDistance[0]?.distanceKm} km away).
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setSelectedFilter('all')}
+                className="px-3 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold hover:bg-amber-100 cursor-pointer text-[11px]"
+              >
+                View All Stations
+              </button>
+              <button
+                onClick={onChangeLocation}
+                className="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 cursor-pointer text-[11px]"
+              >
+                Change Location
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Responsive Station Cards Grid */}
@@ -536,9 +604,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                      {pump.brand}
-                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {pump.brand}
+                      </span>
+                      {pump.distanceKm <= 5.0 && (
+                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          ≤ 5km Near
+                        </span>
+                      )}
+                    </div>
                     <h3 className="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
                       {pump.name}
                     </h3>
@@ -548,7 +623,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         {pump.rating}
                       </span>
                       <span>·</span>
-                      <span>{pump.distanceKm} {t('distanceKm')}</span>
+                      <span className={pump.distanceKm <= 5.0 ? 'font-bold text-blue-700' : ''}>
+                        {pump.distanceKm} {t('distanceKm')}
+                      </span>
                     </div>
                   </div>
                 </div>

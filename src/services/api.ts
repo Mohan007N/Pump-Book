@@ -197,9 +197,9 @@ export const api = {
     return res.json();
   },
 
-  // ─── BOOKINGS ──────────────────────────────────────────────
-  async getBookings(): Promise<Booking[]> {
-    const res = await authFetch(`${API_BASE}/bookings`);
+  async getBookings(customerId?: string): Promise<Booking[]> {
+    const query = customerId ? `?customerId=${encodeURIComponent(customerId)}` : '';
+    const res = await authFetch(`${API_BASE}/bookings${query}`);
     if (!res.ok) throw new Error(`Failed to fetch bookings: ${res.statusText}`);
     return res.json();
   },

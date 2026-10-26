@@ -113,6 +113,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const googleMapRef = useRef<any>(null);
   const googleMarkersRef = useRef<any[]>([]);
   const googleUserMarkerRef = useRef<any>(null);
+  const googleCircleRef = useRef<any>(null);
   const googleDirectionsRendererRef = useRef<any>(null);
   const googleTrafficLayerRef = useRef<any>(null);
   const infoWindowRef = useRef<any>(null);
@@ -139,6 +140,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const [fuelFilter, setFuelFilter] = useState<FuelType | 'all'>('all');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = useState(false);
+  const [radiusFilter, setRadiusFilter] = useState<'5km' | 'all'>('5km');
 
   // Engine & Layer State
   const [engine, setEngine] = useState<MapEngineType>(() => {
@@ -215,6 +217,17 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }, [pumpsWithDynamicDistance, searchQuery, fuelFilter, brandFilter, onlyOpen]);
+
+  const stationsWithin5km = useMemo(() => {
+    return pumpsWithDynamicDistance.filter((p) => p.distanceKm <= 5.0);
+  }, [pumpsWithDynamicDistance]);
+
+  const sidebarPumps = useMemo(() => {
+    return filteredPumps.filter((p) => {
+      if (radiusFilter === '5km') return p.distanceKm <= 5.0;
+      return true;
+    });
+  }, [filteredPumps, radiusFilter]);
 
   // Fetch prices for selected station
   useEffect(() => {
@@ -434,11 +447,27 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
       if (googleUserMarkerRef.current) {
         googleUserMarkerRef.current.setMap(null);
       }
+      if (googleCircleRef.current) {
+        googleCircleRef.current.setMap(null);
+      }
+
+      // 5 km radius circle overlay
+      const circle = new google.maps.Circle({
+        strokeColor: '#2563EB',
+        strokeOpacity: 0.85,
+        strokeWeight: 2,
+        fillColor: '#3B82F6',
+        fillOpacity: 0.12,
+        map: googleMapRef.current,
+        center: { lat: userCoords.latitude, lng: userCoords.longitude },
+        radius: 5000,
+      });
+      googleCircleRef.current = circle;
 
       const userMarker = new google.maps.Marker({
         position: { lat: userCoords.latitude, lng: userCoords.longitude },
         map: googleMapRef.current,
-        title: `Your Location: ${locationName}`,
+        title: `Your Location: ${locationName} (5 km Express Zone)`,
         zIndex: 1000,
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
@@ -456,6 +485,22 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
 
     if (engine === 'leaflet' && leafletMapRef.current && userMarkerLayerRef.current) {
       userMarkerLayerRef.current.clearLayers();
+
+      // Draw 5 km radius circle overlay
+      L.circle([userCoords.latitude, userCoords.longitude], {
+        radius: 5000,
+        color: '#2563EB',
+        weight: 2,
+        opacity: 0.8,
+        fillColor: '#3B82F6',
+        fillOpacity: 0.12,
+        dashArray: '6, 6',
+      })
+        .bindTooltip(`<b>5 km Express Radius Zone</b><br/><span style="font-size:10px;color:#64748b;">${locationName}</span>`, {
+          direction: 'center',
+          className: 'shadow-xs text-xs font-semibold',
+        })
+        .addTo(userMarkerLayerRef.current);
 
       const userHtml = `
         <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; pointer-events: none;">
@@ -476,7 +521,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         icon: userIcon,
         zIndexOffset: 1000,
       })
-        .bindTooltip(`<b>Your Live Location</b><br/><span style="font-size:11px;color:#64748b;">${locationName}</span>`, {
+        .bindTooltip(`<b>Your Live Location</b><br/><span style="font-size:11px;color:#64748b;">${locationName} (5 km Zone Active)</span>`, {
           direction: 'top',
           offset: [0, -12],
           className: 'shadow-sm',
@@ -527,16 +572,18 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
       googleMarkersRef.current.forEach((m) => m.setMap(null));
       googleMarkersRef.current = [];
 
-      filteredPumps.forEach((pump) => {
+      // Render ALL partner pumps on the map
+      pumpsWithDynamicDistance.forEach((pump) => {
         if (!pump.latitude || !pump.longitude) return;
         const brandStyle = BRAND_COLORS[pump.brand] || BRAND_COLORS.HP;
         const isSelected = pump.id === activePumpId;
+        const isNear5km = pump.distanceKm <= 5.0;
 
         const marker = new google.maps.Marker({
           position: { lat: pump.latitude, lng: pump.longitude },
           map: googleMapRef.current,
-          title: pump.name,
-          zIndex: isSelected ? 500 : 10,
+          title: `${pump.name} (${pump.distanceKm} km${isNear5km ? ' · ≤5km Zone' : ''})`,
+          zIndex: isSelected ? 500 : isNear5km ? 100 : 10,
           label: {
             text: brandStyle.label,
             color: '#FFFFFF',
@@ -547,9 +594,9 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             path: 'M 0,0 C -2,-20 -14,-20 -14,-32 A 14,14 0 1,1 14,-32 C 14,-20 2,-20 0,0 Z',
             fillColor: brandStyle.pinBg,
             fillOpacity: 1,
-            strokeColor: '#FFFFFF',
-            strokeWeight: 2,
-            scale: isSelected ? 1.3 : 1.1,
+            strokeColor: isNear5km ? '#10B981' : '#FFFFFF',
+            strokeWeight: isNear5km ? 3 : 2,
+            scale: isSelected ? 1.35 : isNear5km ? 1.15 : 1.05,
             labelOrigin: new google.maps.Point(0, -32),
           },
         });
@@ -560,8 +607,12 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
 
           const popupContent = `
             <div style="width: 240px; font-family: sans-serif; padding: 4px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+                <span style="font-size: 10px; font-weight: 800; color: #2563EB;">${pump.brand}</span>
+                ${isNear5km ? '<span style="background: #ECFDF5; color: #059669; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid #A7F3D0;">≤ 5km Radius</span>' : ''}
+              </div>
               <h4 style="margin: 0; font-size: 13px; font-weight: 800; color: #0F172A;">${pump.name}</h4>
-              <p style="margin: 2px 0 8px 0; font-size: 11px; color: #64748B;">${pump.area} · <b>${pump.distanceKm} km</b></p>
+              <p style="margin: 2px 0 8px 0; font-size: 11px; color: #64748B;">${pump.area} · <b>${pump.distanceKm} km away</b></p>
               <div style="background: #F1F5F9; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;">
                 <b style="color: #059669;">⚡ ${pump.availableSlotsCount} Express Bays</b> · ★ ${pump.rating}
               </div>
@@ -586,10 +637,12 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     if (engine === 'leaflet' && leafletMapRef.current && markersLayerRef.current) {
       markersLayerRef.current.clearLayers();
 
-      filteredPumps.forEach((pump) => {
+      // Render ALL partner pumps on the map
+      pumpsWithDynamicDistance.forEach((pump) => {
         if (!pump.latitude || !pump.longitude) return;
 
         const isSelected = pump.id === activePumpId;
+        const isNear5km = pump.distanceKm <= 5.0;
         const brandStyle = BRAND_COLORS[pump.brand] || BRAND_COLORS.HP;
 
         const pinHtml = `
@@ -597,16 +650,19 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             ${
               isSelected
                 ? `<div style="position: absolute; top: -6px; width: 52px; height: 52px; border-radius: 50%; background: ${brandStyle.ringColor}; animation: pulse 1.8s infinite;"></div>`
+                : isNear5km
+                ? `<div style="position: absolute; top: -4px; width: 48px; height: 48px; border-radius: 50%; background: rgba(16, 185, 129, 0.2); animation: pulse 2.5s infinite;"></div>`
                 : ''
             }
             
-            <div style="background: ${isSelected ? brandStyle.pinBg : '#0F172A'}; color: #FFFFFF; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 9999px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.25); white-space: nowrap; margin-bottom: 2px; border: 1.5px solid #FFFFFF;">
+            <div style="background: ${isSelected ? brandStyle.pinBg : isNear5km ? '#065F46' : '#0F172A'}; color: #FFFFFF; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 9999px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.25); white-space: nowrap; margin-bottom: 2px; border: 1.5px solid ${isNear5km ? '#34D399' : '#FFFFFF'};">
               <span>${pump.distanceKm}km</span>
+              ${isNear5km ? '<span style="color:#A7F3D0; font-size:9px; margin-left:2px;">•5k</span>' : ''}
               <span style="opacity: 0.7; margin: 0 2px;">·</span>
               <span style="color: #FBBF24;">★${pump.rating}</span>
             </div>
 
-            <div style="width: 32px; height: 32px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: ${brandStyle.pinBg}; border: 2.5px solid #FFFFFF; box-shadow: 0 6px 10px -2px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center;">
+            <div style="width: 32px; height: 32px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: ${brandStyle.pinBg}; border: 2.5px solid ${isNear5km ? '#34D399' : '#FFFFFF'}; box-shadow: 0 6px 10px -2px rgba(0,0,0,0.3); display: flex; align-items: center; justify-content: center;">
               <div style="transform: rotate(45deg); color: #FFFFFF; font-size: 10px; font-weight: 900; letter-spacing: -0.5px;">
                 ${brandStyle.label}
               </div>
@@ -624,7 +680,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
 
         const marker = L.marker([pump.latitude, pump.longitude], {
           icon: customIcon,
-          zIndexOffset: isSelected ? 500 : 10,
+          zIndexOffset: isSelected ? 500 : isNear5km ? 100 : 10,
         });
 
         marker.on('click', () => {
@@ -641,7 +697,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         marker.addTo(markersLayerRef.current!);
       });
     }
-  }, [filteredPumps, activePumpId, onSelectPump, engine]);
+  }, [pumpsWithDynamicDistance, activePumpId, onSelectPump, engine]);
 
   // Listen to popup custom booking events
   useEffect(() => {
@@ -1058,61 +1114,110 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
               </div>
             </div>
 
+            {/* Radius Filter Pills in Sidebar */}
+            <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1.5 bg-slate-50/60">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Radius:</span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setRadiusFilter('5km')}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    radiusFilter === '5km'
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span>≤ 5 km ({stationsWithin5km.length})</span>
+                </button>
+                <button
+                  onClick={() => setRadiusFilter('all')}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer ${
+                    radiusFilter === 'all'
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  All ({filteredPumps.length})
+                </button>
+              </div>
+            </div>
+
             {/* Scrollable Pump Items */}
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-2 space-y-1">
-              {filteredPumps.map((pump) => {
-                const isSelected = pump.id === activePumpId;
-                const brandColor = BRAND_COLORS[pump.brand]?.pinBg || '#2563EB';
-                return (
-                  <div
-                    key={pump.id}
-                    onClick={() => {
-                      setActivePumpId(pump.id);
-                      onSelectPump(pump.id);
-                      if (engine === 'google' && googleMapRef.current && pump.latitude && pump.longitude) {
-                        googleMapRef.current.panTo({ lat: pump.latitude, lng: pump.longitude });
-                      } else if (leafletMapRef.current && pump.latitude && pump.longitude) {
-                        leafletMapRef.current.panTo([pump.latitude, pump.longitude], { animate: true });
-                      }
-                    }}
-                    className={`p-3 rounded-xl transition-all cursor-pointer border ${
-                      isSelected
-                        ? 'bg-blue-50/90 border-blue-300 shadow-2xs'
-                        : 'hover:bg-slate-50 border-transparent'
-                    }`}
+              {sidebarPumps.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500 space-y-2">
+                  <p className="font-semibold text-slate-700">No forecourts within 5 km of this hub.</p>
+                  <p className="text-[11px] text-slate-400">All forecourts in Chennai are shown as pins on the map.</p>
+                  <button
+                    onClick={() => setRadiusFilter('all')}
+                    className="px-3 py-1.5 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 cursor-pointer text-xs"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: brandColor }} />
-                          <h5 className="font-extrabold text-xs text-slate-900 truncate">{pump.name}</h5>
+                    View All in Sidebar
+                  </button>
+                </div>
+              ) : (
+                sidebarPumps.map((pump) => {
+                  const isSelected = pump.id === activePumpId;
+                  const isNear5km = pump.distanceKm <= 5.0;
+                  const brandColor = BRAND_COLORS[pump.brand]?.pinBg || '#2563EB';
+                  return (
+                    <div
+                      key={pump.id}
+                      onClick={() => {
+                        setActivePumpId(pump.id);
+                        onSelectPump(pump.id);
+                        if (engine === 'google' && googleMapRef.current && pump.latitude && pump.longitude) {
+                          googleMapRef.current.panTo({ lat: pump.latitude, lng: pump.longitude });
+                        } else if (leafletMapRef.current && pump.latitude && pump.longitude) {
+                          leafletMapRef.current.panTo([pump.latitude, pump.longitude], { animate: true });
+                        }
+                      }}
+                      className={`p-3 rounded-xl transition-all cursor-pointer border ${
+                        isSelected
+                          ? 'bg-blue-50/90 border-blue-300 shadow-2xs'
+                          : 'hover:bg-slate-50 border-transparent'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: brandColor }} />
+                            <h5 className="font-extrabold text-xs text-slate-900 truncate">{pump.name}</h5>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <p className="text-[11px] text-slate-500 truncate">{pump.area}</p>
+                            {isNear5km && (
+                              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                ≤5km
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5 truncate">{pump.area}</p>
+
+                        <div className="text-right shrink-0">
+                          <span className={`text-xs font-extrabold font-mono-nums block ${isNear5km ? 'text-blue-700' : 'text-slate-900'}`}>
+                            {pump.distanceKm} km
+                          </span>
+                          <span className="text-[10px] font-semibold text-amber-600 flex items-center justify-end gap-0.5">
+                            <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
+                            {pump.rating}
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="text-right shrink-0">
-                        <span className="text-xs font-extrabold text-slate-900 font-mono-nums block">
-                          {pump.distanceKm} km
+                      <div className="mt-2 flex items-center justify-between text-[11px]">
+                        <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                          {pump.availableSlotsCount} slots open
                         </span>
-                        <span className="text-[10px] font-semibold text-amber-600 flex items-center justify-end gap-0.5">
-                          <Star className="w-2.5 h-2.5 fill-amber-500 text-amber-500" />
-                          {pump.rating}
+                        <span className="text-blue-700 font-bold hover:underline">
+                          Select →
                         </span>
                       </div>
                     </div>
-
-                    <div className="mt-2 flex items-center justify-between text-[11px]">
-                      <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                        {pump.availableSlotsCount} slots open
-                      </span>
-                      <span className="text-blue-700 font-bold hover:underline">
-                        Select →
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
         )}

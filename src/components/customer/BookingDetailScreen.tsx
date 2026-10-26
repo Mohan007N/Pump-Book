@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { QRCodeTicket } from '../common/QRCodeTicket';
 import { Button } from '../common/Button';
@@ -37,22 +38,44 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
   const [walletToast, setWalletToast] = React.useState(false);
   const [simulatedArrival, setSimulatedArrival] = React.useState(false);
 
-  React.useEffect(() => {
-    const load = () => {
-      const b = storageService.getBookingById(bookingId);
-      setBooking(b);
-      if (b?.bookingStatus === 'ARRIVING' || b?.bookingStatus === 'COMPLETED') {
-        setSimulatedArrival(true);
+  const fetchLiveBooking = React.useCallback(async () => {
+    try {
+      const realBooking = await api.getBookingById(bookingId);
+      if (realBooking) {
+        setBooking(realBooking);
+        if (realBooking.bookingStatus === 'ARRIVING' || realBooking.bookingStatus === 'COMPLETED') {
+          setSimulatedArrival(true);
+        }
+        return;
       }
-    };
-    load();
-    return storageService.subscribe(load);
+    } catch {}
+    // Fallback to local storage
+    const b = storageService.getBookingById(bookingId);
+    setBooking(b);
+    if (b?.bookingStatus === 'ARRIVING' || b?.bookingStatus === 'COMPLETED') {
+      setSimulatedArrival(true);
+    }
   }, [bookingId]);
+
+  React.useEffect(() => {
+    fetchLiveBooking();
+    const unsub = storageService.subscribe(fetchLiveBooking);
+
+    // Live multi-user polling every 3 seconds for active booking transitions
+    const timer = setInterval(() => {
+      fetchLiveBooking();
+    }, 3000);
+
+    return () => {
+      unsub();
+      clearInterval(timer);
+    };
+  }, [fetchLiveBooking]);
 
   if (!booking) {
     return (
       <div className="max-w-[1440px] mx-auto px-6 py-12 text-center space-y-4">
-        <p className="text-slate-500">Booking {bookingId} not found or has expired.</p>
+        <p className="text-slate-500 font-semibold">Booking {bookingId} not found or has expired.</p>
         <Button size="sm" onClick={onBack}>Back to Bookings</Button>
       </div>
     );
@@ -69,18 +92,28 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
     setTimeout(() => setWalletToast(false), 3000);
   };
 
-  const handleSimulateArrival = () => {
+  const handleSimulateArrival = async () => {
+    try {
+      await api.updateBookingStatus(booking.id, 'ARRIVING');
+    } catch {}
     storageService.updateBookingStatus(booking.id, 'ARRIVING');
     setSimulatedArrival(true);
+    fetchLiveBooking();
   };
 
-  const handleCancel = () => {
+  const handleCancel = async () => {
     if (confirm(`Are you sure you want to cancel booking ${booking.id}? A 100% refund of ₹${booking.totalPaid} will be processed immediately to your original payment method.`)) {
       setIsCancelling(true);
-      setTimeout(() => {
+      try {
+        await api.cancelBooking(booking.id);
         storageService.cancelBooking(booking.id);
+        await fetchLiveBooking();
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to cancel booking.';
+        alert(msg);
+      } finally {
         setIsCancelling(false);
-      }, 400);
+      }
     }
   };
 

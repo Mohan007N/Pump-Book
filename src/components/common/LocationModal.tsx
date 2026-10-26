@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { X, MapPin, Navigation, Check, Loader2, AlertCircle } from 'lucide-react';
-import { fetchLiveLocation } from '../../services/geolocation';
+import { fetchLiveLocation, Coordinates, DEFAULT_COORDS } from '../../services/geolocation';
 
 interface LocationModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentLocation: string;
-  onSelectLocation: (loc: string) => void;
+  onSelectLocation: (loc: string, coords?: Coordinates) => void;
 }
 
 export const LocationModal: React.FC<LocationModalProps> = ({
@@ -21,14 +21,14 @@ export const LocationModal: React.FC<LocationModalProps> = ({
   if (!isOpen) return null;
 
   const popularLocations = [
-    'Anna Nagar, Chennai',
-    'Guindy Kathipara, Chennai',
-    'Adyar & Besant Nagar, Chennai',
-    'OMR IT Corridor, Perungudi',
-    'T. Nagar Panagal Park, Chennai',
-    'Velachery Bypass, Chennai',
-    'Tambaram Sanatorium, Chennai',
-    'Airport GST Road, Chennai',
+    { name: 'Anna Nagar, Chennai', coords: { latitude: 13.0850, longitude: 80.2101 } },
+    { name: 'T. Nagar Panagal Park, Chennai', coords: { latitude: 13.0418, longitude: 80.2341 } },
+    { name: 'Adyar & Besant Nagar, Chennai', coords: { latitude: 13.0012, longitude: 80.2565 } },
+    { name: 'OMR IT Corridor, Perungudi', coords: { latitude: 12.9654, longitude: 80.2461 } },
+    { name: 'Velachery Bypass, Chennai', coords: { latitude: 12.9750, longitude: 80.2200 } },
+    { name: 'Tambaram Sanatorium, Chennai', coords: { latitude: 12.9249, longitude: 80.1000 } },
+    { name: 'Guindy Kathipara, Chennai', coords: { latitude: 13.0067, longitude: 80.2025 } },
+    { name: 'Airport GST Road, Chennai', coords: { latitude: 12.9856, longitude: 80.1693 } },
   ];
 
   const handleUseExactGps = async () => {
@@ -36,15 +36,15 @@ export const LocationModal: React.FC<LocationModalProps> = ({
     setLocError(null);
     try {
       const res = await fetchLiveLocation();
-      const detectedName = res.areaName || `GPS: ${res.coords.latitude.toFixed(4)}, ${res.coords.longitude.toFixed(4)}`;
-      onSelectLocation(detectedName);
+      const detectedName = res.areaName || `GPS (${res.coords.latitude.toFixed(4)}, ${res.coords.longitude.toFixed(4)})`;
+      onSelectLocation(detectedName, res.coords);
       onClose();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Could not fetch GPS position.';
       setLocError(msg);
-      // Fallback after brief notice
+      // Fallback to Anna Nagar with coordinates
       setTimeout(() => {
-        onSelectLocation('Anna Nagar West, Chennai (GPS Default)');
+        onSelectLocation('Anna Nagar, Chennai (GPS Default)', DEFAULT_COORDS);
         onClose();
       }, 1200);
     } finally {
@@ -110,12 +110,12 @@ export const LocationModal: React.FC<LocationModalProps> = ({
             </span>
             <div className="space-y-1 mt-1.5 max-h-60 overflow-y-auto pr-1">
               {popularLocations.map((loc) => {
-                const isSelected = currentLocation === loc;
+                const isSelected = currentLocation === loc.name;
                 return (
                   <button
-                    key={loc}
+                    key={loc.name}
                     onClick={() => {
-                      onSelectLocation(loc);
+                      onSelectLocation(loc.name, loc.coords);
                       onClose();
                     }}
                     className={`w-full p-2.5 rounded-xl text-left text-xs flex items-center justify-between transition-colors cursor-pointer ${
@@ -126,7 +126,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{loc}</span>
+                      <span>{loc.name}</span>
                     </span>
                     {isSelected && <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
                   </button>

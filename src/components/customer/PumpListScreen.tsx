@@ -1,17 +1,20 @@
 import React from 'react';
-import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Map as MapIcon } from 'lucide-react';
+import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Map as MapIcon, Compass } from 'lucide-react';
 import { PumpStation, FuelType, FuelPriceItem } from '../../types';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
 import { PumpRadarMap } from './PumpRadarMap';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
+import { calculateDistance, Coordinates, DEFAULT_COORDS } from '../../services/geolocation';
 
 interface PumpListScreenProps {
   onBack: () => void;
   onSelectPump: (pumpId: string) => void;
   initialViewMode?: 'list' | 'radar';
   currentLocation?: string;
+  userCoords?: Coordinates;
+  onLocationChange?: (locationName: string, coords?: Coordinates) => void;
 }
 
 export const PumpListScreen: React.FC<PumpListScreenProps> = ({
@@ -19,6 +22,8 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   onSelectPump,
   initialViewMode = 'list',
   currentLocation = 'Anna Nagar, Chennai',
+  userCoords,
+  onLocationChange,
 }) => {
   const [pumps, setPumps] = React.useState<PumpStation[]>(() =>
     storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED')
@@ -26,10 +31,13 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [stationPrices, setStationPrices] = React.useState<Record<string, FuelPriceItem[]>>({});
   const [search, setSearch] = React.useState('');
   const [viewMode, setViewMode] = React.useState<'list' | 'radar'>(initialViewMode);
+  const [radiusFilter, setRadiusFilter] = React.useState<'5km' | '10km' | 'all'>('5km');
   const [selectedBrand, setSelectedBrand] = React.useState<string>('ALL');
   const [selectedFuel, setSelectedFuel] = React.useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = React.useState(false);
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
+
+  const activeCoords = userCoords || DEFAULT_COORDS;
 
   const [prevInitialViewMode, setPrevInitialViewMode] = React.useState(initialViewMode);
   if (prevInitialViewMode !== initialViewMode) {
@@ -62,7 +70,22 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
     };
   }, []);
 
-  const filteredPumps = pumps
+  // Compute dynamic real-time distance from user coordinates
+  const pumpsWithDistance = React.useMemo(() => {
+    return pumps.map((p) => {
+      if (p.latitude && p.longitude && activeCoords) {
+        const dist = calculateDistance(activeCoords.latitude, activeCoords.longitude, p.latitude, p.longitude);
+        return { ...p, distanceKm: dist };
+      }
+      return p;
+    });
+  }, [pumps, activeCoords]);
+
+  const stationsWithin5kmCount = React.useMemo(() => {
+    return pumpsWithDistance.filter(p => p.distanceKm <= 5.0).length;
+  }, [pumpsWithDistance]);
+
+  const filteredPumps = pumpsWithDistance
     .filter(p => {
       const matchSearch =
         p.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -71,7 +94,13 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
       const matchBrand = selectedBrand === 'ALL' || p.brand === selectedBrand;
       const matchFuel = selectedFuel === 'ALL' || p.fuels.includes(selectedFuel as FuelType);
       const matchOpen = !onlyOpen || p.isOpen;
-      return matchSearch && matchBrand && matchFuel && matchOpen;
+      const matchRadius =
+        radiusFilter === 'all'
+          ? true
+          : radiusFilter === '5km'
+          ? p.distanceKm <= 5.0
+          : p.distanceKm <= 10.0;
+      return matchSearch && matchBrand && matchFuel && matchOpen && matchRadius;
     })
     .sort((a, b) => {
       if (sortBy === 'distance') return a.distanceKm - b.distanceKm;
@@ -139,7 +168,46 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           />
         </div>
 
-        {/* Filters Strip */}
+        {/* Radius Filter Strip (5km, 10km, All) */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs pt-1 border-b border-slate-100 pb-2">
+          <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider shrink-0 flex items-center gap-1">
+            <Compass className="w-3.5 h-3.5 text-blue-600" />
+            <span>Radius:</span>
+          </span>
+          <button
+            onClick={() => setRadiusFilter('5km')}
+            className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
+              radiusFilter === '5km'
+                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+            }`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span>≤ 5 km Radius ({stationsWithin5kmCount})</span>
+          </button>
+          <button
+            onClick={() => setRadiusFilter('10km')}
+            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap border transition-all cursor-pointer ${
+              radiusFilter === '10km'
+                ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-bold'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            ≤ 10 km
+          </button>
+          <button
+            onClick={() => setRadiusFilter('all')}
+            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap border transition-all cursor-pointer ${
+              radiusFilter === 'all'
+                ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-bold'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            All Forecourts ({pumpsWithDistance.length})
+          </button>
+        </div>
+
+        {/* Secondary Filters Strip (Sort, Brand, Fuel, Open) */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs pt-1">
           <select
             value={sortBy}
@@ -195,30 +263,46 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
       {/* Interactive Map View vs Card Grid */}
       {viewMode === 'radar' ? (
         <PumpRadarMap
-          pumps={pumps}
-          selectedPumpId={pumps[0]?.id}
+          pumps={pumpsWithDistance}
+          selectedPumpId={filteredPumps[0]?.id || pumpsWithDistance[0]?.id}
           onSelectPump={onSelectPump}
           onProceedToBooking={(pump) => onSelectPump(pump.id)}
           currentLocation={currentLocation}
+          onLocationChange={onLocationChange}
         />
       ) : (
         /* List View */
         <div>
           {filteredPumps.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-4">
-              <p className="text-base text-slate-600">No petrol stations match your active filters.</p>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setSelectedBrand('ALL');
-                  setSelectedFuel('ALL');
-                  setOnlyOpen(false);
-                  setSearch('');
-                }}
-              >
-                Reset Filters
-              </Button>
+              <p className="text-base text-slate-600 font-medium">
+                {radiusFilter === '5km'
+                  ? `No partner petrol stations found within 5 km of ${currentLocation}.`
+                  : 'No petrol stations match your active filters.'}
+              </p>
+              <div className="flex items-center justify-center gap-3">
+                {radiusFilter === '5km' && (
+                  <Button
+                    size="sm"
+                    onClick={() => setRadiusFilter('all')}
+                  >
+                    Expand to All Forecourts
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setRadiusFilter('all');
+                    setSelectedBrand('ALL');
+                    setSelectedFuel('ALL');
+                    setOnlyOpen(false);
+                    setSearch('');
+                  }}
+                >
+                  Reset All Filters
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
