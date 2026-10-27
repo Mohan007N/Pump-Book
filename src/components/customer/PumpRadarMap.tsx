@@ -38,6 +38,7 @@ interface PumpRadarMapProps {
   onSelectPump: (id: string) => void;
   onProceedToBooking?: (pump: PumpStation) => void;
   currentLocation?: string;
+  userCoords?: Coordinates;
   onLocationChange?: (locationName: string, coords?: Coordinates) => void;
 }
 
@@ -104,7 +105,8 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   selectedPumpId,
   onSelectPump,
   onProceedToBooking,
-  currentLocation: initialLocation = 'Anna Nagar, Chennai',
+  currentLocation: initialLocation = 'Chennai Central, Tamil Nadu',
+  userCoords: propUserCoords,
   onLocationChange,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -115,6 +117,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const googleUserMarkerRef = useRef<any>(null);
   const googleCircleRef = useRef<any>(null);
   const googleDirectionsRendererRef = useRef<any>(null);
+  const googlePolylineRef = useRef<any>(null);
   const googleTrafficLayerRef = useRef<any>(null);
   const infoWindowRef = useRef<any>(null);
 
@@ -154,8 +157,8 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const activeLayerRef = useRef(activeLayer);
   const showTrafficRef = useRef(showTraffic);
   const initialCenterRef = useRef({
-    latitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.latitude || DEFAULT_COORDS.latitude) : DEFAULT_COORDS.latitude,
-    longitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.longitude || DEFAULT_COORDS.longitude) : DEFAULT_COORDS.longitude,
+    latitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.latitude || (propUserCoords?.latitude || DEFAULT_COORDS.latitude)) : (propUserCoords?.latitude || DEFAULT_COORDS.latitude),
+    longitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.longitude || (propUserCoords?.longitude || DEFAULT_COORDS.longitude)) : (propUserCoords?.longitude || DEFAULT_COORDS.longitude),
   });
 
   useEffect(() => {
@@ -167,14 +170,26 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   }, [showTraffic]);
 
   // Real-Time GPS & Navigation State
-  const [userCoords, setUserCoords] = useState<Coordinates>(DEFAULT_COORDS);
+  const [userCoords, setUserCoords] = useState<Coordinates>(propUserCoords || DEFAULT_COORDS);
   const [isLocating, setIsLocating] = useState(false);
   const [isRealtimeTracking, setIsRealtimeTracking] = useState(false);
   const [followUser, setFollowUser] = useState(false);
   const [locationName, setLocationName] = useState(initialLocation);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isSimulatingDrive, setIsSimulatingDrive] = useState(false);
-  const [selectedHub, setSelectedHub] = useState<string>('Anna Nagar, Chennai');
+  const [selectedHub, setSelectedHub] = useState<string>('Royapuram / Central, Chennai');
+
+  useEffect(() => {
+    if (propUserCoords) {
+      setUserCoords(propUserCoords);
+    }
+  }, [propUserCoords]);
+
+  useEffect(() => {
+    if (initialLocation) {
+      setLocationName(initialLocation);
+    }
+  }, [initialLocation]);
 
   // Dynamic Prices
   const [stationPrices, setStationPrices] = useState<FuelPriceItem[]>([]);
@@ -416,8 +431,12 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     if (!isRealtimeTracking) return;
 
     const unwatch = watchLiveLocation(
-      (newCoords) => {
+      (res) => {
+        const newCoords = res.coords;
         setUserCoords(newCoords);
+        if (res.areaName) {
+          setLocationName(res.areaName);
+        }
         if (followUser) {
           if (engine === 'google' && googleMapRef.current) {
             googleMapRef.current.panTo({ lat: newCoords.latitude, lng: newCoords.longitude });
@@ -534,20 +553,47 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   useEffect(() => {
     if (!userCoords || !selectedPump?.latitude || !selectedPump?.longitude) return;
 
-    if (engine === 'google' && googleMapRef.current && googleDirectionsRendererRef.current && typeof google !== 'undefined') {
-      const directionsService = new google.maps.DirectionsService();
-      directionsService.route(
-        {
-          origin: { lat: userCoords.latitude, lng: userCoords.longitude },
-          destination: { lat: selectedPump.latitude, lng: selectedPump.longitude },
-          travelMode: google.maps.TravelMode.DRIVING,
-        },
-        (result: any, status: any) => {
-          if (status === google.maps.DirectionsStatus.OK) {
-            googleDirectionsRendererRef.current.setDirections(result);
+    if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      try {
+        const directionsService = new google.maps.DirectionsService();
+        directionsService.route(
+          {
+            origin: { lat: userCoords.latitude, lng: userCoords.longitude },
+            destination: { lat: selectedPump.latitude, lng: selectedPump.longitude },
+            travelMode: google.maps.TravelMode.DRIVING,
+          },
+          (result: any, status: any) => {
+            if (status === google.maps.DirectionsStatus.OK && googleDirectionsRendererRef.current) {
+              googleDirectionsRendererRef.current.setDirections(result);
+              if (googlePolylineRef.current) {
+                googlePolylineRef.current.setMap(null);
+                googlePolylineRef.current = null;
+              }
+            } else {
+              // Direct polyline fallback on Google Map
+              if (googleDirectionsRendererRef.current) {
+                googleDirectionsRendererRef.current.setDirections({ routes: [] });
+              }
+              if (googlePolylineRef.current) {
+                googlePolylineRef.current.setMap(null);
+              }
+              googlePolylineRef.current = new google.maps.Polyline({
+                path: [
+                  { lat: userCoords.latitude, lng: userCoords.longitude },
+                  { lat: selectedPump.latitude, lng: selectedPump.longitude },
+                ],
+                geodesic: true,
+                strokeColor: '#2563EB',
+                strokeOpacity: 0.85,
+                strokeWeight: 4,
+                map: googleMapRef.current,
+              });
+            }
           }
-        }
-      );
+        );
+      } catch {
+        // Fallback gracefully
+      }
       return;
     }
 

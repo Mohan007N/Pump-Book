@@ -1,4 +1,6 @@
-// src/services/geolocation.ts — Live Location Fetching & Geospatial Utilities
+// src/services/geolocation.ts — High-Accuracy Real-Time Geolocation Engine
+import { api } from './api';
+
 export interface Coordinates {
   latitude: number;
   longitude: number;
@@ -7,11 +9,28 @@ export interface Coordinates {
 
 export interface GeolocationResult {
   coords: Coordinates;
-  areaName?: string;
-  source: 'gps' | 'fallback' | 'preset';
+  areaName: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postcode?: string;
+  source: 'gps' | 'ip' | 'preset' | 'search' | 'saved';
+  accuracyMeters?: number;
 }
 
-// Preset hub centroids for instant area switching
+export interface PlaceSearchResult {
+  name: string;
+  displayName: string;
+  latitude: number;
+  longitude: number;
+  city?: string;
+  state?: string;
+  country?: string;
+  postcode?: string;
+  type?: string;
+}
+
+// Preset hub centroids for instant area switching & testing
 export const CHENNAI_HUBS: Record<string, Coordinates> = {
   'Anna Nagar, Chennai': { latitude: 13.0850, longitude: 80.2101 },
   'Guindy, Chennai': { latitude: 13.0067, longitude: 80.2025 },
@@ -20,9 +39,53 @@ export const CHENNAI_HUBS: Record<string, Coordinates> = {
   'T. Nagar, Chennai': { latitude: 13.0418, longitude: 80.2341 },
   'Velachery, Chennai': { latitude: 12.9750, longitude: 80.2200 },
   'Tambaram, Chennai': { latitude: 12.9249, longitude: 80.1000 },
+  'Royapuram / Central, Chennai': { latitude: 13.0895, longitude: 80.2739 },
 };
 
-export const DEFAULT_COORDS: Coordinates = CHENNAI_HUBS['Anna Nagar, Chennai'];
+// Default fallback centroid (Chennai Central Hub)
+export const DEFAULT_COORDS: Coordinates = { latitude: 13.0827, longitude: 80.2707 };
+
+const STORAGE_KEYS = {
+  COORDS: 'fuelslot_user_coords_v2',
+  AREA_NAME: 'fuelslot_user_areaname_v2',
+  SOURCE: 'fuelslot_user_source_v2',
+};
+
+/**
+ * Persists the user's active geographic position and area title to localStorage.
+ */
+export function saveLocation(result: GeolocationResult): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEYS.COORDS, JSON.stringify(result.coords));
+    localStorage.setItem(STORAGE_KEYS.AREA_NAME, result.areaName);
+    localStorage.setItem(STORAGE_KEYS.SOURCE, result.source);
+  } catch (err) {
+    console.warn('[Geolocation] Failed to save location cache', err);
+  }
+}
+
+/**
+ * Retrieves the cached user location from previous sessions.
+ */
+export function getSavedLocation(): GeolocationResult | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const rawCoords = localStorage.getItem(STORAGE_KEYS.COORDS);
+    const areaName = localStorage.getItem(STORAGE_KEYS.AREA_NAME);
+    const source = (localStorage.getItem(STORAGE_KEYS.SOURCE) as any) || 'saved';
+
+    if (rawCoords && areaName) {
+      const coords = JSON.parse(rawCoords) as Coordinates;
+      if (coords.latitude && coords.longitude) {
+        return { coords, areaName, source };
+      }
+    }
+  } catch {
+    // Ignore invalid JSON
+  }
+  return null;
+}
 
 /**
  * Calculates great-circle distance between two points in kilometers (Haversine formula).
@@ -66,16 +129,30 @@ export function findNearestHub(coords: Coordinates): string {
 }
 
 /**
- * Reverse geocodes coordinates to a human-readable area name using OpenStreetMap Nominatim
- * with a reliable fallback to nearest known hub.
+ * High-precision reverse geocoding with multi-tier failover:
+ * 1. Internal Backend Proxy `/api/geolocation/reverse`
+ * 2. Client-side Nominatim with AbortController
+ * 3. Client-side BigDataCloud reverse geocode client
+ * 4. Coordinate string fallback
  */
 export async function reverseGeocode(coords: Coordinates): Promise<string> {
+  // Tier 1: Backend Reverse Geocode Proxy
+  try {
+    const data = await api.reverseGeocode(coords.latitude, coords.longitude);
+    if (data?.areaName) {
+      return data.areaName;
+    }
+  } catch (err) {
+    console.debug('[Geolocation] Backend reverse geocode skipped, falling back to direct provider:', err);
+  }
+
+  // Tier 2: Direct Nominatim Fetch
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 4500);
 
     const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&zoom=14&addressdetails=1`,
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&zoom=15&addressdetails=1`,
       {
         headers: { 'Accept-Language': 'en' },
         signal: controller.signal,
@@ -86,80 +163,158 @@ export async function reverseGeocode(coords: Coordinates): Promise<string> {
     if (res.ok) {
       const data = await res.json();
       const addr = data.address || {};
-      const suburb = addr.suburb || addr.neighbourhood || addr.residential || addr.road;
-      const city = addr.city || addr.town || addr.county || 'Chennai';
-      if (suburb) {
-        return `${suburb}, ${city}`;
+      const road = addr.road || addr.pedestrian || addr.street;
+      const suburb = addr.suburb || addr.neighbourhood || addr.residential || addr.quarter;
+      const city = addr.city || addr.town || addr.municipality || addr.county;
+
+      const parts = [road, suburb, city].filter(Boolean);
+      if (parts.length > 0) {
+        return parts.slice(0, 2).join(', ');
       }
       if (data.display_name) {
-        const parts = data.display_name.split(',');
-        return parts.slice(0, 2).join(',').trim();
+        return data.display_name.split(',').slice(0, 2).join(', ').trim();
       }
     }
   } catch {
-    // Fall back to nearest hub
+    // Fall back to Tier 3
   }
 
-  return findNearestHub(coords);
-}
-
-/**
- * Fetches user's current live location using HTML5 Geolocation API with high accuracy.
- */
-export function fetchLiveLocation(): Promise<GeolocationResult> {
-  return new Promise((resolve, reject) => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      reject(new Error('Geolocation is not supported by your browser'));
-      return;
-    }
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const coords: Coordinates = {
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        };
-
-        try {
-          const areaName = await reverseGeocode(coords);
-          resolve({
-            coords,
-            areaName,
-            source: 'gps',
-          });
-        } catch {
-          resolve({
-            coords,
-            areaName: findNearestHub(coords),
-            source: 'gps',
-          });
-        }
-      },
-      (err) => {
-        let msg = 'Unable to fetch your location';
-        if (err.code === err.PERMISSION_DENIED) {
-          msg = 'Location access was denied. Please allow location permissions in your browser.';
-        } else if (err.code === err.TIMEOUT) {
-          msg = 'Location request timed out. Please try again.';
-        }
-        reject(new Error(msg));
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 30000,
-      }
+  // Tier 3: BigDataCloud Reverse Geocode Client
+  try {
+    const bdcRes = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${coords.latitude}&longitude=${coords.longitude}&localityLanguage=en`
     );
-  });
+    if (bdcRes.ok) {
+      const bdcData = await bdcRes.json();
+      const locality = bdcData.locality || bdcData.principalSubdivisionCode;
+      const city = bdcData.city || locality;
+      if (locality && city) {
+        return locality !== city ? `${locality}, ${city}` : city;
+      }
+    }
+  } catch {
+    // Fall back to nearest known hub or coordinate string
+  }
+
+  // Tier 4: Nearest Hub or GPS Coordinates
+  const nearest = findNearestHub(coords);
+  const dist = calculateDistance(coords.latitude, coords.longitude, CHENNAI_HUBS[nearest].latitude, CHENNAI_HUBS[nearest].longitude);
+  if (dist <= 8.0) {
+    return nearest;
+  }
+
+  return `GPS (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`;
 }
 
 /**
- * Starts continuous real-time GPS tracking using navigator.geolocation.watchPosition.
- * Returns an unwatch callback function to stop tracking when unmounted.
+ * Fetches user's current live location using a real-time, multi-tiered detection pipeline:
+ * 1. Real Device GPS (HTML5 Geolocation API with high accuracy)
+ * 2. Network IP Geolocation (/api/geolocation/detect)
+ * 3. Cached / Saved Location from previous session
+ * 4. Resilient Default
+ */
+export async function fetchLiveLocation(): Promise<GeolocationResult> {
+  // ─── TIER 1: Real Device Hardware GPS ───
+  if (typeof window !== 'undefined' && navigator.geolocation) {
+    try {
+      const gpsResult = await new Promise<GeolocationResult>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(new Error('GPS timeout'));
+        }, 7000);
+
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            clearTimeout(timeout);
+            const coords: Coordinates = {
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracy: pos.coords.accuracy,
+            };
+
+            try {
+              const areaName = await reverseGeocode(coords);
+              resolve({
+                coords,
+                areaName,
+                source: 'gps',
+                accuracyMeters: Math.round(pos.coords.accuracy || 15),
+              });
+            } catch {
+              resolve({
+                coords,
+                areaName: `GPS (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`,
+                source: 'gps',
+                accuracyMeters: Math.round(pos.coords.accuracy || 15),
+              });
+            }
+          },
+          (err) => {
+            clearTimeout(timeout);
+            reject(err);
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 6500,
+            maximumAge: 0,
+          }
+        );
+      });
+
+      // Save successful GPS result to cache
+      saveLocation(gpsResult);
+      return gpsResult;
+    } catch (gpsError: any) {
+      console.info('[Geolocation] Device GPS not active or denied, falling back to IP detection:', gpsError?.message || gpsError);
+    }
+  }
+
+  // ─── TIER 2: Live Network IP Geolocation ───
+  try {
+    const ipData = await api.detectLocation();
+    if (ipData?.coords?.latitude && ipData?.coords?.longitude) {
+      const result: GeolocationResult = {
+        coords: {
+          latitude: ipData.coords.latitude,
+          longitude: ipData.coords.longitude,
+          accuracy: ipData.coords.accuracy || 2000,
+        },
+        areaName: ipData.areaName || `${ipData.city || 'Chennai'}, ${ipData.state || 'Tamil Nadu'}`,
+        city: ipData.city,
+        state: ipData.state,
+        country: ipData.country,
+        postcode: ipData.postcode,
+        source: 'ip',
+        accuracyMeters: Math.round(ipData.coords.accuracy || 2000),
+      };
+
+      saveLocation(result);
+      return result;
+    }
+  } catch (ipErr) {
+    console.warn('[Geolocation] IP detection failed, checking cache:', ipErr);
+  }
+
+  // ─── TIER 3: Local Cached Location ───
+  const cached = getSavedLocation();
+  if (cached) {
+    return cached;
+  }
+
+  // ─── TIER 4: Default Centroid ───
+  return {
+    coords: DEFAULT_COORDS,
+    areaName: 'Chennai Central, Tamil Nadu',
+    source: 'preset',
+    accuracyMeters: 5000,
+  };
+}
+
+/**
+ * Continuous real-time GPS tracking using navigator.geolocation.watchPosition.
+ * Calls onUpdate on every physical device coordinate movement.
  */
 export function watchLiveLocation(
-  onUpdate: (coords: Coordinates) => void,
+  onUpdate: (result: GeolocationResult) => void,
   onError?: (err: Error) => void
 ): () => void {
   if (typeof window === 'undefined' || !navigator.geolocation) {
@@ -167,13 +322,40 @@ export function watchLiveLocation(
     return () => {};
   }
 
+  let lastLat = 0;
+  let lastLon = 0;
+
   const watchId = navigator.geolocation.watchPosition(
-    (pos) => {
-      onUpdate({
+    async (pos) => {
+      const coords: Coordinates = {
         latitude: pos.coords.latitude,
         longitude: pos.coords.longitude,
         accuracy: pos.coords.accuracy,
-      });
+      };
+
+      // Throttle reverse geocoding if movement is less than 50 meters
+      const movedDist = calculateDistance(lastLat, lastLon, coords.latitude, coords.longitude);
+      lastLat = coords.latitude;
+      lastLon = coords.longitude;
+
+      let areaName = `GPS (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`;
+      if (movedDist > 0.05) {
+        try {
+          areaName = await reverseGeocode(coords);
+        } catch {
+          // Keep coordinate label
+        }
+      }
+
+      const res: GeolocationResult = {
+        coords,
+        areaName,
+        source: 'gps',
+        accuracyMeters: Math.round(pos.coords.accuracy || 10),
+      };
+
+      saveLocation(res);
+      onUpdate(res);
     },
     (err) => {
       let msg = 'Live GPS update failed';
@@ -186,7 +368,7 @@ export function watchLiveLocation(
     },
     {
       enableHighAccuracy: true,
-      maximumAge: 3000,
+      maximumAge: 2000,
       timeout: 10000,
     }
   );
@@ -196,3 +378,28 @@ export function watchLiveLocation(
   };
 }
 
+/**
+ * Searches places live with real-time autocompletion via backend geocoder.
+ */
+export async function searchLocations(query: string, limit = 6): Promise<PlaceSearchResult[]> {
+  if (!query || query.trim().length < 2) return [];
+  try {
+    return await api.searchPlaces(query, limit);
+  } catch (err) {
+    console.warn('[Geolocation] Place search failed:', err);
+    return [];
+  }
+}
+
+/**
+ * Generates an official Google Maps turn-by-turn navigation URL with origin and destination coordinates.
+ */
+export function getDirectionsUrl(
+  from: Coordinates,
+  to: Coordinates,
+  destinationName?: string
+): string {
+  const destParam = `${to.latitude},${to.longitude}`;
+  const originParam = `${from.latitude},${from.longitude}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${originParam}&destination=${destParam}&travelmode=driving`;
+}

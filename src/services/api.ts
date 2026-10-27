@@ -510,5 +510,24 @@ export const api = {
     const res = await fetch(`${API_BASE}/health`);
     return res.json();
   },
+
+  // ─── GEOLOCATION ───────────────────────────────────────────
+  async detectLocation() {
+    const res = await fetch(`${API_BASE}/geolocation/detect`);
+    if (!res.ok) throw new Error('Failed to detect location from network');
+    return res.json();
+  },
+
+  async reverseGeocode(lat: number, lon: number) {
+    const res = await fetch(`${API_BASE}/geolocation/reverse?lat=${lat}&lon=${lon}`);
+    if (!res.ok) throw new Error('Failed to reverse geocode coordinates');
+    return res.json();
+  },
+
+  async searchPlaces(q: string, limit = 6) {
+    const res = await fetch(`${API_BASE}/geolocation/search?q=${encodeURIComponent(q)}&limit=${limit}`);
+    if (!res.ok) return [];
+    return res.json();
+  },
 };
 

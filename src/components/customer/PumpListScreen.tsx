@@ -268,6 +268,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           onSelectPump={onSelectPump}
           onProceedToBooking={(pump) => onSelectPump(pump.id)}
           currentLocation={currentLocation}
+          userCoords={activeCoords}
           onLocationChange={onLocationChange}
         />
       ) : (

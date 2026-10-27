@@ -1,7 +1,7 @@
 import React from 'react';
 import { UserRole, PumpStation, Booking, FuelType, VehicleCategory } from './types';
 import { storageService } from './services/storage';
-import { Coordinates, DEFAULT_COORDS, fetchLiveLocation } from './services/geolocation';
+import { Coordinates, DEFAULT_COORDS, fetchLiveLocation, getSavedLocation, saveLocation, GeolocationResult } from './services/geolocation';
 
 // Common Components
 import { TopBar } from './components/common/TopBar';
@@ -42,12 +42,23 @@ export const App: React.FC = () => {
   // Navigation route
   const [currentRoute, setCurrentRoute] = React.useState<string>('/customer/home');
 
-  // Location state
-  const [currentLocation, setCurrentLocation] = React.useState('Anna Nagar, Chennai');
-  const [userCoords, setUserCoords] = React.useState<Coordinates>(DEFAULT_COORDS);
+  // Location state (initialized from persistent cache, then auto-updated via GPS / IP)
+  const initialCached = React.useMemo(() => getSavedLocation(), []);
+  const [currentLocation, setCurrentLocation] = React.useState<string>(
+    initialCached?.areaName || 'Detecting Location...'
+  );
+  const [userCoords, setUserCoords] = React.useState<Coordinates>(
+    initialCached?.coords || DEFAULT_COORDS
+  );
+  const [locationSource, setLocationSource] = React.useState<string>(
+    initialCached?.source || 'detecting'
+  );
+  const [locationAccuracy, setLocationAccuracy] = React.useState<number | undefined>(
+    initialCached?.accuracyMeters
+  );
   const [isLocationModalOpen, setIsLocationModalOpen] = React.useState(false);
 
-  // Auto-detect user live location on startup
+  // Auto-detect user live location on startup (GPS with resilient IP fallback)
   React.useEffect(() => {
     fetchLiveLocation()
       .then((res) => {
@@ -55,9 +66,11 @@ export const App: React.FC = () => {
         if (res.areaName) {
           setCurrentLocation(res.areaName);
         }
+        setLocationSource(res.source);
+        setLocationAccuracy(res.accuracyMeters);
       })
       .catch((err) => {
-        console.log('GPS initialization note (using default):', err.message);
+        console.warn('[Geolocation] Startup location detection note:', err?.message || err);
       });
   }, []);
 
@@ -350,9 +363,11 @@ export const App: React.FC = () => {
         isOpen={isLocationModalOpen}
         onClose={() => setIsLocationModalOpen(false)}
         currentLocation={currentLocation}
-        onSelectLocation={(loc, coords) => {
+        currentCoords={userCoords}
+        onSelectLocation={(loc, coords, source) => {
           setCurrentLocation(loc);
           if (coords) setUserCoords(coords);
+          if (source) setLocationSource(source);
         }}
       />
 

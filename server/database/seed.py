@@ -98,6 +98,17 @@ def seed_database(db: sqlite3.Connection) -> None:
             "phone": "+91 98400 44444",
             "latitude": 12.9249, "longitude": 80.1000, "state": "Tamil Nadu", "country": "India", "timezone": "Asia/Kolkata"
         },
+        {
+            "id": "pump-bpcl-central", "name": "Bharat Petroleum – Chennai Central Express", "brand": "Bharat Petroleum", "area": "Royapuram / Central",
+            "address": "Wall Tax Road, Near Central Station, Royapuram, Chennai – 600079", "city": "Chennai", "distanceKm": 0.5, "rating": 4.6,
+            "totalReviews": 412, "isOpen": 1, "openHours": "24 Hours Open", "availableSlotsCount": 18,
+            "approxServiceTime": "4-6 mins", "fuels": ["petrol", "diesel", "premium"],
+            "prices": {"petrol": 100.75, "diesel": 92.30, "premium": 108.45},
+            "amenities": ["Air Gauge", "Clean Restrooms", "Digital Payment", "EV Charging", "Quick Mart"],
+            "imageUrl": "https://images.unsplash.com/photo-1545454675-3531b543be5d?auto=format&fit=crop&w=800&q=80",
+            "phone": "+91 98400 77777",
+            "latitude": 13.0895, "longitude": 80.2739, "state": "Tamil Nadu", "country": "India", "timezone": "Asia/Kolkata"
+        },
     ]
 
     for p in pumps:
