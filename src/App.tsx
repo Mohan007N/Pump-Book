@@ -2,6 +2,8 @@ import React from 'react';
 import { UserRole, PumpStation, Booking, FuelType, VehicleCategory } from './types';
 import { storageService } from './services/storage';
 import { Coordinates, DEFAULT_COORDS, fetchLiveLocation, getSavedLocation, saveLocation, GeolocationResult } from './services/geolocation';
+import { api } from './services/api';
+import { RefreshCw, AlertCircle, Clock } from 'lucide-react';
 
 // Common Components
 import { TopBar } from './components/common/TopBar';
@@ -134,8 +136,60 @@ export const App: React.FC = () => {
     setIsGuidedJourneyOpen(true);
   };
 
-  // Resolve current selected pump object
-  const selectedPump = selectedPumpId ? storageService.getPumpById(selectedPumpId) : undefined;
+  // Pump resolution state for direct URL / deep link navigation
+  const [asyncPump, setAsyncPump] = React.useState<PumpStation | null>(null);
+  const [isPumpLoading, setIsPumpLoading] = React.useState(false);
+  const [pumpLoadError, setPumpLoadError] = React.useState<string | null>(null);
+
+  // Extract pump ID from route if applicable
+  const routePumpId = currentRoute.startsWith('/customer/pumps/')
+    ? currentRoute.replace('/customer/pumps/', '').trim()
+    : null;
+
+  const targetPumpId = routePumpId || selectedPumpId;
+
+  // Resolve current selected pump object (storageService cache first, then asyncPump)
+  const selectedPump = React.useMemo(() => {
+    if (!targetPumpId) return null;
+    const local = storageService.getPumpById(targetPumpId);
+    if (local) return local;
+    if (asyncPump && asyncPump.id === targetPumpId) return asyncPump;
+    return null;
+  }, [targetPumpId, asyncPump]);
+
+  // If pump is in URL route but not in local storage, fetch from backend API
+  React.useEffect(() => {
+    if (!routePumpId) return;
+    const local = storageService.getPumpById(routePumpId);
+    if (local) return; // already available in local storage
+
+    let isMounted = true;
+    setIsPumpLoading(true);
+    setPumpLoadError(null);
+
+    api.getPumpById(routePumpId)
+      .then((data) => {
+        if (!isMounted) return;
+        setAsyncPump(data);
+        try {
+          const current = storageService.getPumps();
+          if (!current.some(p => p.id === data.id)) {
+            storageService.savePumps([...current, data]);
+          }
+        } catch {}
+      })
+      .catch((err) => {
+        if (!isMounted) return;
+        setPumpLoadError(err?.message || 'Forecourt station not found');
+      })
+      .finally(() => {
+        if (isMounted) setIsPumpLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [routePumpId]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col selection:bg-blue-600 selection:text-white">
@@ -222,34 +276,79 @@ export const App: React.FC = () => {
               />
             )}
 
-            {currentRoute.startsWith('/customer/pumps/') && selectedPump && (
-              <PumpDetailsScreen
-                pump={selectedPump}
-                onBack={() => setCurrentRoute('/customer/pumps')}
-                onProceedToBooking={(params) => {
-                  setBookingSlotParams(params);
-                  setCurrentRoute('/customer/booking');
-                }}
-              />
+            {currentRoute.startsWith('/customer/pumps/') && (
+              isPumpLoading ? (
+                <div className="max-w-4xl mx-auto p-16 text-center space-y-3">
+                  <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
+                  <p className="text-sm font-semibold text-slate-700">Connecting to live database & loading station details...</p>
+                </div>
+              ) : selectedPump ? (
+                <PumpDetailsScreen
+                  pump={selectedPump}
+                  onBack={() => setCurrentRoute('/customer/pumps')}
+                  onProceedToBooking={(params) => {
+                    setBookingSlotParams(params);
+                    setCurrentRoute('/customer/booking');
+                  }}
+                />
+              ) : (
+                <div className="max-w-md mx-auto my-12 p-8 bg-white rounded-2xl border border-slate-200 text-center space-y-4 shadow-xs">
+                  <div className="w-12 h-12 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-800">Station Not Found</h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {pumpLoadError || `The requested forecourt station "${routePumpId}" could not be retrieved from the database.`}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setCurrentRoute('/customer/pumps')}
+                    className="px-4 py-2 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 text-xs shadow-xs cursor-pointer"
+                  >
+                    Back to Forecourts
+                  </button>
+                </div>
+              )
             )}
 
-            {currentRoute === '/customer/booking' && bookingSlotParams && (
-              <BookingFlow
-                pump={bookingSlotParams.pump}
-                initialDate={bookingSlotParams.selectedDate}
-                initialSlot={bookingSlotParams.selectedSlot}
-                initialFuel={bookingSlotParams.selectedFuel}
-                initialVehicleType={bookingSlotParams.vehicleType}
-                initialAmount={bookingSlotParams.fuelAmount}
-                initialLitres={bookingSlotParams.fuelLitres}
-                initialBay={bookingSlotParams.allocatedBay}
-                onBack={() => setCurrentRoute(`/customer/pumps/${bookingSlotParams.pump.id}`)}
-                onBookingSuccess={(booking) => {
-                  setLastCreatedBooking(booking);
-                  setViewBookingId(booking.id);
-                  setCurrentRoute('/customer/booking/success');
-                }}
-              />
+            {currentRoute === '/customer/booking' && (
+              bookingSlotParams ? (
+                <BookingFlow
+                  pump={bookingSlotParams.pump}
+                  initialDate={bookingSlotParams.selectedDate}
+                  initialSlot={bookingSlotParams.selectedSlot}
+                  initialFuel={bookingSlotParams.selectedFuel}
+                  initialVehicleType={bookingSlotParams.vehicleType}
+                  initialAmount={bookingSlotParams.fuelAmount}
+                  initialLitres={bookingSlotParams.fuelLitres}
+                  initialBay={bookingSlotParams.allocatedBay}
+                  onBack={() => setCurrentRoute(`/customer/pumps/${bookingSlotParams.pump.id}`)}
+                  onBookingSuccess={(booking) => {
+                    setLastCreatedBooking(booking);
+                    setViewBookingId(booking.id);
+                    setCurrentRoute('/customer/booking/success');
+                  }}
+                />
+              ) : (
+                <div className="max-w-md mx-auto my-12 p-8 bg-white rounded-2xl border border-slate-200 text-center space-y-4 shadow-xs">
+                  <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+                    <Clock className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-800">No Active Booking Session</h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Please select an authorized petrol station and reserve an express fuel bay first.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setCurrentRoute('/customer/pumps')}
+                    className="px-5 py-2.5 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 text-xs shadow-xs cursor-pointer"
+                  >
+                    Browse Forecourt Stations
+                  </button>
+                </div>
+              )
             )}
 
             {currentRoute === '/customer/booking/success' && lastCreatedBooking && (

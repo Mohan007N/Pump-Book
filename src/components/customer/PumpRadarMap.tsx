@@ -143,7 +143,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const [fuelFilter, setFuelFilter] = useState<FuelType | 'all'>('all');
   const [brandFilter, setBrandFilter] = useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = useState(false);
-  const [radiusFilter, setRadiusFilter] = useState<'5km' | 'all'>('5km');
+  const [radiusFilter, setRadiusFilter] = useState<'2km' | '3km' | '5km' | 'all'>('5km');
 
   // Engine & Layer State
   const [engine, setEngine] = useState<MapEngineType>(() => {
@@ -233,12 +233,22 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }, [pumpsWithDynamicDistance, searchQuery, fuelFilter, brandFilter, onlyOpen]);
 
+  const stationsWithin2km = useMemo(() => {
+    return pumpsWithDynamicDistance.filter((p) => p.distanceKm <= 2.0);
+  }, [pumpsWithDynamicDistance]);
+
+  const stationsWithin3km = useMemo(() => {
+    return pumpsWithDynamicDistance.filter((p) => p.distanceKm <= 3.0);
+  }, [pumpsWithDynamicDistance]);
+
   const stationsWithin5km = useMemo(() => {
     return pumpsWithDynamicDistance.filter((p) => p.distanceKm <= 5.0);
   }, [pumpsWithDynamicDistance]);
 
   const sidebarPumps = useMemo(() => {
     return filteredPumps.filter((p) => {
+      if (radiusFilter === '2km') return p.distanceKm <= 2.0;
+      if (radiusFilter === '3km') return p.distanceKm <= 3.0;
       if (radiusFilter === '5km') return p.distanceKm <= 5.0;
       return true;
     });
@@ -468,25 +478,29 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
       }
       if (googleCircleRef.current) {
         googleCircleRef.current.setMap(null);
+        googleCircleRef.current = null;
       }
 
-      // 5 km radius circle overlay
-      const circle = new google.maps.Circle({
-        strokeColor: '#2563EB',
-        strokeOpacity: 0.85,
-        strokeWeight: 2,
-        fillColor: '#3B82F6',
-        fillOpacity: 0.12,
-        map: googleMapRef.current,
-        center: { lat: userCoords.latitude, lng: userCoords.longitude },
-        radius: 5000,
-      });
-      googleCircleRef.current = circle;
+      // Radius circle overlay (only when a specific radius is active)
+      const radiusMeters = radiusFilter === '2km' ? 2000 : radiusFilter === '3km' ? 3000 : radiusFilter === '5km' ? 5000 : 0;
+      if (radiusMeters > 0) {
+        const circle = new google.maps.Circle({
+          strokeColor: '#2563EB',
+          strokeOpacity: 0.85,
+          strokeWeight: 2,
+          fillColor: '#3B82F6',
+          fillOpacity: 0.12,
+          map: googleMapRef.current,
+          center: { lat: userCoords.latitude, lng: userCoords.longitude },
+          radius: radiusMeters,
+        });
+        googleCircleRef.current = circle;
+      }
 
       const userMarker = new google.maps.Marker({
         position: { lat: userCoords.latitude, lng: userCoords.longitude },
         map: googleMapRef.current,
-        title: `Your Location: ${locationName} (5 km Express Zone)`,
+        title: `Your Location: ${locationName} (${radiusFilter === 'all' ? 'All Areas' : radiusFilter + ' Express Zone'})`,
         zIndex: 1000,
         icon: {
           path: google.maps.SymbolPath.CIRCLE,
@@ -505,21 +519,24 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     if (engine === 'leaflet' && leafletMapRef.current && userMarkerLayerRef.current) {
       userMarkerLayerRef.current.clearLayers();
 
-      // Draw 5 km radius circle overlay
-      L.circle([userCoords.latitude, userCoords.longitude], {
-        radius: 5000,
-        color: '#2563EB',
-        weight: 2,
-        opacity: 0.8,
-        fillColor: '#3B82F6',
-        fillOpacity: 0.12,
-        dashArray: '6, 6',
-      })
-        .bindTooltip(`<b>5 km Express Radius Zone</b><br/><span style="font-size:10px;color:#64748b;">${locationName}</span>`, {
-          direction: 'center',
-          className: 'shadow-xs text-xs font-semibold',
+      // Draw dynamic radius circle overlay
+      const radiusMeters = radiusFilter === '2km' ? 2000 : radiusFilter === '3km' ? 3000 : radiusFilter === '5km' ? 5000 : 0;
+      if (radiusMeters > 0) {
+        L.circle([userCoords.latitude, userCoords.longitude], {
+          radius: radiusMeters,
+          color: '#2563EB',
+          weight: 2,
+          opacity: 0.8,
+          fillColor: '#3B82F6',
+          fillOpacity: 0.12,
+          dashArray: '6, 6',
         })
-        .addTo(userMarkerLayerRef.current);
+          .bindTooltip(`<b>${radiusFilter} Express Radius Zone</b><br/><span style="font-size:10px;color:#64748b;">${locationName}</span>`, {
+            direction: 'center',
+            className: 'shadow-xs text-xs font-semibold',
+          })
+          .addTo(userMarkerLayerRef.current);
+      }
 
       const userHtml = `
         <div style="position: relative; width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; pointer-events: none;">
@@ -540,21 +557,47 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         icon: userIcon,
         zIndexOffset: 1000,
       })
-        .bindTooltip(`<b>Your Live Location</b><br/><span style="font-size:11px;color:#64748b;">${locationName} (5 km Zone Active)</span>`, {
+        .bindTooltip(`<b>Your Live Location</b><br/><span style="font-size:11px;color:#64748b;">${locationName} (${radiusFilter === 'all' ? 'All Areas' : radiusFilter + ' Zone Active'})</span>`, {
           direction: 'top',
           offset: [0, -12],
           className: 'shadow-sm',
         })
         .addTo(userMarkerLayerRef.current);
     }
-  }, [userCoords, locationName, engine]);
+  }, [userCoords, locationName, engine, radiusFilter]);
 
   // ─── Render Turn-by-Turn Route ────────────────────────────────
   useEffect(() => {
     if (!userCoords || !selectedPump?.latitude || !selectedPump?.longitude) return;
 
     if (engine === 'google' && googleMapRef.current && typeof google !== 'undefined') {
+      const renderPolylineFallback = () => {
+        if (googleDirectionsRendererRef.current) {
+          try {
+            googleDirectionsRendererRef.current.setDirections({ routes: [] });
+          } catch {}
+        }
+        if (googlePolylineRef.current) {
+          googlePolylineRef.current.setMap(null);
+        }
+        googlePolylineRef.current = new google.maps.Polyline({
+          path: [
+            { lat: userCoords.latitude, lng: userCoords.longitude },
+            { lat: selectedPump.latitude, lng: selectedPump.longitude },
+          ],
+          geodesic: true,
+          strokeColor: '#2563EB',
+          strokeOpacity: 0.85,
+          strokeWeight: 4,
+          map: googleMapRef.current,
+        });
+      };
+
       try {
+        if (!google.maps.DirectionsService) {
+          renderPolylineFallback();
+          return;
+        }
         const directionsService = new google.maps.DirectionsService();
         directionsService.route(
           {
@@ -570,29 +613,13 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
                 googlePolylineRef.current = null;
               }
             } else {
-              // Direct polyline fallback on Google Map
-              if (googleDirectionsRendererRef.current) {
-                googleDirectionsRendererRef.current.setDirections({ routes: [] });
-              }
-              if (googlePolylineRef.current) {
-                googlePolylineRef.current.setMap(null);
-              }
-              googlePolylineRef.current = new google.maps.Polyline({
-                path: [
-                  { lat: userCoords.latitude, lng: userCoords.longitude },
-                  { lat: selectedPump.latitude, lng: selectedPump.longitude },
-                ],
-                geodesic: true,
-                strokeColor: '#2563EB',
-                strokeOpacity: 0.85,
-                strokeWeight: 4,
-                map: googleMapRef.current,
-              });
+              // Silently fall through to direct polyline without throwing errors
+              renderPolylineFallback();
             }
           }
         );
       } catch {
-        // Fallback gracefully
+        renderPolylineFallback();
       }
       return;
     }
@@ -1161,9 +1188,34 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             </div>
 
             {/* Radius Filter Pills in Sidebar */}
-            <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-1.5 bg-slate-50/60">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Radius:</span>
-              <div className="flex items-center gap-1">
+            <div className="px-3 py-2 border-b border-slate-100 flex flex-col gap-1.5 bg-slate-50/60">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Radius Filter:</span>
+                <span className="text-[10px] text-slate-500 font-semibold">{sidebarPumps.length} visible</span>
+              </div>
+              <div className="flex items-center gap-1 flex-wrap">
+                <button
+                  onClick={() => setRadiusFilter('2km')}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    radiusFilter === '2km'
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {radiusFilter === '2km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
+                  <span>≤ 2 km ({stationsWithin2km.length})</span>
+                </button>
+                <button
+                  onClick={() => setRadiusFilter('3km')}
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                    radiusFilter === '3km'
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {radiusFilter === '3km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
+                  <span>≤ 3 km ({stationsWithin3km.length})</span>
+                </button>
                 <button
                   onClick={() => setRadiusFilter('5km')}
                   className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center gap-1 ${
@@ -1172,7 +1224,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
                       : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  {radiusFilter === '5km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
                   <span>≤ 5 km ({stationsWithin5km.length})</span>
                 </button>
                 <button
@@ -1192,7 +1244,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-2 space-y-1">
               {sidebarPumps.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500 space-y-2">
-                  <p className="font-semibold text-slate-700">No forecourts within 5 km of this hub.</p>
+                  <p className="font-semibold text-slate-700">No forecourts within {radiusFilter} of this hub.</p>
                   <p className="text-[11px] text-slate-400">All forecourts in Chennai are shown as pins on the map.</p>
                   <button
                     onClick={() => setRadiusFilter('all')}

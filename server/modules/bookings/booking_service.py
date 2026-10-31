@@ -49,6 +49,62 @@ class BookingService:
         return booking_repository.find_all()
 
     @staticmethod
+    def get_my_bookings(
+        user_id: Optional[str],
+        tab: Optional[str] = "all",
+        page: int = 1,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        target_user = user_id or "user-customer-demo"
+        all_user_bookings = booking_repository.find_by_customer_id(target_user)
+
+        upcoming_statuses = {"CONFIRMED", "ARRIVING", "ARRIVED", "FUELING", "AWAITING_PAYMENT", "HOLDING", "INITIATED", "QR_VALIDATED"}
+        completed_statuses = {"COMPLETED"}
+        cancelled_statuses = {"CANCELLED", "EXPIRED", "NO_SHOW", "REFUNDED", "REFUND_PENDING"}
+
+        count_all = len(all_user_bookings)
+        count_upcoming = 0
+        count_completed = 0
+        count_cancelled = 0
+
+        for b in all_user_bookings:
+            st = (b.get("bookingStatus") or "").upper()
+            if st in upcoming_statuses:
+                count_upcoming += 1
+            elif st in completed_statuses:
+                count_completed += 1
+            elif st in cancelled_statuses:
+                count_cancelled += 1
+
+        tab_norm = (tab or "all").lower().strip()
+        if tab_norm == "upcoming":
+            filtered = [b for b in all_user_bookings if (b.get("bookingStatus") or "").upper() in upcoming_statuses]
+        elif tab_norm == "completed":
+            filtered = [b for b in all_user_bookings if (b.get("bookingStatus") or "").upper() in completed_statuses]
+        elif tab_norm == "cancelled":
+            filtered = [b for b in all_user_bookings if (b.get("bookingStatus") or "").upper() in cancelled_statuses]
+        else:
+            filtered = all_user_bookings
+
+        total = len(filtered)
+        start = max(0, (page - 1) * limit)
+        end = start + limit
+        paginated = filtered[start:end]
+
+        return {
+            "bookings": paginated,
+            "total": total,
+            "page": page,
+            "limit": limit,
+            "stats": {
+                "all": count_all,
+                "upcoming": count_upcoming,
+                "completed": count_completed,
+                "cancelled": count_cancelled,
+            }
+        }
+
+    @staticmethod
     def get_booking_by_id(booking_id: str) -> dict[str, Any]:
         booking = booking_repository.find_by_id(booking_id)
         if not booking:

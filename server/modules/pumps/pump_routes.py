@@ -57,6 +57,30 @@ async def search_pumps(
     })
 
 
+@router.get("/nearby")
+async def get_nearby_pumps(
+    lat: float = Query(..., description="Latitude"),
+    lng: float = Query(..., description="Longitude"),
+    radiusKm: float = Query(5.0, description="Radius in kilometers"),
+    fuelType: Optional[str] = Query(None, description="petrol, diesel, cng, ev"),
+    isOpen: Optional[str] = Query(None, description="true/false"),
+    limit: Optional[int] = Query(None, description="Max results to return"),
+    _user: Any = Depends(get_optional_user)
+) -> list[dict[str, Any]]:
+    is_open_bool = None
+    if isOpen is not None:
+        is_open_bool = isOpen.lower() in ("true", "1")
+
+    return pump_service.get_nearby(
+        lat=lat,
+        lng=lng,
+        radius_km=radiusKm,
+        fuel_type=fuelType,
+        is_open=is_open_bool,
+        limit=limit
+    )
+
+
 @router.get("/{pump_id}")
 async def get_pump(
     pump_id: str,

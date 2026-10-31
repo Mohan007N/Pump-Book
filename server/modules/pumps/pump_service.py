@@ -35,5 +35,23 @@ class PumpService:
     def search(filters: dict[str, Any]) -> list[dict[str, Any]]:
         return pump_repository.search(filters)
 
+    @staticmethod
+    def get_nearby(
+        lat: float,
+        lng: float,
+        radius_km: float = 5.0,
+        fuel_type: Optional[str] = None,
+        is_open: Optional[bool] = None,
+        limit: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        return pump_repository.find_nearby(
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            fuel_type=fuel_type,
+            is_open=is_open,
+            limit=limit,
+        )
+
 
 pump_service = PumpService()

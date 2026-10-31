@@ -1,6 +1,6 @@
 # server/modules/bookings/booking_routes.py
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel
 from server.modules.bookings.booking_service import booking_service
 from server.middleware.auth import get_current_user, require_roles
@@ -54,6 +54,17 @@ async def get_queue(
     _user: Any = Depends(require_roles("attendant", "owner", "admin"))
 ) -> list[dict[str, Any]]:
     return booking_service.get_queue_for_pump(pump_id)
+
+
+@router.get("/me")
+async def get_my_bookings(
+    tab: Optional[str] = Query("all", description="upcoming, completed, cancelled, all"),
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=100),
+    user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, Any]:
+    user_id = user.get("userId") or user.get("id")
+    return booking_service.get_my_bookings(user_id=user_id, tab=tab, page=page, limit=limit)
 
 
 @router.get("/{booking_id}")

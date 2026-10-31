@@ -31,7 +31,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [stationPrices, setStationPrices] = React.useState<Record<string, FuelPriceItem[]>>({});
   const [search, setSearch] = React.useState('');
   const [viewMode, setViewMode] = React.useState<'list' | 'radar'>(initialViewMode);
-  const [radiusFilter, setRadiusFilter] = React.useState<'5km' | '10km' | 'all'>('5km');
+  const [radiusFilter, setRadiusFilter] = React.useState<'2km' | '3km' | '5km' | 'all'>('5km');
   const [selectedBrand, setSelectedBrand] = React.useState<string>('ALL');
   const [selectedFuel, setSelectedFuel] = React.useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = React.useState(false);
@@ -81,6 +81,14 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
     });
   }, [pumps, activeCoords]);
 
+  const stationsWithin2kmCount = React.useMemo(() => {
+    return pumpsWithDistance.filter(p => p.distanceKm <= 2.0).length;
+  }, [pumpsWithDistance]);
+
+  const stationsWithin3kmCount = React.useMemo(() => {
+    return pumpsWithDistance.filter(p => p.distanceKm <= 3.0).length;
+  }, [pumpsWithDistance]);
+
   const stationsWithin5kmCount = React.useMemo(() => {
     return pumpsWithDistance.filter(p => p.distanceKm <= 5.0).length;
   }, [pumpsWithDistance]);
@@ -97,9 +105,11 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
       const matchRadius =
         radiusFilter === 'all'
           ? true
-          : radiusFilter === '5km'
-          ? p.distanceKm <= 5.0
-          : p.distanceKm <= 10.0;
+          : radiusFilter === '2km'
+          ? p.distanceKm <= 2.0
+          : radiusFilter === '3km'
+          ? p.distanceKm <= 3.0
+          : p.distanceKm <= 5.0;
       return matchSearch && matchBrand && matchFuel && matchOpen && matchRadius;
     })
     .sort((a, b) => {
@@ -168,12 +178,34 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           />
         </div>
 
-        {/* Radius Filter Strip (5km, 10km, All) */}
+        {/* Radius Filter Strip (2km, 3km, 5km, All) */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs pt-1 border-b border-slate-100 pb-2">
           <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider shrink-0 flex items-center gap-1">
             <Compass className="w-3.5 h-3.5 text-blue-600" />
             <span>Radius:</span>
           </span>
+          <button
+            onClick={() => setRadiusFilter('2km')}
+            className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
+              radiusFilter === '2km'
+                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {radiusFilter === '2km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
+            <span>≤ 2 km ({stationsWithin2kmCount})</span>
+          </button>
+          <button
+            onClick={() => setRadiusFilter('3km')}
+            className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
+              radiusFilter === '3km'
+                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {radiusFilter === '3km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
+            <span>≤ 3 km ({stationsWithin3kmCount})</span>
+          </button>
           <button
             onClick={() => setRadiusFilter('5km')}
             className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
@@ -182,18 +214,8 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
                 : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>≤ 5 km Radius ({stationsWithin5kmCount})</span>
-          </button>
-          <button
-            onClick={() => setRadiusFilter('10km')}
-            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap border transition-all cursor-pointer ${
-              radiusFilter === '10km'
-                ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-bold'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            ≤ 10 km
+            {radiusFilter === '5km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
+            <span>≤ 5 km ({stationsWithin5kmCount})</span>
           </button>
           <button
             onClick={() => setRadiusFilter('all')}

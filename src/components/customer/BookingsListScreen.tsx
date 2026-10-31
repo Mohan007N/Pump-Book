@@ -15,7 +15,7 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
   onSelectBooking,
   onNavigateHome,
 }) => {
-  const [activeTab, setActiveTab] = React.useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
+  const [activeTab, setActiveTab] = React.useState<'all' | 'upcoming' | 'completed' | 'cancelled'>('upcoming');
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
@@ -26,14 +26,14 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
   const fetchRealBookings = React.useCallback(async (showRefreshing = false) => {
     if (showRefreshing) setIsRefreshing(true);
     try {
-      const realData = await api.getBookings();
-      if (Array.isArray(realData)) {
-        setBookings(realData);
-        // Also update local storage cache for offline resilience
-        try {
-          localStorage.setItem('fuelslot_bookings', JSON.stringify(realData));
-        } catch {}
-      }
+      // Call secure /api/v1/bookings/me endpoint
+      const res = await api.getMyBookings();
+      const realData = Array.isArray(res) ? res : (res?.bookings || []);
+      setBookings(realData);
+      // Also update local storage cache for offline resilience
+      try {
+        localStorage.setItem('fuelslot_bookings', JSON.stringify(realData));
+      } catch {}
     } catch (err) {
       console.warn('Backend fetch failed, falling back to local storage cache:', err);
       setBookings(storageService.getBookings());
@@ -90,14 +90,23 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
     }
   };
 
+  const isUpcoming = (status: string) =>
+    status === 'CONFIRMED' || status === 'ARRIVING' || status === 'ARRIVED' ||
+    status === 'FUELING' || status === 'AWAITING_PAYMENT' || status === 'HOLDING' ||
+    status === 'INITIATED' || status === 'QR_VALIDATED';
+
+  const isCompleted = (status: string) => status === 'COMPLETED';
+
+  const isCancelled = (status: string) =>
+    status === 'CANCELLED' || status === 'EXPIRED' || status === 'NO_SHOW' ||
+    status === 'REFUNDED' || status === 'REFUND_PENDING';
+
   const filtered = bookings.filter(b => {
-    if (activeTab === 'upcoming') {
-      return b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING' || b.bookingStatus === 'AWAITING_PAYMENT';
-    }
-    if (activeTab === 'completed') {
-      return b.bookingStatus === 'COMPLETED';
-    }
-    return b.bookingStatus === 'CANCELLED' || b.bookingStatus === 'EXPIRED';
+    const st = b.bookingStatus as string;
+    if (activeTab === 'all') return true;
+    if (activeTab === 'upcoming') return isUpcoming(st);
+    if (activeTab === 'completed') return isCompleted(st);
+    return isCancelled(st);
   });
 
   return (
@@ -144,9 +153,10 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
           {/* Tabs */}
           <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 self-start sm:self-auto">
             {[
-              { id: 'upcoming', label: 'Upcoming', count: bookings.filter(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING' || b.bookingStatus === 'AWAITING_PAYMENT').length },
-              { id: 'completed', label: 'Completed', count: bookings.filter(b => b.bookingStatus === 'COMPLETED').length },
-              { id: 'cancelled', label: 'Cancelled', count: bookings.filter(b => b.bookingStatus === 'CANCELLED' || b.bookingStatus === 'EXPIRED').length },
+              { id: 'all', label: 'All', count: bookings.length },
+              { id: 'upcoming', label: 'Upcoming', count: bookings.filter(b => isUpcoming(b.bookingStatus as string)).length },
+              { id: 'completed', label: 'Completed', count: bookings.filter(b => isCompleted(b.bookingStatus as string)).length },
+              { id: 'cancelled', label: 'Cancelled', count: bookings.filter(b => isCancelled(b.bookingStatus as string)).length },
             ].map(tab => (
               <button
                 key={tab.id}
@@ -187,7 +197,7 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                 : `You have no ${activeTab} fuel reservations recorded in the database.`}
             </p>
           </div>
-          {activeTab === 'upcoming' && (
+          {(activeTab === 'upcoming' || activeTab === 'all') && (
             <Button size="md" onClick={onNavigateHome}>
               Find a Station & Reserve
             </Button>

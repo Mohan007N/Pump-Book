@@ -197,10 +197,43 @@ export const api = {
     return res.json();
   },
 
+  async getNearbyPumps(params: {
+    lat: number;
+    lng: number;
+    radiusKm?: number;
+    fuelType?: string;
+    isOpen?: boolean;
+    limit?: number;
+  }): Promise<PumpStation[]> {
+    const q = new URLSearchParams();
+    q.set('lat', String(params.lat));
+    q.set('lng', String(params.lng));
+    if (params.radiusKm !== undefined) q.set('radiusKm', String(params.radiusKm));
+    if (params.fuelType) q.set('fuelType', params.fuelType);
+    if (params.isOpen !== undefined) q.set('isOpen', String(params.isOpen));
+    if (params.limit !== undefined) q.set('limit', String(params.limit));
+    const res = await authFetch(`${API_BASE}/pumps/nearby?${q}`);
+    if (!res.ok) throw new Error(`Failed to fetch nearby pumps: ${res.statusText}`);
+    return res.json();
+  },
+
   async getBookings(customerId?: string): Promise<Booking[]> {
     const query = customerId ? `?customerId=${encodeURIComponent(customerId)}` : '';
     const res = await authFetch(`${API_BASE}/bookings${query}`);
     if (!res.ok) throw new Error(`Failed to fetch bookings: ${res.statusText}`);
+    return res.json();
+  },
+
+  async getMyBookings(tab: string = 'all', page: number = 1, limit: number = 50): Promise<{
+    bookings: Booking[];
+    total: number;
+    page: number;
+    limit: number;
+    stats: { all: number; upcoming: number; completed: number; cancelled: number };
+  }> {
+    const q = new URLSearchParams({ tab, page: String(page), limit: String(limit) });
+    const res = await authFetch(`${API_BASE}/bookings/me?${q}`);
+    if (!res.ok) throw new Error(`Failed to fetch my bookings: ${res.statusText}`);
     return res.json();
   },
 

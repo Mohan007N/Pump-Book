@@ -17,6 +17,23 @@ def deserialize_pump(row: Any) -> dict[str, Any]:
     return data
 
 
+import math
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Calculates real great-circle distance between two GPS coordinates in kilometers."""
+    R = 6371.0  # Earth's radius in km
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dlat / 2.0) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * (math.sin(dlon / 2.0) ** 2)
+    )
+    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+    return round(R * c, 2)
+
+
 class PumpRepository:
     @staticmethod
     def find_all(status: Optional[str] = None) -> list[dict[str, Any]]:
@@ -36,6 +53,74 @@ class PumpRepository:
         return deserialize_pump(row) if row else None
 
     @staticmethod
+    def find_nearby(
+        lat: float,
+        lng: float,
+        radius_km: float = 5.0,
+        fuel_type: Optional[str] = None,
+        is_open: Optional[bool] = None,
+        limit: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Finds partner stations filtered by real geographic distance.
+        Authoritative source: Only returns APPROVED FuelSlot partner stations.
+        """
+        from server.database.repositories.fuel_price_repository import fuel_price_repository
+
+        sql = "SELECT * FROM pumps WHERE approvalStatus = 'APPROVED'"
+        params: list[Any] = []
+        if is_open is not None:
+            sql += " AND isOpen = ?"
+            params.append(1 if is_open else 0)
+
+        cursor = get_db().execute(sql, tuple(params))
+        all_approved = [deserialize_pump(row) for row in cursor.fetchall()]
+
+        nearby: list[dict[str, Any]] = []
+        for p in all_approved:
+            plat = p.get("latitude")
+            plng = p.get("longitude")
+            if plat is None or plng is None:
+                continue
+
+            dist = haversine_km(lat, lng, float(plat), float(plng))
+            p["distanceKm"] = dist
+
+            # Fuel type filter if requested
+            if fuel_type and fuel_type.lower() != "all":
+                fuels = [str(f).lower() for f in p.get("fuels", [])]
+                if fuel_type.lower() not in fuels:
+                    continue
+
+            # Radius filter (only if radius_km > 0)
+            if radius_km > 0 and dist > radius_km:
+                continue
+
+            # Attach verified fuel prices
+            try:
+                prices_list = fuel_price_repository.get_prices_for_pump(p["id"])
+                p["fuelPrices"] = prices_list
+                # Merge into prices dict for backward compatibility
+                if prices_list:
+                    price_dict = dict(p.get("prices") or {})
+                    for pr in prices_list:
+                        cat = pr.get("fuelCategory", "").lower()
+                        if cat:
+                            price_dict[cat] = pr.get("pricePerUnit")
+                    p["prices"] = price_dict
+            except Exception:
+                p["fuelPrices"] = []
+
+            nearby.append(p)
+
+        # Sort by exact geographic distance ascending
+        nearby.sort(key=lambda x: x["distanceKm"])
+
+        if limit and limit > 0:
+            return nearby[:limit]
+        return nearby
+
+    @staticmethod
     def create(p: dict[str, Any]) -> dict[str, Any]:
         db = get_db()
         pump_id = p.get("id") or f"pump-{int(time.time() * 1000)}"
@@ -47,8 +132,8 @@ class PumpRepository:
             INSERT INTO pumps (
               id, name, brand, area, address, city, distanceKm, rating, totalReviews,
               isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
-              amenities, imageUrl, phone, approvalStatus
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             pump_id, p.get("name", "New Station"), p.get("brand", "HP"),
             p.get("area", "City Center"), p.get("address", ""),
@@ -62,7 +147,10 @@ class PumpRepository:
             json.dumps(prices) if not isinstance(prices, str) else prices,
             json.dumps(amenities) if not isinstance(amenities, str) else amenities,
             p.get("imageUrl", ""), p.get("phone", ""),
-            p.get("approvalStatus", "PENDING")
+            p.get("approvalStatus", "PENDING"),
+            p.get("latitude"), p.get("longitude"),
+            p.get("state", "Tamil Nadu"), p.get("country", "India"),
+            p.get("timezone", "Asia/Kolkata")
         ))
         db.commit()
         return PumpRepository.find_by_id(pump_id)  # type: ignore
