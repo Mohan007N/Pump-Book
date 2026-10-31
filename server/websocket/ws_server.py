@@ -33,8 +33,18 @@ async def websocket_endpoint(websocket: WebSocket):
 
                 if msg_type == "subscribe" and channel:
                     manager.subscribe(client, channel)
+                    await websocket.send_text(json.dumps({
+                        "type": "SUBSCRIBED",
+                        "channel": channel,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }))
                 elif msg_type == "unsubscribe" and channel:
                     manager.unsubscribe(client, channel)
+                    await websocket.send_text(json.dumps({
+                        "type": "UNSUBSCRIBED",
+                        "channel": channel,
+                        "timestamp": datetime.now(timezone.utc).isoformat()
+                    }))
                 elif msg_type == "ping":
                     await websocket.send_text(json.dumps({
                         "type": "pong",

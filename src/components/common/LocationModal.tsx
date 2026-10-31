@@ -9,7 +9,6 @@ import {
   Search,
   Compass,
   Radio,
-  ExternalLink,
 } from 'lucide-react';
 import {
   fetchLiveLocation,

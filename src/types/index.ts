@@ -205,3 +205,86 @@ export interface PumpRegistrationData {
   gstNumber: string;
   licenseNumber: string;
 }
+
+export type BayStatus = 'AVAILABLE' | 'RESERVED' | 'OCCUPIED' | 'DISPENSING' | 'MAINTENANCE' | 'EMERGENCY_STOP';
+
+export interface BayTelemetry {
+  flowRate: number;
+  dispensedLitres: number;
+  targetLitres: number;
+  dispensedAmount: number;
+  targetAmount: number;
+  nozzleStatus: 'DOCKED' | 'LIFTED' | 'DISPENSING';
+  pressureBar: number;
+}
+
+export interface BayTurnaround {
+  occupiedAt: string | null;
+  dispenseStartedAt: string | null;
+  targetDurationSeconds: number;
+  elapsedSeconds: number;
+  slaStatus: 'ON_TRACK' | 'WARNING' | 'BREACHED';
+}
+
+export interface ForecourtBay {
+  id: string;
+  pumpId: string;
+  bayNumber: number;
+  name: string;
+  category: 'EXPRESS' | 'REGULAR' | 'SPECIALTY';
+  products: string[];
+  nozzleCount: number;
+  status: BayStatus;
+  currentBooking: {
+    id: string;
+    customerName: string;
+    vehicleNumber: string;
+    vehicleType: string;
+    fuelType: string;
+    litres: number;
+    estimatedAmount: number;
+    actualAmount?: number;
+    timeSlot: string;
+    bookingStatus: string;
+  } | null;
+  assignedAttendant: {
+    name: string;
+    role: string;
+    phone: string;
+  };
+  telemetry: BayTelemetry;
+  turnaround: BayTurnaround;
+  updatedAt: string;
+}
+
+export interface ForecourtKPIs {
+  pumpId: string;
+  totalBays: number;
+  occupiedBays: number;
+  dispensingBays: number;
+  availableBays: number;
+  currentFlowRateLitresPerMin: number;
+  avgTurnaroundMinutes: number;
+  queueWaitingCount: number;
+  timestamp: string;
+}
+
+export interface OutboxEvent {
+  id: string;
+  event_type: string;
+  aggregate_type: string;
+  aggregate_id: string;
+  payload: any;
+  status: 'PENDING' | 'PUBLISHED' | 'FAILED';
+  attempts: number;
+  error: string | null;
+  createdAt: string;
+  processedAt: string | null;
+}
+
+export interface OutboxStats {
+  pending: number;
+  published: number;
+  failed: number;
+  total: number;
+}

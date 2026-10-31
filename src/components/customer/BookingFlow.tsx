@@ -12,7 +12,6 @@ import {
   Building2,
   Smartphone,
   X,
-  ExternalLink,
   Zap,
 } from 'lucide-react';
 import { PumpStation, FuelType, Booking, FuelPriceItem, VehicleCategory } from '../../types';
@@ -101,7 +100,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [orderRefId, setOrderRefId] = useState('ORD-582910');
   const [activeBooking, setActiveBooking] = useState<Booking | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
-  const [isRazorpayLoaded, setIsRazorpayLoaded] = useState<boolean>(() => {
+  const [_isRazorpayLoaded, setIsRazorpayLoaded] = useState<boolean>(() => {
     return typeof window !== 'undefined' && !!(window as any).Razorpay;
   });
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);

@@ -1,4 +1,4 @@
-import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus, VehicleCategory } from '../types';
+import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus, VehicleCategory, ForecourtBay, ForecourtKPIs, OutboxEvent, OutboxStats } from '../types';
 
 const API_BASE = '/api';
 
@@ -318,6 +318,67 @@ export const api = {
 
   async getQueue(pumpId: string): Promise<Booking[]> {
     return this.getForecourtQueue(pumpId);
+  },
+
+  // ─── FORECOURT BAYS & TELEMETRY ───────────────────────────
+  async getForecourtBays(pumpId: string): Promise<ForecourtBay[]> {
+    const res = await authFetch(`${API_BASE}/forecourt/bays/${encodeURIComponent(pumpId)}`);
+    if (!res.ok) throw new Error('Failed to fetch forecourt bays');
+    return res.json();
+  },
+
+  async getForecourtKPIs(pumpId: string): Promise<ForecourtKPIs> {
+    const res = await authFetch(`${API_BASE}/forecourt/kpis/${encodeURIComponent(pumpId)}`);
+    if (!res.ok) throw new Error('Failed to fetch forecourt KPIs');
+    return res.json();
+  },
+
+  async dispatchBayAction(
+    pumpId: string,
+    bayId: string,
+    action: string,
+    payload?: { bookingId?: string; notes?: string }
+  ): Promise<ForecourtBay> {
+    const res = await authFetch(`${API_BASE}/forecourt/bays/${encodeURIComponent(pumpId)}/${encodeURIComponent(bayId)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, ...payload }),
+    });
+    if (!res.ok) throw new Error(`Failed to execute bay action: ${res.statusText}`);
+    return res.json();
+  },
+
+  async updateBayTelemetry(
+    pumpId: string,
+    bayId: string,
+    telemetry: { flowRate?: number; dispensedLitres?: number; dispensedAmount?: number; nozzleStatus?: string }
+  ): Promise<ForecourtBay> {
+    const res = await authFetch(`${API_BASE}/forecourt/bays/${encodeURIComponent(pumpId)}/${encodeURIComponent(bayId)}/telemetry`, {
+      method: 'POST',
+      body: JSON.stringify(telemetry),
+    });
+    if (!res.ok) throw new Error(`Failed to update bay telemetry: ${res.statusText}`);
+    return res.json();
+  },
+
+  // ─── OUTBOX WORKER CONTROL ────────────────────────────────
+  async getOutboxStatus(): Promise<{ stats: OutboxStats; workerStatus: string; intervalSeconds: number }> {
+    const res = await authFetch(`${API_BASE}/forecourt/outbox/status`);
+    if (!res.ok) throw new Error('Failed to fetch outbox status');
+    return res.json();
+  },
+
+  async getRecentOutboxEvents(limit: number = 20): Promise<OutboxEvent[]> {
+    const res = await authFetch(`${API_BASE}/forecourt/outbox/events?limit=${limit}`);
+    if (!res.ok) throw new Error('Failed to fetch outbox events');
+    return res.json();
+  },
+
+  async flushOutbox(): Promise<{ success: boolean; processedCount: number; message: string }> {
+    const res = await authFetch(`${API_BASE}/forecourt/outbox/flush`, {
+      method: 'POST',
+    });
+    if (!res.ok) throw new Error('Failed to flush outbox events');
+    return res.json();
   },
 
   // ─── SLOTS ─────────────────────────────────────────────────

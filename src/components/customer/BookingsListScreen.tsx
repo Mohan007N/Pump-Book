@@ -1,5 +1,5 @@
 import React from 'react';
-import { Ticket, Clock, ChevronRight, RefreshCw, CheckCircle2, AlertCircle, Ban, X } from 'lucide-react';
+import { Ticket, Clock, ChevronRight, RefreshCw, CheckCircle2, Ban, X } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';

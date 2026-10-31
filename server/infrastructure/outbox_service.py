@@ -101,5 +101,48 @@ class OutboxService:
         if hasattr(db, "commit"):
             db.commit()
 
+    @staticmethod
+    def get_stats(db: Optional[Any] = None) -> dict[str, Any]:
+        """Returns aggregate status counts for outbox queue monitoring."""
+        db_conn = db or get_db()
+        cursor = db_conn.execute(
+            """
+            SELECT status, COUNT(*) as count
+            FROM outbox_events
+            GROUP BY status
+            """
+        )
+        counts = {row["status"]: row["count"] for row in cursor.fetchall()}
+        return {
+            "pending": counts.get("PENDING", 0),
+            "published": counts.get("PUBLISHED", 0),
+            "failed": counts.get("FAILED", 0),
+            "total": sum(counts.values())
+        }
+
+    @staticmethod
+    def get_recent_events(db: Optional[Any] = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Returns the most recent outbox events for dispatcher audit stream."""
+        db_conn = db or get_db()
+        cursor = db_conn.execute(
+            """
+            SELECT * FROM outbox_events
+            ORDER BY createdAt DESC
+            LIMIT ?
+            """,
+            (limit,)
+        )
+        rows = cursor.fetchall()
+        result = []
+        for r in rows:
+            data = dict(r)
+            if isinstance(data.get("payload"), str):
+                try:
+                    data["payload"] = json.loads(data["payload"])
+                except Exception:
+                    pass
+            result.append(data)
+        return result
+
 
 outbox_service = OutboxService()

@@ -60,6 +60,19 @@ def handle_booking_created(data: dict) -> None:
             }
         })
 
+        ws_broadcast(f"forecourt:{pump_id}", {
+            "type": "FORECOURT_BAY_UPDATE",
+            "pumpId": pump_id,
+            "bay": booking.get("slotBay"),
+            "booking": booking,
+            "status": "RESERVED"
+        })
+
+        ws_broadcast(f"pump:{pump_id}", {
+            "type": "BOOKING_CREATED",
+            "booking": booking
+        })
+
         ws_broadcast("bookings:all", {
             "type": "BOOKING_CREATED",
             "booking": booking

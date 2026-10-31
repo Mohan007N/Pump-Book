@@ -1,7 +1,7 @@
 import React from 'react';
 import { UserRole, PumpStation, Booking, FuelType, VehicleCategory } from './types';
 import { storageService } from './services/storage';
-import { Coordinates, DEFAULT_COORDS, fetchLiveLocation, getSavedLocation, saveLocation, GeolocationResult } from './services/geolocation';
+import { Coordinates, DEFAULT_COORDS, fetchLiveLocation, getSavedLocation } from './services/geolocation';
 import { api } from './services/api';
 import { RefreshCw, AlertCircle, Clock } from 'lucide-react';
 
@@ -52,10 +52,10 @@ export const App: React.FC = () => {
   const [userCoords, setUserCoords] = React.useState<Coordinates>(
     initialCached?.coords || DEFAULT_COORDS
   );
-  const [locationSource, setLocationSource] = React.useState<string>(
+  const [_locationSource, setLocationSource] = React.useState<string>(
     initialCached?.source || 'detecting'
   );
-  const [locationAccuracy, setLocationAccuracy] = React.useState<number | undefined>(
+  const [_locationAccuracy, setLocationAccuracy] = React.useState<number | undefined>(
     initialCached?.accuracyMeters
   );
   const [isLocationModalOpen, setIsLocationModalOpen] = React.useState(false);

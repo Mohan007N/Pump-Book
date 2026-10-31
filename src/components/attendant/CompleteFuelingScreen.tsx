@@ -61,6 +61,11 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
   return (
     <div className="max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-20 space-y-6">
       {/* Top Bar */}
+      {apiError && (
+        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+          {apiError}
+        </div>
+      )}
       <div className="flex items-center justify-between bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
         <button
           onClick={onBack}

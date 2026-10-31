@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Flashlight, CheckCircle2, XCircle, Loader2, Camera, Keyboard, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Flashlight, CheckCircle2, XCircle, Loader2, Keyboard, ShieldCheck } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';

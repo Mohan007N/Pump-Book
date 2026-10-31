@@ -97,7 +97,15 @@ class ChannelManager:
         aliases = self._get_channel_aliases(channel)
 
         for client in list(self.clients):
-            if "*" in client.subscriptions or any(a in client.subscriptions for a in aliases):
+            subs = client.subscriptions
+            matched = (
+                "*" in subs
+                or any(a in subs for a in aliases)
+                or ("forecourt:all" in subs and channel.startswith("forecourt:"))
+                or ("queue:all" in subs and channel.startswith("queue:"))
+                or ("bookings:all" in subs and channel.startswith("booking:"))
+            )
+            if matched:
                 try:
                     await client.send(message)
                 except Exception:

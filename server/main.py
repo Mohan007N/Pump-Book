@@ -41,6 +41,7 @@ from server.modules.admin.admin_routes import router as admin_router
 from server.modules.fuel_prices.fuel_price_routes import router as fuel_price_router
 from server.modules.fuel_prices.fuel_price_sync_service import fuel_price_sync_service
 from server.modules.geolocation.geolocation_routes import router as geolocation_router
+from server.modules.forecourt.forecourt_routes import router as forecourt_router
 
 # Events
 from server.events.handlers.on_booking_created import register_booking_created_handler
@@ -167,6 +168,7 @@ app.include_router(notification_router, prefix="/api")
 app.include_router(settlement_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(geolocation_router, prefix="/api")
+app.include_router(forecourt_router, prefix="/api")
 
 # ─── WebSocket Routes ───────────────────────────────────────
 app.include_router(ws_router)

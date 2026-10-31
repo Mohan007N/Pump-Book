@@ -1,8 +1,9 @@
 import React from 'react';
-import { QrCode, CheckCircle2, AlertCircle, ChevronRight, RefreshCw, Loader2 } from 'lucide-react';
+import { QrCode, CheckCircle2, AlertCircle, ChevronRight, RefreshCw } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
+import { wsClient } from '../../services/websocket';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 
@@ -55,13 +56,27 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
       fetchLiveQueue();
     });
 
-    // Auto-poll forecourt queue every 5 seconds
+    // Subscribe to real-time forecourt queue and bay updates
+    const unsubForecourt = wsClient.subscribe('forecourt:pump-hp-annanagar', () => {
+      fetchLiveQueue();
+    });
+    const unsubQueue = wsClient.subscribe('queue:pump-hp-annanagar', () => {
+      fetchLiveQueue();
+    });
+    const unsubAll = wsClient.subscribe('forecourt:all', () => {
+      fetchLiveQueue();
+    });
+
+    // Auto-poll forecourt queue every 8 seconds as safety fallback
     const interval = setInterval(() => {
       fetchLiveQueue();
-    }, 5000);
+    }, 8000);
 
     return () => {
       unsub();
+      unsubForecourt();
+      unsubQueue();
+      unsubAll();
       clearInterval(interval);
     };
   }, [fetchLiveQueue]);
@@ -276,7 +291,7 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
                   placeholder="e.g. FS-20260913-4821"
                   className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-mono-nums font-bold uppercase text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white"
                 />
-                <Button size="md" type="submit">Verify Pass</Button>
+                <Button size="md" type="submit" isLoading={isSearching}>Verify Pass</Button>
               </div>
 
               {searchError && (
