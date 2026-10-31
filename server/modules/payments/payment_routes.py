@@ -2,6 +2,7 @@
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, Header, Request, status
 from pydantic import BaseModel
+from server.config import config
 from server.middleware.auth import get_current_user
 from server.modules.payments.payment_service import payment_service
 from server.modules.payments.razorpay_client import razorpay_client
@@ -29,6 +30,25 @@ class PaymentFailRequest(BaseModel):
     razorpayOrderId: Optional[str] = None
     errorCode: Optional[str] = None
     errorDescription: Optional[str] = None
+
+
+class RefundRequest(BaseModel):
+    bookingId: str
+    refundAmount: Optional[float] = None
+    reason: Optional[str] = "Fueling variance or cancellation"
+
+
+@router.post("/refund")
+async def refund_payment(
+    req: RefundRequest,
+    _user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Process a thread-safe refund for a booking with duplicate prevention and financial validation."""
+    return payment_service.refund_booking(
+        booking_id=req.bookingId,
+        refund_amount=req.refundAmount,
+        reason=req.reason,
+    )
 
 
 @router.post("/create-order", status_code=status.HTTP_201_CREATED)

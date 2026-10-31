@@ -546,6 +546,18 @@ export const api = {
     return res.json();
   },
 
+  async refundPayment(payload: { bookingId: string; refundAmount?: number; reason?: string }) {
+    const res = await authFetch(`${API_BASE}/payments/refund`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Refund failed');
+    }
+    return res.json();
+  },
+
   // ─── HEALTH ────────────────────────────────────────────────
   async getHealth() {
     const res = await fetch(`${API_BASE}/health`);

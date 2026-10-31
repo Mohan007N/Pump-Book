@@ -11,6 +11,9 @@ import {
   Lock,
   Building2,
   Smartphone,
+  X,
+  ExternalLink,
+  Zap,
 } from 'lucide-react';
 import { PumpStation, FuelType, Booking, FuelPriceItem, VehicleCategory } from '../../types';
 import { Button } from '../common/Button';
@@ -19,6 +22,12 @@ import { api } from '../../services/api';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 import confetti from 'canvas-confetti';
 import { VEHICLE_CONFIGS } from '../../constants/vehicleConfigs';
+
+declare global {
+  interface Window {
+    Razorpay?: any;
+  }
+}
 
 interface BookingFlowProps {
   pump: PumpStation;
@@ -92,6 +101,30 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [orderRefId, setOrderRefId] = useState('ORD-582910');
   const [activeBooking, setActiveBooking] = useState<Booking | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [isRazorpayLoaded, setIsRazorpayLoaded] = useState<boolean>(() => {
+    return typeof window !== 'undefined' && !!(window as any).Razorpay;
+  });
+  const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
+
+  // Load Razorpay Standard Checkout Script Dynamically
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if ((window as any).Razorpay) {
+      setIsRazorpayLoaded(true);
+      return;
+    }
+    const existing = document.querySelector('script[src*="checkout.razorpay.com"]');
+    if (existing) {
+      existing.addEventListener('load', () => setIsRazorpayLoaded(true));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => setIsRazorpayLoaded(true);
+    script.onerror = () => setIsRazorpayLoaded(false);
+    document.head.appendChild(script);
+  }, []);
 
   useEffect(() => {
     if (!isAuthModalOpen) return;
@@ -188,12 +221,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     }
   };
 
-  // ─── Initiate Order & Open Authorization Modal ───────────────────
+  // ─── Initiate Order & Open Simulated Authorization Modal ─────────
   const handleInitiatePayment = async () => {
     setErrorMessage('');
-    setAuthStep('waiting');
     setCountdown(165);
-    setOrderRefId(`ORD-${Math.floor(100000 + Math.random() * 900000)}`);
+    const mockOrder = `ORD-${Math.floor(100000 + Math.random() * 900000)}`;
+    setOrderRefId(mockOrder);
 
     try {
       // 1. Create booking on backend
@@ -239,11 +272,168 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
         return;
       }
 
+      // Fetch or generate order ID from backend for ledger alignment
+      try {
+        const orderData = await api.createPaymentOrder(booking.id);
+        if (orderData?.orderId) {
+          setOrderRefId(orderData.orderId);
+        }
+      } catch {}
+
       // 3. Open realistic 3D Secure / UPI Authorization Modal
+      setAuthStep('waiting');
       setIsAuthModalOpen(true);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to initiate reservation order.';
       setErrorMessage(msg);
+    }
+  };
+
+  // ─── Official Razorpay Standard Checkout Modal ───────────────────
+  const handlePayWithRazorpay = async () => {
+    setErrorMessage('');
+    setIsProcessingPayment(true);
+
+    try {
+      // 1. Create booking on backend
+      let booking: Booking;
+      try {
+        booking = await api.createBooking({
+          pump,
+          date: initialDate,
+          timeSlot: initialSlot,
+          fuelType: selectedFuel,
+          estimatedAmount,
+          customerName,
+          customerPhone,
+          vehicleNumber,
+          vehicleType: selectedVehicleType,
+          slotBay: initialBay || vehicleConfig.allocatedBay,
+          paymentMethod: 'RAZORPAY',
+        });
+      } catch {
+        booking = storageService.createBooking({
+          pump,
+          date: initialDate,
+          timeSlot: initialSlot,
+          fuelType: selectedFuel,
+          estimatedAmount,
+          customerName,
+          customerPhone,
+          vehicleNumber,
+          vehicleType: selectedVehicleType,
+          slotBay: initialBay || vehicleConfig.allocatedBay,
+          paymentMethod: 'RAZORPAY',
+        });
+      }
+
+      setActiveBooking(booking);
+
+      if (booking.bookingStatus === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
+        try {
+          confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+        } catch {}
+        onBookingSuccess(booking);
+        setIsProcessingPayment(false);
+        return;
+      }
+
+      // 2. Fetch authoritative Razorpay order from backend
+      const orderData = await api.createPaymentOrder(booking.id);
+      if (!orderData?.orderId) {
+        throw new Error('Failed to create Razorpay payment order from server.');
+      }
+      setOrderRefId(orderData.orderId);
+
+      // 3. Launch Razorpay Standard Checkout SDK if loaded in browser
+      if (typeof window !== 'undefined' && window.Razorpay) {
+        const options = {
+          key: orderData.keyId || 'rzp_test_fuelslot_demo',
+          amount: orderData.amountPaise,
+          currency: orderData.currency || 'INR',
+          name: pump.name || 'FuelSlot Express',
+          description: `${selectedFuel.toUpperCase()} Bay Reservation (₹${totalAmount})`,
+          order_id: orderData.orderId,
+          prefill: {
+            name: customerName,
+            contact: customerPhone.replace(/\D/g, ''),
+          },
+          notes: {
+            bookingId: booking.id,
+            pumpId: pump.id,
+            slotBay: initialBay || vehicleConfig.allocatedBay,
+          },
+          theme: {
+            color: '#2563eb',
+          },
+          handler: async function (response: any) {
+            setAuthStep('verifying');
+            setIsAuthModalOpen(true);
+            try {
+              const verifyRes = await api.verifyPayment({
+                bookingId: booking.id,
+                razorpayOrderId: response.razorpay_order_id || orderData.orderId,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+                method: 'RAZORPAY',
+              });
+              setAuthStep('success');
+              try {
+                confetti({ particleCount: 85, spread: 75, origin: { y: 0.55 } });
+              } catch {}
+              setTimeout(() => {
+                setIsAuthModalOpen(false);
+                onBookingSuccess(verifyRes.booking || {
+                  ...booking,
+                  bookingStatus: 'CONFIRMED',
+                  paymentStatus: 'PAID',
+                });
+              }, 1000);
+            } catch (err: any) {
+              setAuthStep('failed');
+              setErrorMessage(err.message || 'Signature verification failed.');
+            } finally {
+              setIsProcessingPayment(false);
+            }
+          },
+          modal: {
+            ondismiss: async function () {
+              setIsProcessingPayment(false);
+              await api.reportPaymentFailure({
+                bookingId: booking.id,
+                razorpayOrderId: orderData.orderId,
+                errorCode: 'PAYMENT_CANCELLED_BY_USER',
+                errorDescription: 'Customer dismissed Razorpay Checkout modal',
+              });
+            },
+          },
+        };
+
+        const rzpInstance = new window.Razorpay(options);
+        rzpInstance.on('payment.failed', async function (response: any) {
+          setIsProcessingPayment(false);
+          await api.reportPaymentFailure({
+            bookingId: booking.id,
+            razorpayOrderId: orderData.orderId,
+            errorCode: response.error?.code,
+            errorDescription: response.error?.description,
+          });
+          setErrorMessage(response.error?.description || 'Payment declined by gateway.');
+        });
+        rzpInstance.open();
+      } else {
+        // Fallback: If Razorpay SDK is blocked or offline, fall back to simulation modal
+        setIsAuthModalOpen(true);
+        setAuthStep('waiting');
+        setIsProcessingPayment(false);
+      }
+    } catch (err: unknown) {
+      setIsProcessingPayment(false);
+      const msg = err instanceof Error ? err.message : 'Unable to initiate payment with gateway.';
+      setErrorMessage(msg);
+      // Fallback to simulation modal
+      setIsAuthModalOpen(true);
+      setAuthStep('waiting');
     }
   };
 
@@ -253,20 +443,19 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     setAuthStep('verifying');
 
     try {
-      // Create Razorpay order if needed
-      let orderId = `order_${Date.now()}`;
+      let orderId = orderRefId;
       try {
         const orderData = await api.createPaymentOrder(activeBooking.id);
         if (orderData?.orderId) orderId = orderData.orderId;
       } catch {}
 
-      // Verify payment with backend
       const paymentMethodStr = paymentTab === 'card' ? 'CARD' : paymentTab === 'wallet' ? 'WALLET' : 'UPI';
+      const nowTs = Date.now();
       const verifyRes = await api.verifyPayment({
         bookingId: activeBooking.id,
-        razorpayOrderId: orderId,
-        razorpayPaymentId: `pay_auth_${Date.now()}`,
-        razorpaySignature: 'sig_verified_prod',
+        razorpayOrderId: orderId.startsWith('order_') ? orderId : `order_demo_${nowTs}`,
+        razorpayPaymentId: `pay_demo_${nowTs}`,
+        razorpaySignature: `demo_sig_${nowTs}`,
         method: paymentMethodStr,
       });
 
@@ -290,6 +479,19 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
       setAuthStep('failed');
       setErrorMessage(msg);
     }
+  };
+
+  const handleDismissModal = async () => {
+    if (activeBooking && authStep === 'waiting') {
+      await api.reportPaymentFailure({
+        bookingId: activeBooking.id,
+        razorpayOrderId: orderRefId,
+        errorCode: 'USER_DISMISSED',
+        errorDescription: 'User dismissed bank authorization modal',
+      });
+    }
+    setIsAuthModalOpen(false);
+    setAuthStep('waiting');
   };
 
   return (
@@ -872,16 +1074,28 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             )}
           </div>
 
-          {/* Action Button */}
-          <div className="pt-2">
+          {/* Action Buttons */}
+          <div className="pt-2 space-y-2">
             <Button
               size="lg"
               fullWidth
-              onClick={handleInitiatePayment}
-              className="py-4 text-base font-black shadow-md cursor-pointer"
+              disabled={isProcessingPayment}
+              onClick={handlePayWithRazorpay}
+              className="py-4 text-base font-black shadow-md cursor-pointer flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white"
             >
-              Authorize ₹{totalAmount}.00 & Confirm Slot →
+              <CreditCard className="w-5 h-5 shrink-0" />
+              <span>{isProcessingPayment ? 'Initializing Gateway...' : `Authorize ₹${totalAmount}.00 with Razorpay Gateway →`}</span>
             </Button>
+
+            <button
+              type="button"
+              disabled={isProcessingPayment}
+              onClick={handleInitiatePayment}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer border border-slate-200"
+            >
+              <Zap className="w-4 h-4 text-amber-500" />
+              <span>Simulated Bank 3D Secure / UPI Authorization (1-Click Test)</span>
+            </button>
 
             <div className="flex flex-wrap items-center justify-center gap-6 mt-3 text-[11px] text-slate-500 font-semibold">
               <span className="flex items-center gap-1">
@@ -1009,7 +1223,17 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                   <p className="text-[10px] text-slate-400">Merchant: FuelSlot Forecourt Escrow</p>
                 </div>
               </div>
-              <span className="text-xs font-mono-nums font-black text-emerald-400">₹{totalAmount}.00</span>
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-mono-nums font-black text-emerald-400">₹{totalAmount}.00</span>
+                <button
+                  type="button"
+                  onClick={handleDismissModal}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  title="Dismiss & Cancel"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Modal Content */}

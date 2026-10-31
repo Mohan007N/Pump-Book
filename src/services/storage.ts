@@ -231,7 +231,7 @@ export const storageService = {
     vehicleNumber?: string;
     vehicleType?: VehicleCategory;
     slotBay?: string;
-    paymentMethod: 'UPI' | 'CARD' | 'WALLET';
+    paymentMethod: 'UPI' | 'CARD' | 'WALLET' | 'RAZORPAY';
   }): Booking {
     const bookings = this.getBookings();
     const id = `FS-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${Math.floor(1000 + Math.random() * 9000)}`;
