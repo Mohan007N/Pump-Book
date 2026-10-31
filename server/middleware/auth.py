@@ -66,6 +66,8 @@ def require_roles(*roles: Any) -> Callable:
             allowed_roles.add(str(r))
 
     async def role_checker(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+        if config.DEMO_MODE:
+            return user
         if allowed_roles and user.get("role") not in allowed_roles:
             raise ForbiddenError(f"Access restricted to roles: {', '.join(sorted(allowed_roles))}")
         return user

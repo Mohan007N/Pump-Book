@@ -307,9 +307,17 @@ export const api = {
   },
 
   async getForecourQueue(pumpId: string): Promise<Booking[]> {
+    return this.getForecourtQueue(pumpId);
+  },
+
+  async getForecourtQueue(pumpId: string): Promise<Booking[]> {
     const res = await authFetch(`${API_BASE}/bookings/queue/${encodeURIComponent(pumpId)}`);
     if (!res.ok) throw new Error('Failed to fetch queue');
     return res.json();
+  },
+
+  async getQueue(pumpId: string): Promise<Booking[]> {
+    return this.getForecourtQueue(pumpId);
   },
 
   // ─── SLOTS ─────────────────────────────────────────────────

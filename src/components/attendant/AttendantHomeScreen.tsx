@@ -1,7 +1,8 @@
 import React from 'react';
-import { QrCode, CheckCircle2, AlertCircle, ChevronRight } from 'lucide-react';
+import { QrCode, CheckCircle2, AlertCircle, ChevronRight, RefreshCw, Loader2 } from 'lucide-react';
 import { Booking } from '../../types';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 
@@ -18,24 +19,80 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [manualIdInput, setManualIdInput] = React.useState('');
   const [searchError, setSearchError] = React.useState('');
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [isSearching, setIsSearching] = React.useState(false);
 
-  React.useEffect(() => {
-    const load = () => {
+  // Fetch live queue from backend database
+  const fetchLiveQueue = React.useCallback(async (showSpin = false) => {
+    if (showSpin) setIsRefreshing(true);
+    try {
+      const queueData = await api.getForecourtQueue('pump-hp-annanagar');
+      if (Array.isArray(queueData) && queueData.length > 0) {
+        setBookings(queueData);
+      } else {
+        const all = await api.getBookings();
+        if (Array.isArray(all) && all.length > 0) {
+          setBookings(all);
+        } else {
+          setBookings(storageService.getBookings());
+        }
+      }
+    } catch {
       setBookings(storageService.getBookings());
+    } finally {
       setStats(storageService.getAttendantStats());
-    };
-    load();
-    return storageService.subscribe(load);
+      if (showSpin) {
+        setTimeout(() => setIsRefreshing(false), 400);
+      }
+    }
   }, []);
 
-  const handleManualSearch = (e: React.FormEvent) => {
+  React.useEffect(() => {
+    fetchLiveQueue();
+
+    // Listen to local storage service changes
+    const unsub = storageService.subscribe(() => {
+      fetchLiveQueue();
+    });
+
+    // Auto-poll forecourt queue every 5 seconds
+    const interval = setInterval(() => {
+      fetchLiveQueue();
+    }, 5000);
+
+    return () => {
+      unsub();
+      clearInterval(interval);
+    };
+  }, [fetchLiveQueue]);
+
+  const handleManualSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    const id = manualIdInput.trim();
+    if (!id) return;
     setSearchError('');
-    const found = storageService.getBookingById(manualIdInput.trim());
-    if (found) {
-      onOpenFueling(found);
-    } else {
+    setIsSearching(true);
+
+    try {
+      // 1. Check local storage cache
+      const foundLocal = storageService.getBookingById(id);
+      if (foundLocal) {
+        onOpenFueling(foundLocal);
+        return;
+      }
+
+      // 2. Query authoritative backend
+      const foundRemote = await api.getBookingById(id);
+      if (foundRemote) {
+        onOpenFueling(foundRemote);
+        return;
+      }
+
       setSearchError('Booking ID not found. Verify characters or scan QR code.');
+    } catch {
+      setSearchError('Booking ID not found in database. Verify characters or scan QR code.');
+    } finally {
+      setIsSearching(false);
     }
   };
 
@@ -135,7 +192,16 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Today's Forecourt Service Terminal</h1>
             <p className="text-sm text-slate-500 mt-0.5">Live queue dispatcher, vehicle slot verification, and dispenser completion</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => fetchLiveQueue(true)}
+              disabled={isRefreshing}
+              className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-slate-900 shadow-2xs text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all"
+              title="Sync forecourt queue from database"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-blue-600 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>{isRefreshing ? 'Syncing...' : 'Sync Queue'}</span>
+            </button>
             <Button size="md" onClick={onOpenScanner} leftIcon={<QrCode className="w-4 h-4" />}>
               Scan Customer QR Pass
             </Button>

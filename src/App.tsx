@@ -129,6 +129,10 @@ export const App: React.FC = () => {
     } else if (newRole === 'admin') {
       setCurrentRoute('/admin');
     }
+    // Synchronize JWT token in background so API requests have matching role
+    api.demoLogin(newRole).catch((err) => {
+      console.warn('[Auth] Role demo login notice:', err);
+    });
   };
 
   // Interactive Guided Flow Demonstration for Evaluator
@@ -426,6 +430,8 @@ export const App: React.FC = () => {
                   setIsScannerOpen(false);
                   setAttendantActiveBooking(booking);
                 }}
+                currentStationId={selectedPump?.id || 'pump-hp-annanagar'}
+                currentStationName={selectedPump?.name || 'HP Fuel Station — Anna Nagar'}
               />
             ) : attendantActiveBooking ? (
               <CompleteFuelingScreen
