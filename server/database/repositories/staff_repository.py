@@ -19,17 +19,46 @@ class StaffRepository:
         return dict(row) if row else None
 
     @staticmethod
+    def find_by_phone(phone: str) -> Optional[dict[str, Any]]:
+        cleaned = "".join(c for c in phone if c.isdigit())[-10:]
+        if not cleaned:
+            return None
+        cursor = get_db().execute("SELECT * FROM staff")
+        for row in cursor.fetchall():
+            p_clean = "".join(c for c in row["phone"] if c.isdigit())[-10:]
+            if p_clean == cleaned:
+                return dict(row)
+        return None
+
+    @staticmethod
     def create(staff: dict[str, Any]) -> Optional[dict[str, Any]]:
         db = get_db()
-        db.execute("""
-            INSERT INTO staff (id, name, phone, role, assignedDispenser, shift, status, ratings, pumpId)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            staff["id"], staff["name"], staff["phone"], staff["role"],
-            staff["assignedDispenser"], staff["shift"],
-            staff.get("status", "ACTIVE"), staff.get("ratings", 4.5),
-            staff.get("pumpId")
-        ))
+        # Check if invitedBy and userId columns exist
+        cursor = db.execute("PRAGMA table_info(staff)")
+        columns = [row["name"] if isinstance(row, dict) else row[1] for row in cursor.fetchall()]
+        has_invited = "invitedBy" in columns
+        has_user = "userId" in columns
+
+        if has_invited and has_user:
+            db.execute("""
+                INSERT INTO staff (id, name, phone, role, assignedDispenser, shift, status, ratings, pumpId, invitedBy, userId)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                staff["id"], staff["name"], staff["phone"], staff["role"],
+                staff["assignedDispenser"], staff["shift"],
+                staff.get("status", "ACTIVE"), staff.get("ratings", 4.5),
+                staff.get("pumpId"), staff.get("invitedBy"), staff.get("userId")
+            ))
+        else:
+            db.execute("""
+                INSERT INTO staff (id, name, phone, role, assignedDispenser, shift, status, ratings, pumpId)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                staff["id"], staff["name"], staff["phone"], staff["role"],
+                staff["assignedDispenser"], staff["shift"],
+                staff.get("status", "ACTIVE"), staff.get("ratings", 4.5),
+                staff.get("pumpId")
+            ))
         db.commit()
         return StaffRepository.find_by_id(staff["id"])
 

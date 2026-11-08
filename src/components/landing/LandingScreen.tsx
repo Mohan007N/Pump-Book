@@ -11,7 +11,6 @@ import {
   MapPin,
   Users,
   Building2,
-  Shield,
 } from 'lucide-react';
 import { Button } from '../common/Button';
 
@@ -19,7 +18,7 @@ interface LandingScreenProps {
   onEnterCustomer: () => void;
   onEnterAttendant: () => void;
   onEnterOwner: () => void;
-  onEnterAdmin: () => void;
+  onOpenLogin: () => void;
   onRegisterPump: () => void;
 }
 
@@ -27,7 +26,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
   onEnterCustomer,
   onEnterAttendant,
   onEnterOwner,
-  onEnterAdmin,
+  onOpenLogin,
   onRegisterPump,
 }) => {
   const [activeArea, setActiveArea] = React.useState('Anna Nagar, Chennai');
@@ -54,25 +53,22 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
 
           <nav className="hidden md:flex items-center gap-6 text-xs font-semibold text-slate-600">
             <button onClick={onEnterCustomer} className="hover:text-blue-600 transition-colors cursor-pointer">
-              Find Fuel
+              Customer Portal
             </button>
-            <button onClick={onEnterOwner} className="hover:text-blue-600 transition-colors cursor-pointer">
-              Partner Stations
+            <button onClick={onEnterAttendant} className="hover:text-emerald-600 transition-colors cursor-pointer">
+              Attendant Terminal
             </button>
-            <button onClick={onEnterAttendant} className="hover:text-blue-600 transition-colors cursor-pointer">
-              Attendant Portal
-            </button>
-            <button onClick={onEnterAdmin} className="hover:text-blue-600 transition-colors cursor-pointer">
-              Network Console
+            <button onClick={onEnterOwner} className="hover:text-amber-600 transition-colors cursor-pointer">
+              Station Owner
             </button>
           </nav>
 
           <div className="flex items-center gap-3">
             <button
-              onClick={onEnterOwner}
-              className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer hidden sm:block"
+              onClick={onOpenLogin}
+              className="text-xs font-semibold text-slate-700 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
             >
-              For Pump Owners
+              Sign In
             </button>
             <Button size="sm" onClick={onEnterCustomer} rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
               Book a Slot
@@ -229,7 +225,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
                     onClick={onEnterCustomer}
                     rightIcon={<ArrowRight className="w-4 h-4" />}
                   >
-                    Test Live Booking Journey
+                    Book a Fuel Slot Now
                   </Button>
                 </div>
               </div>
@@ -380,18 +376,18 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
           </div>
         </div>
 
-        {/* 4 User Portal Switcher Strip */}
+        {/* 3 User Portal Switcher Strip */}
         <div className="space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <span className="text-xs font-bold uppercase tracking-wider text-blue-700">All-in-One Platform</span>
-              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">Explore Tailored User Portals</h2>
-              <p className="text-xs text-slate-500">Every stakeholder has a purpose-built high-performance console</p>
+              <span className="text-xs font-bold uppercase tracking-wider text-blue-700">Dedicated Stakeholder Workspaces</span>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-0.5">Explore Three Tailored Portals</h2>
+              <p className="text-xs text-slate-500">Every forecourt stakeholder has a purpose-built high-performance console</p>
             </div>
-            <span className="text-xs text-slate-400 font-mono-nums">Role-based simulation enabled</span>
+            <span className="text-xs text-slate-400 font-mono-nums">Instant access for drivers, attendants & owners</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div
               onClick={onEnterCustomer}
               className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4 hover:border-blue-300 hover:shadow-md transition-all cursor-pointer group"
@@ -451,27 +447,6 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
               </div>
               <div className="pt-2 text-xs font-bold text-blue-700 flex items-center gap-1">
                 <span>Open Station Portal</span>
-                <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-              </div>
-            </div>
-
-            <div
-              onClick={onEnterAdmin}
-              className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4 hover:border-blue-300 hover:shadow-md transition-all cursor-pointer group"
-            >
-              <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-700 flex items-center justify-center font-bold">
-                <Shield className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
-                  Platform Network Admin
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Partner station KYC onboarding approvals, network GMV analytics, and master transaction ledger audit.
-                </p>
-              </div>
-              <div className="pt-2 text-xs font-bold text-blue-700 flex items-center gap-1">
-                <span>Open Admin Console</span>
                 <ChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </div>

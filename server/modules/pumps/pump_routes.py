@@ -92,15 +92,22 @@ async def get_pump(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def register_pump(
     req: RegisterPumpRequest,
-    _user: Any = Depends(require_roles("owner", "admin"))
+    user: Any = Depends(require_roles("owner", "admin", "platform_operator"))
 ) -> dict[str, Any]:
-    return pump_service.register_pump(req.model_dump())
+    data = req.model_dump()
+    if user.get("role") == "owner":
+        data["ownerId"] = user.get("userId")
+    pump = pump_service.register_pump(data)
+    if user.get("role") == "owner" and user.get("userId"):
+        from server.database.repositories.user_repository import user_repository
+        user_repository.update(user["userId"], {"pumpId": pump["id"]})
+    return pump
 
 
 @router.patch("/{pump_id}/status")
 async def update_status(
     pump_id: str,
     req: UpdateStatusRequest,
-    _user: Any = Depends(require_roles("admin"))
+    _user: Any = Depends(require_roles("platform_operator", "admin"))
 ) -> dict[str, Any]:
     return pump_service.update_status(pump_id, req.status)

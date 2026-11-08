@@ -1,5 +1,5 @@
 import React from 'react';
-import { Fuel, MapPin, Bell, ChevronDown, Sparkles, Globe, Check } from 'lucide-react';
+import { Fuel, MapPin, Bell, ChevronDown, Sparkles, Globe, Check, LogOut, User as UserIcon } from 'lucide-react';
 import { UserRole } from '../../types';
 import { wsClient, WsConnectionState } from '../../services/websocket';
 import { api } from '../../services/api';
@@ -25,13 +25,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   unreadCount,
   currentLocation = 'Anna Nagar, Chennai',
   onChangeLocation,
-  onOpenAuth,
+  onOpenAuth: _onOpenAuth,
   onOpenGuidedJourney,
 }) => {
   const { currentLanguage, setLanguage, languages } = useTranslation();
   const [isLangOpen, setIsLangOpen] = React.useState(false);
+  const [isProfileOpen, setIsProfileOpen] = React.useState(false);
   const [wsState, setWsState] = React.useState<WsConnectionState>(wsClient.getState());
   const [storedUser, setStoredUser] = React.useState<any>(() => api.getStoredUser());
+
+  const handleLogout = () => {
+    api.logout();
+    setStoredUser(null);
+    setIsProfileOpen(false);
+    onNavigate(`/login/${currentRole}`);
+  };
 
   React.useEffect(() => {
     const unsub = wsClient.onStateChange(setWsState);
@@ -59,7 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               if (currentRole === 'customer') onNavigate('/customer/home');
               else if (currentRole === 'attendant') onNavigate('/attendant');
               else if (currentRole === 'owner') onNavigate('/owner');
-              else onNavigate('/admin');
+              else onNavigate('/customer/home');
             }}
             className="flex items-center gap-3 text-left cursor-pointer group"
           >
@@ -139,18 +147,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>{wsState === 'CONNECTED' ? 'Live Forecourt Sync' : wsState === 'RECONNECTING' ? 'Reconnecting...' : 'Offline'}</span>
           </div>
 
-          {/* Guided Journey CTA */}
-          {onOpenGuidedJourney && (
-            <button
-              onClick={onOpenGuidedJourney}
-              className="hidden sm:flex items-center gap-1.5 h-10 px-3.5 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 hover:from-blue-100 hover:to-indigo-100 border border-blue-200/80 text-xs font-bold text-blue-800 transition-all shadow-2xs cursor-pointer active:scale-95"
-              title="Open Interactive Demo Journey Simulator"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-              <span>Simulator</span>
-            </button>
-          )}
-
           {/* Location Selector Pill */}
           {currentRole === 'customer' && (
             <button
@@ -213,32 +209,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </div>
 
-          {/* Portal Switcher Segmented Control */}
-          <div className="hidden sm:flex items-center gap-1 h-10 bg-slate-100/90 rounded-xl p-1 border border-slate-200/90">
-            {(['customer', 'attendant', 'owner', 'admin'] as UserRole[]).map((r) => {
-              const isActive = currentRole === r;
-              const labels: Record<UserRole, string> = {
-                customer: 'Customer',
-                attendant: 'Attendant',
-                owner: 'Owner',
-                admin: 'Admin',
-              };
-              return (
-                <button
-                  key={r}
-                  onClick={() => onRoleChange(r)}
-                  className={`h-8 px-2.5 lg:px-3 flex items-center justify-center text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-white text-blue-700 shadow-2xs border border-slate-200/80 font-extrabold'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                  }`}
-                >
-                  {labels[r]}
-                </button>
-              );
-            })}
-          </div>
-
           {/* Notifications Button */}
           {currentRole === 'customer' && (
             <button
@@ -255,31 +225,86 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
-          {/* Auth / Identity Profile Button */}
-          <button
-            onClick={() => {
-              if (onOpenAuth) onOpenAuth();
-              else if (currentRole === 'customer') onNavigate('/customer/profile');
-            }}
-            className="flex items-center gap-2.5 h-10 px-2 sm:px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 transition-all cursor-pointer shadow-2xs active:scale-95 group"
-            title="Switch Persona / Sign In"
-          >
-            <div className="relative shrink-0">
-              <div className="w-7 h-7 sm:w-7.5 sm:h-7.5 rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white flex items-center justify-center text-xs font-bold shadow-xs ring-1 ring-white/60 group-hover:scale-105 transition-transform">
-                {getInitials(storedUser?.name)}
+          {/* Auth / Identity Profile Button & Dropdown */}
+          <div className="relative">
+            <button
+              onClick={() => setIsProfileOpen(!isProfileOpen)}
+              className="flex items-center gap-2.5 h-10 px-2 sm:px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 transition-all cursor-pointer shadow-2xs active:scale-95 group"
+              title="User Account & Workspaces"
+            >
+              <div className="relative shrink-0">
+                <div className="w-7 h-7 sm:w-7.5 sm:h-7.5 rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 text-white flex items-center justify-center text-xs font-bold shadow-xs ring-1 ring-white/60 group-hover:scale-105 transition-transform">
+                  {getInitials(storedUser?.name)}
+                </div>
+                <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
               </div>
-              <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-500 ring-1.5 ring-white" />
-            </div>
-            <div className="hidden md:flex flex-col text-left justify-center min-w-0">
-              <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700 transition-colors leading-tight truncate max-w-[100px]">
-                {storedUser?.name || 'Mohan K.'}
-              </span>
-              <span className="text-[10px] text-blue-600 font-bold uppercase tracking-wider leading-tight">
-                {currentRole}
-              </span>
-            </div>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-colors shrink-0 hidden md:block" />
-          </button>
+              <div className="hidden md:flex flex-col text-left justify-center min-w-0">
+                <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700 transition-colors leading-tight truncate max-w-[100px]">
+                  {storedUser?.name || 'Mohan K.'}
+                </span>
+                <span className="text-[10px] text-blue-600 font-bold uppercase tracking-wider leading-tight">
+                  {currentRole}
+                </span>
+              </div>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-600 transition-colors shrink-0 hidden md:block" />
+            </button>
+
+            {isProfileOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setIsProfileOpen(false)} />
+                <div className="absolute right-0 mt-2 w-64 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-3">
+                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-100 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
+                      {getInitials(storedUser?.name)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-slate-900 truncate">{storedUser?.name || 'Mohan K.'}</div>
+                      <div className="text-[11px] text-slate-500 font-mono-nums truncate">{storedUser?.phone || '+91 98765 43210'}</div>
+                      <span className="inline-block mt-0.5 text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 border border-blue-200">
+                        {currentRole} Portal
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1 text-xs">
+                    {currentRole === 'customer' && (
+                      <button
+                        onClick={() => {
+                          setIsProfileOpen(false);
+                          onNavigate('/customer/profile');
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl text-slate-700 hover:bg-slate-100 font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <UserIcon className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Driver Profile & Vehicles</span>
+                      </button>
+                    )}
+
+                    <button
+                      onClick={() => {
+                        setIsProfileOpen(false);
+                        onNavigate('/login');
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-slate-700 hover:bg-slate-100 font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Switch Portal Gateway</span>
+                    </button>
+
+                    <div className="border-t border-slate-100 pt-1">
+                      <button
+                        onClick={handleLogout}
+                        className="w-full text-left px-3 py-2 rounded-xl text-red-600 hover:bg-red-50 font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <LogOut className="w-3.5 h-3.5 text-red-500" />
+                        <span>Sign Out of {currentRole}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </header>

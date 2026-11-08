@@ -8,7 +8,8 @@ from typing import Any
 import jwt
 from server.config import config
 from server.database.repositories.user_repository import user_repository, refresh_token_repository
-from server.utils.errors import UnauthorizedError, ValidationError, ConflictError
+from server.database.repositories.staff_repository import staff_repository
+from server.utils.errors import UnauthorizedError, ValidationError, ConflictError, ForbiddenError
 from server.utils.helpers import generate_id
 from server.utils.logger import create_logger
 
@@ -56,7 +57,17 @@ class AuthService:
         email = (data.get("email") or "").strip().lower()
         phone = (data.get("phone") or "").strip()
         password = data.get("password") or ""
-        role = data.get("role") or "customer"
+        role = (data.get("role") or "customer").lower().strip()
+
+        if role in ("admin", "platform_operator", "operator"):
+            raise ForbiddenError("Public registration for platform administration is not permitted.")
+
+        pump_id = data.get("pumpId")
+        if role == "attendant":
+            staff = staff_repository.find_by_phone(phone)
+            if not staff:
+                raise ForbiddenError("Attendants must be invited by an authorized pump station owner before registering.")
+            pump_id = staff["pumpId"]
 
         if not name or not email or not phone or not password:
             raise ValidationError("Name, email, phone, and password are required")
@@ -77,15 +88,17 @@ class AuthService:
             "phone": phone,
             "passwordHash": pwd_hash,
             "role": role,
-            "pumpId": data.get("pumpId"),
+            "pumpId": pump_id,
             "avatarUrl": data.get("avatarUrl")
         })
 
         token_payload = {
             "userId": user["id"],
+            "id": user["id"],
             "email": user["email"],
             "role": user["role"],
-            "name": user["name"]
+            "name": user["name"],
+            "pumpId": user.get("pumpId"),
         }
         access_token = generate_access_token(token_payload)
         refresh_token = generate_refresh_token(user["id"])
@@ -100,6 +113,7 @@ class AuthService:
                 "email": user["email"],
                 "phone": user["phone"],
                 "role": user["role"],
+                "pumpId": user.get("pumpId"),
                 "avatarUrl": user.get("avatarUrl")
             }
         }
@@ -126,7 +140,8 @@ class AuthService:
             "id": user["id"],
             "email": user["email"],
             "role": user["role"],
-            "name": user["name"]
+            "name": user["name"],
+            "pumpId": user.get("pumpId"),
         }
         access_token = generate_access_token(token_payload)
 
@@ -144,6 +159,7 @@ class AuthService:
                 "email": user["email"],
                 "phone": user["phone"],
                 "role": user["role"],
+                "pumpId": user.get("pumpId"),
                 "avatarUrl": user.get("avatarUrl")
             }
         }
@@ -178,7 +194,8 @@ class AuthService:
             "id": user["id"],
             "email": user["email"],
             "role": user["role"],
-            "name": user["name"]
+            "name": user["name"],
+            "pumpId": user.get("pumpId"),
         }
         access_token = generate_access_token(token_payload)
         new_refresh = generate_refresh_token(user["id"])

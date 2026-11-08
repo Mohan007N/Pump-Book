@@ -79,7 +79,6 @@ export const RoleSwitcher: React.FC<RoleSwitcherProps> = ({
                 { role: 'customer' as UserRole, label: 'Customer App', desc: 'Reserve slots & boarding pass' },
                 { role: 'attendant' as UserRole, label: 'Station Attendant', desc: 'Camera scanner & meter POS' },
                 { role: 'owner' as UserRole, label: 'Pump Owner', desc: 'Bay capacity & settlements' },
-                { role: 'admin' as UserRole, label: 'Platform Admin', desc: 'Station KYC & GMV analytics' },
               ].map((item) => (
                 <button
                   key={item.role}

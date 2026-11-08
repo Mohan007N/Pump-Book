@@ -39,20 +39,51 @@ class CompleteFuelingRequest(BaseModel):
 @router.get("")
 async def list_bookings(
     customerId: Optional[str] = None,
+    pumpId: Optional[str] = None,
     user: dict[str, Any] = Depends(get_current_user)
 ) -> list[dict[str, Any]]:
-    # Admins/owners can see all bookings, customers only their own
-    if user.get("role") in ("admin", "owner"):
-        return booking_service.list_bookings()
+    from server.utils.errors import ForbiddenError
+    role = (user.get("role") or "").lower()
+
+    if role == "owner":
+        owner_pump = user.get("pumpId")
+        if owner_pump:
+            if pumpId and pumpId != owner_pump:
+                raise ForbiddenError("Access denied: You cannot view bookings of another petrol station.")
+            return booking_service.list_bookings(pump_id=owner_pump)
+        return booking_service.list_bookings(pump_id=pumpId)
+
+    elif role in ("admin", "platform_operator"):
+        return booking_service.list_bookings(customer_id=customerId, pump_id=pumpId)
+
+    elif role == "attendant":
+        attendant_pump = user.get("pumpId")
+        if attendant_pump:
+            if pumpId and pumpId != attendant_pump:
+                raise ForbiddenError("Access denied: You cannot view bookings of another petrol station.")
+            return booking_service.list_bookings(pump_id=attendant_pump)
+        return booking_service.list_bookings(pump_id=pumpId)
+
+    # Default: customer only sees their own bookings
     target_cust = customerId or user.get("userId")
-    return booking_service.list_bookings(target_cust)
+    return booking_service.list_bookings(customer_id=target_cust)
 
 
 @router.get("/queue/{pump_id}")
 async def get_queue(
     pump_id: str,
-    _user: Any = Depends(require_roles("attendant", "owner", "admin"))
+    user: Any = Depends(require_roles("attendant", "owner", "admin", "platform_operator"))
 ) -> list[dict[str, Any]]:
+    from server.utils.errors import ForbiddenError
+    role = (user.get("role") or "").lower()
+
+    if role == "attendant":
+        if user.get("pumpId") and user.get("pumpId") != pump_id:
+            raise ForbiddenError("Access denied: You are only authorized to operate at your assigned station.")
+    elif role == "owner":
+        if user.get("pumpId") and user.get("pumpId") != pump_id:
+            raise ForbiddenError("Access denied: You cannot access queue data for another station.")
+
     return booking_service.get_queue_for_pump(pump_id)
 
 

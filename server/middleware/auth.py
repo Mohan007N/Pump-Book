@@ -61,14 +61,20 @@ def require_roles(*roles: Any) -> Callable:
     allowed_roles: set[str] = set()
     for r in roles:
         if isinstance(r, (list, tuple, set)):
-            allowed_roles.update(r)
+            for item in r:
+                allowed_roles.add(str(item).lower())
         else:
-            allowed_roles.add(str(r))
+            allowed_roles.add(str(r).lower())
+
+    # Allow platform_operator wherever admin is accepted
+    if "admin" in allowed_roles:
+        allowed_roles.add("platform_operator")
+    if "platform_operator" in allowed_roles:
+        allowed_roles.add("admin")
 
     async def role_checker(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-        if config.DEMO_MODE:
-            return user
-        if allowed_roles and user.get("role") not in allowed_roles:
+        user_role = (user.get("role") or "").lower()
+        if allowed_roles and user_role not in allowed_roles:
             raise ForbiddenError(f"Access restricted to roles: {', '.join(sorted(allowed_roles))}")
         return user
     return role_checker

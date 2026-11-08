@@ -18,6 +18,7 @@ from server.database.migrations.migration_003_slots_table import up as migration
 from server.database.migrations.migration_004_fuel_prices import up as migration_004
 from server.database.migrations.migration_005_payments import up as migration_005
 from server.database.migrations.migration_006_cloud_ready import up as migration_006
+from server.database.migrations.migration_007_role_simplification import up as migration_007
 from server.database.seed import seed_database
 
 # Middleware
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
     migration_004(db)
     migration_005(db)
     migration_006(db)
+    migration_007(db)
 
     # Seed demo data if pumps table is empty or fuel_products table is empty
     cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")

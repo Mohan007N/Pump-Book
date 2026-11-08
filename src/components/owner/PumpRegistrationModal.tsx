@@ -2,6 +2,7 @@ import React from 'react';
 import { X, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { FuelType } from '../../types';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
 import { Button } from '../common/Button';
 
 interface PumpRegistrationModalProps {
@@ -44,7 +45,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
       setCurrentStep(currentStep + 1);
     } else {
       // Submit registration
-      storageService.registerNewPump({
+      const newPumpData = {
         name: pumpName || 'Express Petroleum Forecourt',
         brand,
         address: address || 'Mount Road, Chennai',
@@ -52,7 +53,15 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
         fuels: selectedFuels,
         phone: ownerPhone || '+91 98401 99999',
         openHours: operatingHours,
-      });
+      };
+      storageService.registerNewPump(newPumpData);
+
+      // Sync with backend API
+      api.registerPump({
+        ...newPumpData,
+        approvalStatus: 'PENDING',
+      }).catch(err => console.warn('[PumpRegistration] Backend sync note:', err?.message || err));
+
       setIsSubmitted(true);
       setTimeout(() => {
         setIsSubmitted(false);

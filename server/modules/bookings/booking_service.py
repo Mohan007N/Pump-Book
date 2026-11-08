@@ -43,7 +43,9 @@ class BookingService:
             raise ConflictError(f"Invalid booking status transition from '{curr}' to '{tgt}'.")
 
     @staticmethod
-    def list_bookings(customer_id: Optional[str] = None) -> list[dict[str, Any]]:
+    def list_bookings(customer_id: Optional[str] = None, pump_id: Optional[str] = None) -> list[dict[str, Any]]:
+        if pump_id:
+            return booking_repository.find_by_pump_id(pump_id)
         if customer_id:
             return booking_repository.find_by_customer_id(customer_id)
         return booking_repository.find_all()

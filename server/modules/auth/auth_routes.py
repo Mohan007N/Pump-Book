@@ -35,10 +35,13 @@ class SendOtpRequest(BaseModel):
     phone: str
 
 
+from server.utils.errors import ForbiddenError
+
 class VerifyOtpRequest(BaseModel):
     phone: str
     otp: str
     name: Optional[str] = None
+    portal: Optional[str] = "customer"
 
 
 @router.post("/otp/send")
@@ -50,7 +53,7 @@ async def send_otp(req: SendOtpRequest) -> dict[str, Any]:
 @router.post("/otp/verify")
 async def verify_otp(req: VerifyOtpRequest) -> dict[str, Any]:
     from server.modules.auth.otp_service import otp_service
-    return otp_service.verify_otp(req.phone, req.otp, req.name)
+    return otp_service.verify_otp(req.phone, req.otp, req.name, req.portal)
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -70,14 +73,17 @@ async def refresh(req: RefreshRequest) -> dict[str, str]:
 
 @router.post("/demo-login")
 async def demo_login(req: DemoLoginRequest) -> dict[str, Any]:
-    role = req.role or "customer"
+    role = (req.role or "customer").lower().strip()
     demo_emails = {
         "customer": "customer@fuelslot.in",
         "attendant": "attendant@fuelslot.in",
         "owner": "owner@fuelslot.in",
         "admin": "admin@fuelslot.in",
     }
-    email = demo_emails.get(role, "customer@fuelslot.in")
+    if role not in demo_emails:
+        raise ForbiddenError("Invalid role. Allowed roles: customer, attendant, owner, admin.")
+
+    email = demo_emails[role]
     return auth_service.login({"email": email, "password": "Demo@123"})
 
 

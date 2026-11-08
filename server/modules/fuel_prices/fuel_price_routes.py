@@ -74,9 +74,13 @@ def get_nearby_pumps_with_prices(
 def create_pump_fuel_price(
     pump_id: str,
     req: CreateFuelPriceRequest,
-    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "manager"]))
+    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "manager", "platform_operator"]))
 ):
     """Owner / Admin: Submit or update fuel price for station."""
+    from server.utils.errors import ForbiddenError
+    if user.get("role") == "owner" and user.get("pumpId") and user.get("pumpId") != pump_id:
+        raise ForbiddenError("Access denied: You cannot modify fuel prices for another petrol station.")
+
     return fuel_price_service.update_pump_price(
         pump_id=pump_id,
         product_id=req.fuelProductId,
@@ -93,12 +97,15 @@ def update_pump_fuel_price(
     pump_id: str,
     price_id: str,
     req: UpdateFuelPriceRequest,
-    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "manager"]))
+    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "manager", "platform_operator"]))
 ):
     """Owner / Admin: Update an existing fuel price."""
+    from server.utils.errors import ForbiddenError, NotFoundError
+    if user.get("role") == "owner" and user.get("pumpId") and user.get("pumpId") != pump_id:
+        raise ForbiddenError("Access denied: You cannot modify fuel prices for another petrol station.")
+
     price_record = fuel_price_repository.get_price_by_id(price_id)
     if not price_record:
-        from server.utils.errors import NotFoundError
         raise NotFoundError(f"Fuel price record '{price_id}' not found")
 
     return fuel_price_service.update_pump_price(

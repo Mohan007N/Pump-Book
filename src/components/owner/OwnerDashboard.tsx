@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Booking, PumpStation, StaffMember, SettlementRecord } from '../../types';
 import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 import { OwnerFuelPrices } from './OwnerFuelPrices';
@@ -56,6 +57,15 @@ export const OwnerDashboard: React.FC = () => {
       setPumps(storageService.getPumps());
       setStaff(storageService.getStaff());
       setSettlements(storageService.getSettlements());
+
+      // Live fetch staff from backend
+      api.getStaff('pump-hp-annanagar')
+        .then(res => {
+          if (Array.isArray(res) && res.length > 0) {
+            setStaff(res);
+          }
+        })
+        .catch(() => {});
     };
     load();
     return storageService.subscribe(load);
@@ -88,14 +98,19 @@ export const OwnerDashboard: React.FC = () => {
   const handleAddStaff = (e: React.FormEvent) => {
     e.preventDefault();
     if (newStaffName.trim()) {
-      storageService.addStaffMember({
+      const member = {
         name: newStaffName,
         phone: newStaffPhone || '+91 98400 00000',
         role: newStaffRole,
         assignedDispenser: newStaffBay,
         shift: 'Morning (06:00 AM – 02:00 PM)',
-        status: 'ACTIVE',
+        status: 'ACTIVE' as const,
         ratings: 4.8,
+        pumpId: currentPump.id,
+      };
+      storageService.addStaffMember(member);
+      api.addStaff(member).catch(err => {
+        console.warn('[Staff] Backend invitation sync notice:', err?.message || err);
       });
       setNewStaffName('');
       setNewStaffPhone('');
@@ -531,7 +546,10 @@ export const OwnerDashboard: React.FC = () => {
                   </div>
 
                   <button
-                    onClick={() => storageService.removeStaffMember(s.id)}
+                    onClick={() => {
+                      storageService.removeStaffMember(s.id);
+                      api.deleteStaff(s.id).catch(() => {});
+                    }}
                     className="p-2 text-slate-400 hover:text-red-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                     title="Remove staff"
                   >

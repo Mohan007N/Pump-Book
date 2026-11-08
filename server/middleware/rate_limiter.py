@@ -84,6 +84,9 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
 
         # Identifier: IP or Authorization header prefix
         client_ip = request.client.host if request.client else "unknown"
+        if client_ip == "testclient" and config.NODE_ENV != "production":
+            return await call_next(request)
+
         auth_header = request.headers.get("Authorization", "")
         key = auth_header[:30] if auth_header else client_ip
 

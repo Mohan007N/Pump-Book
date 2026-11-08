@@ -121,6 +121,11 @@ class PumpRepository:
         return nearby
 
     @staticmethod
+    def find_by_owner_id(owner_id: str) -> list[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM pumps WHERE ownerId = ? ORDER BY name ASC", (owner_id,))
+        return [deserialize_pump(row) for row in cursor.fetchall()]
+
+    @staticmethod
     def create(p: dict[str, Any]) -> dict[str, Any]:
         db = get_db()
         pump_id = p.get("id") or f"pump-{int(time.time() * 1000)}"
@@ -128,30 +133,62 @@ class PumpRepository:
         prices = p.get("prices", {})
         amenities = p.get("amenities", [])
 
-        db.execute("""
-            INSERT INTO pumps (
-              id, name, brand, area, address, city, distanceKm, rating, totalReviews,
-              isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
-              amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            pump_id, p.get("name", "New Station"), p.get("brand", "HP"),
-            p.get("area", "City Center"), p.get("address", ""),
-            p.get("city", "Chennai"), p.get("distanceKm", 3.5),
-            p.get("rating", 5.0), p.get("totalReviews", 0),
-            1 if p.get("isOpen") is not False else 0,
-            p.get("openHours", "24 Hours Open"),
-            p.get("availableSlotsCount", 16),
-            p.get("approxServiceTime", "6-8 mins"),
-            json.dumps(fuels) if not isinstance(fuels, str) else fuels,
-            json.dumps(prices) if not isinstance(prices, str) else prices,
-            json.dumps(amenities) if not isinstance(amenities, str) else amenities,
-            p.get("imageUrl", ""), p.get("phone", ""),
-            p.get("approvalStatus", "PENDING"),
-            p.get("latitude"), p.get("longitude"),
-            p.get("state", "Tamil Nadu"), p.get("country", "India"),
-            p.get("timezone", "Asia/Kolkata")
-        ))
+        # Check if ownerId column exists
+        cursor = db.execute("PRAGMA table_info(pumps)")
+        columns = [row["name"] if isinstance(row, dict) else row[1] for row in cursor.fetchall()]
+        has_owner_col = "ownerId" in columns
+
+        if has_owner_col:
+            db.execute("""
+                INSERT INTO pumps (
+                  id, name, brand, area, address, city, distanceKm, rating, totalReviews,
+                  isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
+                  amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone, ownerId
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                pump_id, p.get("name", "New Station"), p.get("brand", "HP"),
+                p.get("area", "City Center"), p.get("address", ""),
+                p.get("city", "Chennai"), p.get("distanceKm", 3.5),
+                p.get("rating", 5.0), p.get("totalReviews", 0),
+                1 if p.get("isOpen") is not False else 0,
+                p.get("openHours", "24 Hours Open"),
+                p.get("availableSlotsCount", 16),
+                p.get("approxServiceTime", "6-8 mins"),
+                json.dumps(fuels) if not isinstance(fuels, str) else fuels,
+                json.dumps(prices) if not isinstance(prices, str) else prices,
+                json.dumps(amenities) if not isinstance(amenities, str) else amenities,
+                p.get("imageUrl", ""), p.get("phone", ""),
+                p.get("approvalStatus", "PENDING"),
+                p.get("latitude"), p.get("longitude"),
+                p.get("state", "Tamil Nadu"), p.get("country", "India"),
+                p.get("timezone", "Asia/Kolkata"),
+                p.get("ownerId")
+            ))
+        else:
+            db.execute("""
+                INSERT INTO pumps (
+                  id, name, brand, area, address, city, distanceKm, rating, totalReviews,
+                  isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
+                  amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                pump_id, p.get("name", "New Station"), p.get("brand", "HP"),
+                p.get("area", "City Center"), p.get("address", ""),
+                p.get("city", "Chennai"), p.get("distanceKm", 3.5),
+                p.get("rating", 5.0), p.get("totalReviews", 0),
+                1 if p.get("isOpen") is not False else 0,
+                p.get("openHours", "24 Hours Open"),
+                p.get("availableSlotsCount", 16),
+                p.get("approxServiceTime", "6-8 mins"),
+                json.dumps(fuels) if not isinstance(fuels, str) else fuels,
+                json.dumps(prices) if not isinstance(prices, str) else prices,
+                json.dumps(amenities) if not isinstance(amenities, str) else amenities,
+                p.get("imageUrl", ""), p.get("phone", ""),
+                p.get("approvalStatus", "PENDING"),
+                p.get("latitude"), p.get("longitude"),
+                p.get("state", "Tamil Nadu"), p.get("country", "India"),
+                p.get("timezone", "Asia/Kolkata")
+            ))
         db.commit()
         return PumpRepository.find_by_id(pump_id)  # type: ignore
 

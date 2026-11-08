@@ -75,11 +75,11 @@ export const api = {
     return res.json();
   },
 
-  async verifyOtp(phone: string, otp: string, name?: string) {
+  async verifyOtp(phone: string, otp: string, name?: string, portal?: string) {
     const res = await fetch(`${API_BASE}/auth/otp/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, otp, name }),
+      body: JSON.stringify({ phone, otp, name, portal }),
     });
     if (!res.ok) {
       const err = await res.json();
@@ -390,18 +390,22 @@ export const api = {
   },
 
   // ─── STAFF ─────────────────────────────────────────────────
-  async getStaff(): Promise<StaffMember[]> {
-    const res = await authFetch(`${API_BASE}/staff`);
+  async getStaff(pumpId?: string): Promise<StaffMember[]> {
+    const q = pumpId ? `?pumpId=${encodeURIComponent(pumpId)}` : '';
+    const res = await authFetch(`${API_BASE}/staff${q}`);
     if (!res.ok) throw new Error(`Failed to fetch staff: ${res.statusText}`);
     return res.json();
   },
 
-  async addStaff(staff: Omit<StaffMember, 'id'>): Promise<StaffMember> {
+  async addStaff(staff: Omit<StaffMember, 'id'> & { pumpId?: string }): Promise<StaffMember> {
     const res = await authFetch(`${API_BASE}/staff`, {
       method: 'POST',
       body: JSON.stringify(staff),
     });
-    if (!res.ok) throw new Error(`Failed to add staff: ${res.statusText}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || `Failed to add staff: ${res.statusText}`);
+    }
     return res.json();
   },
 
@@ -410,6 +414,10 @@ export const api = {
       method: 'DELETE',
     });
     if (!res.ok) throw new Error(`Failed to remove staff: ${res.statusText}`);
+  },
+
+  async deleteStaff(id: string): Promise<void> {
+    return this.removeStaff(id);
   },
 
   // ─── SETTLEMENTS ──────────────────────────────────────────

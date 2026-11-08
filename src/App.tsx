@@ -8,10 +8,13 @@ import { RefreshCw, AlertCircle, Clock } from 'lucide-react';
 // Common Components
 import { TopBar } from './components/common/TopBar';
 import { BottomNav } from './components/common/BottomNav';
-import { RoleSwitcher } from './components/common/RoleSwitcher';
 import { LocationModal } from './components/common/LocationModal';
-import { AuthModal } from './components/common/AuthModal';
-import { GuidedJourneyModal } from './components/common/GuidedJourneyModal';
+
+// Dedicated Auth Pages
+import { CustomerLoginPage } from './components/auth/CustomerLoginPage';
+import { AttendantLoginPage } from './components/auth/AttendantLoginPage';
+import { OwnerLoginPage } from './components/auth/OwnerLoginPage';
+import { PortalSelectPage } from './components/auth/PortalSelectPage';
 
 // Landing Screen
 import { LandingScreen } from './components/landing/LandingScreen';
@@ -32,17 +35,94 @@ import { AttendantHomeScreen } from './components/attendant/AttendantHomeScreen'
 import { QRScannerScreen } from './components/attendant/QRScannerScreen';
 import { CompleteFuelingScreen } from './components/attendant/CompleteFuelingScreen';
 
-// Owner & Admin Screens
+// Owner Screens
 import { OwnerDashboard } from './components/owner/OwnerDashboard';
-import { AdminDashboard } from './components/admin/AdminDashboard';
 import { PumpRegistrationModal } from './components/owner/PumpRegistrationModal';
 
-export const App: React.FC = () => {
-  // Current active role
-  const [currentRole, setCurrentRole] = React.useState<UserRole>('customer');
+// Helper to determine initial path from browser URL
+const getInitialRoute = (): string => {
+  if (typeof window !== 'undefined' && window.location.pathname) {
+    const path = window.location.pathname;
+    if (path.length > 0) return path;
+  }
+  return '/';
+};
 
-  // Navigation route
-  const [currentRoute, setCurrentRoute] = React.useState<string>('/customer/home');
+// Helper to deduce role from URL or stored auth session
+const getInitialRole = (route: string): UserRole => {
+  const user = api.getStoredUser();
+  if (user?.role === 'attendant' || user?.role === 'owner' || user?.role === 'customer') {
+    return user.role;
+  }
+  if (route.startsWith('/attendant') || route.includes('attendant')) return 'attendant';
+  if (route.startsWith('/owner') || route.includes('owner')) return 'owner';
+  return 'customer';
+};
+
+export const App: React.FC = () => {
+  // Navigation route & active role
+  const [currentRoute, setCurrentRouteState] = React.useState<string>(getInitialRoute);
+  const [currentRole, setCurrentRole] = React.useState<UserRole>(() => getInitialRole(currentRoute));
+  const [_currentUser, setCurrentUser] = React.useState<any>(() => api.getStoredUser());
+
+  // URL pushState helper for real browser address bar navigation
+  const navigate = React.useCallback((route: string, replace = false) => {
+    if (typeof window !== 'undefined') {
+      if (replace) {
+        window.history.replaceState({}, '', route);
+      } else {
+        window.history.pushState({}, '', route);
+      }
+    }
+    setCurrentRouteState(route);
+  }, []);
+
+  // Listen for browser Back / Forward buttons (popstate)
+  React.useEffect(() => {
+    const handlePopState = () => {
+      const path = window.location.pathname || '/';
+      setCurrentRouteState(path);
+      if (path.startsWith('/attendant') || path.includes('/attendant')) {
+        setCurrentRole('attendant');
+      } else if (path.startsWith('/owner') || path.includes('/owner')) {
+        setCurrentRole('owner');
+      } else if (path.startsWith('/customer') || path.includes('/customer')) {
+        setCurrentRole('customer');
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Synchronize stored user state on storage events (e.g., login/logout)
+  React.useEffect(() => {
+    const handleStorage = () => {
+      setCurrentUser(api.getStoredUser());
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Real-time Route Guards for Attendant and Owner Portals
+  React.useEffect(() => {
+    const isAttendantRoute = currentRoute === '/attendant' || currentRoute.startsWith('/attendant/');
+    const isOwnerRoute = currentRoute === '/owner' || currentRoute.startsWith('/owner/');
+
+    if (isAttendantRoute) {
+      const stored = api.getStoredUser();
+      const isAuth = api.isAuthenticated();
+      if (!isAuth || !stored || stored.role !== 'attendant') {
+        navigate('/login/attendant', true);
+      }
+    } else if (isOwnerRoute) {
+      const stored = api.getStoredUser();
+      const isAuth = api.isAuthenticated();
+      if (!isAuth || !stored || stored.role !== 'owner') {
+        navigate('/login/owner', true);
+      }
+    }
+  }, [currentRoute, navigate]);
 
   // Location state (initialized from persistent cache, then auto-updated via GPS / IP)
   const initialCached = React.useMemo(() => getSavedLocation(), []);
@@ -78,8 +158,6 @@ export const App: React.FC = () => {
 
   // Modals
   const [isRegisterModalOpen, setIsRegisterModalOpen] = React.useState(false);
-  const [isAuthModalOpen, setIsAuthModalOpen] = React.useState(false);
-  const [isGuidedJourneyOpen, setIsGuidedJourneyOpen] = React.useState(false);
 
   // Customer booking flow temporary states
   const [selectedPumpId, setSelectedPumpId] = React.useState<string | null>('pump-hp-annanagar');
@@ -121,23 +199,24 @@ export const App: React.FC = () => {
   const handleRoleChange = (newRole: UserRole) => {
     setCurrentRole(newRole);
     if (newRole === 'customer') {
-      setCurrentRoute('/customer/home');
+      navigate('/customer/home');
     } else if (newRole === 'attendant') {
-      setCurrentRoute('/attendant');
+      const stored = api.getStoredUser();
+      if (!api.isAuthenticated() || stored?.role !== 'attendant') {
+        navigate('/login/attendant');
+      } else {
+        navigate('/attendant');
+      }
     } else if (newRole === 'owner') {
-      setCurrentRoute('/owner');
-    } else if (newRole === 'admin') {
-      setCurrentRoute('/admin');
+      const stored = api.getStoredUser();
+      if (!api.isAuthenticated() || stored?.role !== 'owner') {
+        navigate('/login/owner');
+      } else {
+        navigate('/owner');
+      }
+    } else {
+      navigate('/customer/home');
     }
-    // Synchronize JWT token in background so API requests have matching role
-    api.demoLogin(newRole).catch((err) => {
-      console.warn('[Auth] Role demo login notice:', err);
-    });
-  };
-
-  // Interactive Guided Flow Demonstration for Evaluator
-  const handleRunDemoJourney = () => {
-    setIsGuidedJourneyOpen(true);
   };
 
   // Pump resolution state for direct URL / deep link navigation
@@ -195,66 +274,123 @@ export const App: React.FC = () => {
     };
   }, [routePumpId]);
 
+  // Check if current view is an auth page or landing page (where TopBar/BottomNav/RoleSwitcher are hidden)
+  const isAuthRoute =
+    currentRoute === '/login' ||
+    currentRoute === '/login/customer' ||
+    currentRoute === '/customer/login' ||
+    currentRoute === '/login/attendant' ||
+    currentRoute === '/attendant/login' ||
+    currentRoute === '/login/owner' ||
+    currentRoute === '/owner/login';
+
+  const isLandingRoute = currentRoute === '/';
+  const hideChrome = isLandingRoute || isAuthRoute;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col selection:bg-blue-600 selection:text-white">
-      {/* Top Bar (Hidden on landing page) */}
-      {currentRoute !== '/' && (
+      {/* Top Bar (Visible only inside authenticated portal pages) */}
+      {!hideChrome && (
         <TopBar
           currentRole={currentRole}
           currentRoute={currentRoute}
           onRoleChange={handleRoleChange}
-          onNavigate={(route) => setCurrentRoute(route)}
+          onNavigate={(route) => navigate(route)}
           unreadCount={unreadCount}
           currentLocation={currentLocation}
           onChangeLocation={() => setIsLocationModalOpen(true)}
-          onOpenAuth={() => setIsAuthModalOpen(true)}
-          onOpenGuidedJourney={() => setIsGuidedJourneyOpen(true)}
+          onOpenAuth={() => navigate('/login')}
         />
       )}
 
-      {/* Floating Demo Role Switcher */}
-      <RoleSwitcher
-        currentRole={currentRole}
-        onRoleChange={handleRoleChange}
-        onRunDemoFlow={handleRunDemoJourney}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
-        onOpenGuidedJourney={() => setIsGuidedJourneyOpen(true)}
-      />
-
       {/* Main Content View Switcher */}
       <div className="flex-1">
-        {/* LANDING PAGE ROUTE */}
+        {/* 1. PUBLIC LANDING PAGE */}
         {currentRoute === '/' && (
           <LandingScreen
             onEnterCustomer={() => {
-              setCurrentRole('customer');
-              setCurrentRoute('/customer/home');
+              const stored = api.getStoredUser();
+              if (api.isAuthenticated() && stored?.role === 'customer') {
+                setCurrentRole('customer');
+                navigate('/customer/home');
+              } else {
+                navigate('/login/customer');
+              }
             }}
             onEnterAttendant={() => {
-              setCurrentRole('attendant');
-              setCurrentRoute('/attendant');
+              const stored = api.getStoredUser();
+              if (api.isAuthenticated() && stored?.role === 'attendant') {
+                setCurrentRole('attendant');
+                navigate('/attendant');
+              } else {
+                navigate('/login/attendant');
+              }
             }}
             onEnterOwner={() => {
-              setCurrentRole('owner');
-              setCurrentRoute('/owner');
+              const stored = api.getStoredUser();
+              if (api.isAuthenticated() && stored?.role === 'owner') {
+                setCurrentRole('owner');
+                navigate('/owner');
+              } else {
+                navigate('/login/owner');
+              }
             }}
-            onEnterAdmin={() => {
-              setCurrentRole('admin');
-              setCurrentRoute('/admin');
+            onOpenLogin={() => navigate('/login')}
+            onRegisterPump={() => setIsRegisterModalOpen(true)}
+          />
+        )}
+
+        {/* 2. PORTAL SELECTION GATEWAY (/login) */}
+        {currentRoute === '/login' && (
+          <PortalSelectPage onNavigate={navigate} />
+        )}
+
+        {/* 3. DEDICATED CUSTOMER LOGIN (/login/customer, /customer/login) */}
+        {(currentRoute === '/login/customer' || currentRoute === '/customer/login') && (
+          <CustomerLoginPage
+            onNavigate={navigate}
+            onLoginSuccess={(user) => {
+              setCurrentUser(user);
+              setCurrentRole('customer');
+              navigate('/customer/home');
+            }}
+          />
+        )}
+
+        {/* 4. DEDICATED FORECOURT ATTENDANT LOGIN (/login/attendant, /attendant/login) */}
+        {(currentRoute === '/login/attendant' || currentRoute === '/attendant/login') && (
+          <AttendantLoginPage
+            onNavigate={navigate}
+            onLoginSuccess={(user) => {
+              setCurrentUser(user);
+              setCurrentRole('attendant');
+              navigate('/attendant');
+            }}
+          />
+        )}
+
+        {/* 5. DEDICATED STATION OWNER LOGIN (/login/owner, /owner/login) */}
+        {(currentRoute === '/login/owner' || currentRoute === '/owner/login') && (
+          <OwnerLoginPage
+            onNavigate={navigate}
+            onLoginSuccess={(user) => {
+              setCurrentUser(user);
+              setCurrentRole('owner');
+              navigate('/owner');
             }}
             onRegisterPump={() => setIsRegisterModalOpen(true)}
           />
         )}
 
-        {/* CUSTOMER ROUTES */}
-        {currentRole === 'customer' && currentRoute !== '/' && (
+        {/* 6. AUTHENTICATED CUSTOMER WORKSPACE */}
+        {currentRole === 'customer' && !hideChrome && (
           <div className="animate-in fade-in duration-200">
             {currentRoute === '/customer/home' && (
               <HomeScreen
-                onNavigate={(route) => setCurrentRoute(route)}
+                onNavigate={(route) => navigate(route)}
                 onSelectPump={(id) => {
                   setSelectedPumpId(id);
-                  setCurrentRoute(`/customer/pumps/${id}`);
+                  navigate(`/customer/pumps/${id}`);
                 }}
                 currentLocation={currentLocation}
                 userCoords={userCoords}
@@ -265,7 +401,7 @@ export const App: React.FC = () => {
             {(currentRoute === '/customer/pumps' || currentRoute === '/customer/map') && (
               <PumpListScreen
                 key={currentRoute}
-                onBack={() => setCurrentRoute('/customer/home')}
+                onBack={() => navigate('/customer/home')}
                 initialViewMode={currentRoute === '/customer/map' ? 'radar' : 'list'}
                 currentLocation={currentLocation}
                 userCoords={userCoords}
@@ -275,7 +411,7 @@ export const App: React.FC = () => {
                 }}
                 onSelectPump={(id) => {
                   setSelectedPumpId(id);
-                  setCurrentRoute(`/customer/pumps/${id}`);
+                  navigate(`/customer/pumps/${id}`);
                 }}
               />
             )}
@@ -289,10 +425,10 @@ export const App: React.FC = () => {
               ) : selectedPump ? (
                 <PumpDetailsScreen
                   pump={selectedPump}
-                  onBack={() => setCurrentRoute('/customer/pumps')}
+                  onBack={() => navigate('/customer/pumps')}
                   onProceedToBooking={(params) => {
                     setBookingSlotParams(params);
-                    setCurrentRoute('/customer/booking');
+                    navigate('/customer/booking');
                   }}
                 />
               ) : (
@@ -307,7 +443,7 @@ export const App: React.FC = () => {
                     </p>
                   </div>
                   <button
-                    onClick={() => setCurrentRoute('/customer/pumps')}
+                    onClick={() => navigate('/customer/pumps')}
                     className="px-4 py-2 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 text-xs shadow-xs cursor-pointer"
                   >
                     Back to Forecourts
@@ -327,11 +463,11 @@ export const App: React.FC = () => {
                   initialAmount={bookingSlotParams.fuelAmount}
                   initialLitres={bookingSlotParams.fuelLitres}
                   initialBay={bookingSlotParams.allocatedBay}
-                  onBack={() => setCurrentRoute(`/customer/pumps/${bookingSlotParams.pump.id}`)}
+                  onBack={() => navigate(`/customer/pumps/${bookingSlotParams.pump.id}`)}
                   onBookingSuccess={(booking) => {
                     setLastCreatedBooking(booking);
                     setViewBookingId(booking.id);
-                    setCurrentRoute('/customer/booking/success');
+                    navigate('/customer/booking/success');
                   }}
                 />
               ) : (
@@ -346,7 +482,7 @@ export const App: React.FC = () => {
                     </p>
                   </div>
                   <button
-                    onClick={() => setCurrentRoute('/customer/pumps')}
+                    onClick={() => navigate('/customer/pumps')}
                     className="px-5 py-2.5 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 text-xs shadow-xs cursor-pointer"
                   >
                     Browse Forecourt Stations
@@ -360,13 +496,13 @@ export const App: React.FC = () => {
                 booking={lastCreatedBooking}
                 onViewBookingDetails={(id) => {
                   setViewBookingId(id);
-                  setCurrentRoute(`/customer/bookings/${id}`);
+                  navigate(`/customer/bookings/${id}`);
                 }}
-                onGoHome={() => setCurrentRoute('/customer/home')}
+                onGoHome={() => navigate('/customer/home')}
                 onSwitchToAttendant={() => {
                   setCurrentRole('attendant');
                   setAttendantActiveBooking(lastCreatedBooking);
-                  setCurrentRoute('/attendant');
+                  navigate('/attendant');
                 }}
               />
             )}
@@ -375,29 +511,29 @@ export const App: React.FC = () => {
               <BookingsListScreen
                 onSelectBooking={(id) => {
                   setViewBookingId(id);
-                  setCurrentRoute(`/customer/bookings/${id}`);
+                  navigate(`/customer/bookings/${id}`);
                 }}
-                onNavigateHome={() => setCurrentRoute('/customer/pumps')}
+                onNavigateHome={() => navigate('/customer/pumps')}
               />
             )}
 
             {currentRoute.startsWith('/customer/bookings/') && (
               <BookingDetailScreen
                 bookingId={viewBookingId}
-                onBack={() => setCurrentRoute('/customer/bookings')}
+                onBack={() => navigate('/customer/bookings')}
                 onSwitchToAttendant={() => {
                   const b = storageService.getBookingById(viewBookingId);
                   if (b) setAttendantActiveBooking(b);
                   setCurrentRole('attendant');
-                  setCurrentRoute('/attendant');
+                  navigate('/attendant');
                 }}
               />
             )}
 
             {currentRoute === '/customer/profile' && (
               <ProfileScreen
-                onNavigateHome={() => setCurrentRoute('/customer/home')}
-                onViewBookings={() => setCurrentRoute('/customer/bookings')}
+                onNavigateHome={() => navigate('/customer/home')}
+                onViewBookings={() => navigate('/customer/bookings')}
               />
             )}
 
@@ -405,7 +541,7 @@ export const App: React.FC = () => {
               <NotificationsScreen
                 onNavigateBooking={(bookingId) => {
                   setViewBookingId(bookingId);
-                  setCurrentRoute(`/customer/bookings/${bookingId}`);
+                  navigate(`/customer/bookings/${bookingId}`);
                 }}
               />
             )}
@@ -413,15 +549,15 @@ export const App: React.FC = () => {
             {/* Customer Mobile Bottom Navigation */}
             <BottomNav
               currentRoute={currentRoute}
-              onNavigate={(route) => setCurrentRoute(route)}
+              onNavigate={(route) => navigate(route)}
               activeBookingsCount={activeBookingsCount}
               unreadNotificationsCount={unreadCount}
             />
           </div>
         )}
 
-        {/* ATTENDANT FORECOURT VIEW */}
-        {currentRole === 'attendant' && (
+        {/* 7. AUTHENTICATED ATTENDANT FORECOURT TERMINAL */}
+        {currentRole === 'attendant' && !hideChrome && (
           <div className="animate-in fade-in duration-200">
             {isScannerOpen ? (
               <QRScannerScreen
@@ -448,17 +584,10 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* PUMP OWNER PORTAL */}
-        {currentRole === 'owner' && (
+        {/* 8. AUTHENTICATED PUMP OWNER CONSOLE */}
+        {currentRole === 'owner' && !hideChrome && (
           <div className="animate-in fade-in duration-200">
             <OwnerDashboard />
-          </div>
-        )}
-
-        {/* PLATFORM ADMIN PORTAL */}
-        {currentRole === 'admin' && (
-          <div className="animate-in fade-in duration-200">
-            <AdminDashboard />
           </div>
         )}
       </div>
@@ -480,29 +609,7 @@ export const App: React.FC = () => {
         isOpen={isRegisterModalOpen}
         onClose={() => setIsRegisterModalOpen(false)}
         onSuccess={() => {
-          handleRoleChange('admin');
-        }}
-      />
-
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        currentRole={currentRole}
-        onRoleSelect={(role) => handleRoleChange(role)}
-      />
-
-      <GuidedJourneyModal
-        isOpen={isGuidedJourneyOpen}
-        onClose={() => setIsGuidedJourneyOpen(false)}
-        onNavigateToBooking={(bookingId) => {
-          setViewBookingId(bookingId);
-          setCurrentRole('customer');
-          setCurrentRoute(`/customer/bookings/${bookingId}`);
-        }}
-        onNavigateToAttendant={(booking) => {
-          setAttendantActiveBooking(booking);
-          setCurrentRole('attendant');
-          setCurrentRoute('/attendant');
+          handleRoleChange('owner');
         }}
       />
     </div>
