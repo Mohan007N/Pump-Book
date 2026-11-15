@@ -1,0 +1,77 @@
+# Render Blueprint Specification for FuelSlot Enterprise Backend
+# Deploy automatically by linking this repository on dashboard.render.com/blueprints
+
+databases:
+  - name: fuelslot-db
+    databaseName: fuelslot
+    user: fuelslot
+    plan: starter
+    region: singapore # Closest low-latency region for Indian forecourt network
+
+services:
+  # ─── Managed Redis Cluster ─────────────────────────────────────────
+  - type: redis
+    name: fuelslot-redis
+    plan: starter
+    region: singapore
+    ipAllowList: [] # Internal network access only
+
+  # ─── FastAPI Production Backend ────────────────────────────────────
+  - type: web
+    name: fuelslot-api
+    runtime: python
+    region: singapore
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn -c server/gunicorn_config.py server.main:app
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: DEMO_MODE
+        value: "false"
+      - key: ENFORCE_SINGLE_DEVICE
+        value: "true"
+      - key: ENABLE_BACKGROUND_JOBS
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+      - key: WORKER_CLASS
+        value: uvicorn.workers.UvicornWorker
+      - key: WEB_CONCURRENCY
+        value: "4"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: fuelslot-db
+          property: connectionString
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: fuelslot-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      # Real SMS, Maps, and Razorpay production keys (configure in Render Dashboard)
+      - key: SMS_PROVIDER
+        value: auto
+      - key: FAST2SMS_API_KEY
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: PAYMENT_MODE
+        value: live
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from server.main import app
 from server.database.connection import get_db
-from server.database.migrations.migration_007_role_simplification import up as mig7
+from server.database.migrations import run_all_migrations
 from server.database.repositories.user_repository import user_repository
 from server.database.repositories.staff_repository import staff_repository
 from server.database.repositories.pump_repository import pump_repository
@@ -15,7 +15,7 @@ class TestRolePermissions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         db = get_db()
-        mig7(db)
+        run_all_migrations(db)
         cls.client = TestClient(app)
 
     def test_public_registration_blocks_admin_and_platform_operator(self):

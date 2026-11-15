@@ -395,22 +395,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </p>
                   </div>
 
-                  {/* Quick Demo Pre-Fill helper */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
-                    <div className="text-[11px] text-slate-700 font-medium truncate">
-                      ⚡ Demo {currentConfig.badge}: <span className="font-bold font-mono text-slate-900">{currentConfig.demoPhone}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMobilePhone(currentConfig.demoPhone)}
-                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-md text-[10px] font-bold cursor-pointer shrink-0 transition-colors"
-                    >
-                      Fill Demo
-                    </button>
-                  </div>
-
-                  <Button size="lg" fullWidth type="submit" disabled={loading}>
-                    {loading ? 'Sending OTP...' : t('sendOtp', 'Send Verification Code')}
+                  <Button size="lg" fullWidth type="submit" disabled={loading || mobilePhone.length !== 10}>
+                    {loading ? 'Sending Code...' : t('sendOtp', 'Send Verification Code')}
                   </Button>
                 </form>
               ) : (
@@ -432,19 +418,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </button>
                   </div>
 
-                  {/* Live Demo Code Callout */}
-                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
-                    <span className="text-amber-900 font-medium">
-                      🔑 {t('demoHelper', 'Demo Verification Code')}: <span className="font-mono font-extrabold text-amber-950 text-sm tracking-wider">{demoOtpHint}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEnteredOtp(demoOtpHint)}
-                      className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold cursor-pointer"
-                    >
-                      {t('instantFill', 'Auto-Fill')}
-                    </button>
-                  </div>
+                  {/* Dev Code Callout if available */}
+                  {demoOtpHint && (
+                    <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
+                      <span className="text-amber-900 font-medium">
+                        🔑 {t('demoHelper', 'Test Code')}: <span className="font-mono font-extrabold text-amber-950 text-sm tracking-wider">{demoOtpHint}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEnteredOtp(demoOtpHint)}
+                        className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                      >
+                        {t('instantFill', 'Auto-Fill')}
+                      </button>
+                    </div>
+                  )}
 
                   {/* OTP Input */}
                   <div>

@@ -1,5 +1,7 @@
 # server/modules/bookings/booking_service.py
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+import hashlib
+import hmac
 from typing import Any, Optional
 from server.config import config
 from server.database.repositories.booking_repository import booking_repository
@@ -259,7 +261,7 @@ class BookingService:
                 "bookingStatus": booking_status,
                 "slotBay": params.get("slotBay") or "Bay 1",
                 "vehicleType": params.get("vehicleType") or "four_wheeler",
-                "qrPayload": f"FUELSLOT-PASS:{booking_id}:{pump_id}:{date_str}:{time_slot}:{vehicle_number}",
+                "qrPayload": f"FUELSLOT-PASS:{booking_id}:{pump_id}:{date_str}:{time_slot}:{vehicle_number}:{hmac.new(config.JWT_SECRET.encode(), f'{booking_id}:{date_str}'.encode(), hashlib.sha256).hexdigest()[:10]}",
                 "createdAt": date_time_str,
                 "timeline": timeline,
             }
@@ -286,6 +288,12 @@ class BookingService:
             )
 
             event_bus.emit("booking.created", {"booking": saved, "pumpId": pump_id})
+            event_bus.emit("slot.updated", {
+                "pumpId": pump_id,
+                "date": date_str,
+                "timeWindow": time_slot,
+                "slotsAvailable": max(0, (slot.get("capacity", 8) if slot else 8) - ((slot.get("bookedCount", 0) if slot else 0) + 1)),
+            })
             log.info("Booking created", {"bookingId": booking_id, "pumpId": pump_id, "amount": total_paid})
             return saved
         except Exception:
@@ -308,29 +316,74 @@ class BookingService:
         if not booking:
             return {"verified": False, "reason": "NOT_FOUND", "message": "Invalid QR pass. No booking found in system."}
 
-        if current_station_id and booking.get("pumpId") != current_station_id:
+        booking_id = booking["id"]
+        pump_id = booking.get("pumpId")
+        booking_date = booking.get("date")
+
+        # 1. Day Validity Check (Must be valid for that particular day only)
+        # Calculate current date in Indian Standard Time (UTC+5:30)
+        now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        today_ist_str = now_ist.strftime("%Y-%m-%d")
+
+        if booking_date:
+            b_date = booking_date.strip()
+            # If the booking date is strictly in the past
+            if b_date < today_ist_str:
+                return {
+                    "verified": False,
+                    "reason": "EXPIRED_DAY",
+                    "message": f"QR Pass has expired. It was valid only on {b_date} and cannot be redeemed today.",
+                    "booking": booking,
+                }
+            # If booking is scheduled for a future date
+            elif b_date > today_ist_str:
+                return {
+                    "verified": False,
+                    "reason": "FUTURE_DATE",
+                    "message": f"QR Pass is reserved for an upcoming date ({b_date}). Cannot be redeemed today.",
+                    "booking": booking,
+                }
+
+        # 2. Station Match Check
+        if current_station_id and pump_id != current_station_id:
             return {
                 "verified": False,
                 "reason": "WRONG_STATION",
-                "message": f"This pass is booked for {booking.get('pumpName')}, not this station.",
-                "booking": booking
+                "message": f"This pass is booked for {booking.get('pumpName', 'another pump')}, not this station.",
+                "booking": booking,
             }
 
-        status = booking.get("bookingStatus")
+        # 3. Status & Single-Use Lifecycle Check (One-time only)
+        status = (booking.get("bookingStatus") or "").upper()
         if status == "AWAITING_PAYMENT":
-            return {"verified": False, "reason": "PAYMENT_PENDING", "message": "Pass cannot be redeemed. Payment is pending.", "booking": booking}
+            return {
+                "verified": False,
+                "reason": "PAYMENT_PENDING",
+                "message": "Pass cannot be redeemed. Payment is pending.",
+                "booking": booking,
+            }
 
         if status == "COMPLETED":
-            return {"verified": False, "reason": "ALREADY_SERVED", "message": "This slot pass has already been fulfilled.", "booking": booking}
+            return {
+                "verified": False,
+                "reason": "ALREADY_USED",
+                "message": f"Security Alert: QR Pass {booking_id} has ALREADY BEEN FULFILLED. One-time pass cannot be reused.",
+                "booking": booking,
+            }
 
         if status in ("CANCELLED", "EXPIRED"):
-            return {"verified": False, "reason": "INACTIVE", "message": f"This pass is marked as {status}.", "booking": booking}
+            return {
+                "verified": False,
+                "reason": "INACTIVE",
+                "message": f"This pass is invalid because it is {status}.",
+                "booking": booking,
+            }
 
         return {
             "verified": True,
             "reason": "VALID",
-            "message": "Verified successfully. Proceed to express dispenser bay.",
-            "booking": booking
+            "message": "Valid 1-time boarding pass verified for today. Proceed to express dispenser bay.",
+            "booking": booking,
         }
 
     @staticmethod
@@ -529,6 +582,11 @@ class BookingService:
                 log.error(f"Automatic cancellation refund failed for {booking_id}: {exc}")
 
         event_bus.emit("booking.cancelled", {"booking": updated})
+        event_bus.emit("slot.updated", {
+            "pumpId": booking.get("pumpId"),
+            "date": booking.get("date"),
+            "timeWindow": booking.get("timeSlot"),
+        })
         log.info("Booking cancelled", {"bookingId": booking_id})
         return updated  # type: ignore
 

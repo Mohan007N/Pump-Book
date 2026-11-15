@@ -4,9 +4,10 @@ import hashlib
 import hmac
 import os
 import secrets
-from typing import Any
+from typing import Any, Optional
 import jwt
 from server.config import config
+from server.database.connection import get_db
 from server.database.repositories.user_repository import user_repository, refresh_token_repository
 from server.database.repositories.staff_repository import staff_repository
 from server.utils.errors import UnauthorizedError, ValidationError, ConflictError, ForbiddenError
@@ -14,6 +15,35 @@ from server.utils.helpers import generate_id
 from server.utils.logger import create_logger
 
 log = create_logger("AuthService")
+
+
+def create_active_session(user_id: str, device_info: Optional[str] = None, ip_address: Optional[str] = None) -> str:
+    """Enforce single active device policy by superseding any previous session."""
+    session_id = secrets.token_hex(24)
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        db = get_db()
+        # Invalidate previous active sessions
+        db.execute("""
+            UPDATE user_sessions
+            SET is_active = 0, revoked_at = ?
+            WHERE user_id = ? AND is_active = 1
+        """, (now, user_id))
+        # Record new session
+        db.execute("""
+            INSERT INTO user_sessions (session_id, user_id, device_info, ip_address, is_active, created_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+        """, (session_id, user_id, device_info or "Web Browser", ip_address or "127.0.0.1", now))
+        # Update user active session pointer
+        db.execute("""
+            UPDATE users
+            SET current_session_id = ?, last_login_at = ?, login_device = ?
+            WHERE id = ?
+        """, (session_id, now, device_info or "Web Browser", user_id))
+        db.commit()
+    except Exception as e:
+        log.warn(f"Note during create_active_session: {e}")
+    return session_id
 
 
 def hash_password(password: str) -> str:
@@ -92,6 +122,7 @@ class AuthService:
             "avatarUrl": data.get("avatarUrl")
         })
 
+        session_id = create_active_session(user["id"], data.get("deviceInfo"), data.get("ipAddress"))
         token_payload = {
             "userId": user["id"],
             "id": user["id"],
@@ -99,6 +130,7 @@ class AuthService:
             "role": user["role"],
             "name": user["name"],
             "pumpId": user.get("pumpId"),
+            "sessionId": session_id,
         }
         access_token = generate_access_token(token_payload)
         refresh_token = generate_refresh_token(user["id"])
@@ -135,6 +167,7 @@ class AuthService:
 
         user_repository.update_last_login(user["id"])
 
+        session_id = create_active_session(user["id"], data.get("deviceInfo"), data.get("ipAddress"))
         token_payload = {
             "userId": user["id"],
             "id": user["id"],
@@ -142,6 +175,7 @@ class AuthService:
             "role": user["role"],
             "name": user["name"],
             "pumpId": user.get("pumpId"),
+            "sessionId": session_id,
         }
         access_token = generate_access_token(token_payload)
 
@@ -165,7 +199,7 @@ class AuthService:
         }
 
     @staticmethod
-    def refresh(token: str) -> dict[str, str]:
+    def refresh(token: str, device_info: Optional[str] = None, ip_address: Optional[str] = None) -> dict[str, str]:
         if not token:
             raise UnauthorizedError("Refresh token is required")
 
@@ -189,6 +223,7 @@ class AuthService:
 
         # Rotate: delete old, issue new
         refresh_token_repository.delete_by_token(token)
+        session_id = user.get("current_session_id") or create_active_session(user["id"], device_info, ip_address)
         token_payload = {
             "userId": user["id"],
             "id": user["id"],
@@ -196,6 +231,7 @@ class AuthService:
             "role": user["role"],
             "name": user["name"],
             "pumpId": user.get("pumpId"),
+            "sessionId": session_id,
         }
         access_token = generate_access_token(token_payload)
         new_refresh = generate_refresh_token(user["id"])

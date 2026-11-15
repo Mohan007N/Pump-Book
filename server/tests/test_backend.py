@@ -5,12 +5,8 @@ from fastapi.testclient import TestClient
 from server.config import config
 from server.main import app
 from server.database.connection import get_db
-from server.database.migrations.migration_001_initial_schema import up as mig1
-from server.database.migrations.migration_002_users_auth import up as mig2
-from server.database.migrations.migration_003_slots_table import up as mig3
-from server.database.migrations.migration_004_fuel_prices import up as mig4
-from server.database.migrations.migration_005_payments import up as mig5
-from server.database.migrations.migration_006_cloud_ready import up as mig6
+from datetime import datetime, timezone, timedelta
+from server.database.migrations import run_all_migrations
 from server.database.seed import seed_database
 from server.utils.helpers import (
     generate_booking_id, generate_id, format_date_display,
@@ -32,12 +28,7 @@ class TestFuelSlotBackend(unittest.TestCase):
     def setUpClass(cls):
         # Initialize DB and seed
         db = get_db()
-        mig1(db)
-        mig2(db)
-        mig3(db)
-        mig4(db)
-        mig5(db)
-        mig6(db)
+        run_all_migrations(db)
         seed_database(db)
         cls.client = TestClient(app)
 
@@ -183,7 +174,7 @@ class TestFuelSlotBackend(unittest.TestCase):
         pump = pump_repository.find_by_id("pump-hp-annanagar")
         self.assertIsNotNone(pump)
 
-        date_str = "2026-09-28"
+        date_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
         time_slot = "11:00 AM – 11:15 AM"
         db = get_db()
         db.execute("DELETE FROM slots WHERE pumpId = ? AND date = ?", (pump["id"], date_str))

@@ -12,13 +12,7 @@ from server.utils.logger import create_logger
 
 # Database
 from server.database.connection import get_db, close_db
-from server.database.migrations.migration_001_initial_schema import up as migration_001
-from server.database.migrations.migration_002_users_auth import up as migration_002
-from server.database.migrations.migration_003_slots_table import up as migration_003
-from server.database.migrations.migration_004_fuel_prices import up as migration_004
-from server.database.migrations.migration_005_payments import up as migration_005
-from server.database.migrations.migration_006_cloud_ready import up as migration_006
-from server.database.migrations.migration_007_role_simplification import up as migration_007
+from server.database.migrations import run_all_migrations
 from server.database.seed import seed_database
 
 # Middleware
@@ -72,13 +66,7 @@ start_time = time.time()
 async def lifespan(app: FastAPI):
     # ─── Database Initialization & Migrations ───────────────────
     db = get_db()
-    migration_001(db)
-    migration_002(db)
-    migration_003(db)
-    migration_004(db)
-    migration_005(db)
-    migration_006(db)
-    migration_007(db)
+    run_all_migrations(db)
 
     # Seed demo data if pumps table is empty or fuel_products table is empty
     cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
@@ -97,11 +85,12 @@ async def lifespan(app: FastAPI):
     register_payment_failed_handler()
 
     # ─── Background Jobs & Outbox Worker ────────────────────────
-    register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
-    register_job("daily_settlement", daily_settlement_handler, config.SETTLEMENT_INTERVAL_SECONDS)
-    register_job("daily_fuel_price_sync", fuel_price_sync_service.run_daily_sync, 86400)
-    register_job("outbox_processor", process_outbox_events, config.OUTBOX_PROCESS_INTERVAL_SECONDS)
-    start_all_jobs()
+    if config.should_start_background_jobs:
+        register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
+        register_job("daily_settlement", daily_settlement_handler, config.SETTLEMENT_INTERVAL_SECONDS)
+        register_job("daily_fuel_price_sync", fuel_price_sync_service.run_daily_sync, 86400)
+        register_job("outbox_processor", process_outbox_events, config.OUTBOX_PROCESS_INTERVAL_SECONDS)
+        start_all_jobs()
 
     log.info(f"FuelSlot Cloud-Ready Server v2.0.0 running on port {config.PORT} [{config.APP_ENV}]")
     log.info(f"Authoritative DB: {'PostgreSQL' if config.is_postgres else 'SQLite (WAL)'}")
@@ -114,7 +103,8 @@ async def lifespan(app: FastAPI):
 
     # ─── Graceful Shutdown ──────────────────────────────────────
     log.info("Initiating graceful shutdown sequence...")
-    stop_all_jobs()
+    if config.should_start_background_jobs:
+        stop_all_jobs()
     close_db()
     log.info("Server shutdown completed safely")
 
@@ -280,7 +270,7 @@ async def root_index(request: Request) -> Any:
       <div class="row"><span>Verified Fuel Prices</span><a href="/api/fuel-prices">/api/fuel-prices</a></div>
       <div class="row"><span>Forecourt Slots</span><a href="/api/slots">/api/slots</a></div>
       <div class="row"><span>Express Bookings</span><a href="/api/bookings">/api/bookings</a></div>
-      <div class="row"><span>WebSocket Cluster</span><span class="tag">ws://localhost:5000/ws</span></div>
+      <div class="row"><span>WebSocket Cluster</span><span class="tag">ws://localhost:8000/ws</span></div>
     </div>
   </div>
 </body>

@@ -6,12 +6,7 @@ from fastapi.testclient import TestClient
 from server.config import config
 from server.main import app
 from server.database.connection import get_db
-from server.database.migrations.migration_001_initial_schema import up as mig1
-from server.database.migrations.migration_002_users_auth import up as mig2
-from server.database.migrations.migration_003_slots_table import up as mig3
-from server.database.migrations.migration_004_fuel_prices import up as mig4
-from server.database.migrations.migration_005_payments import up as mig5
-from server.database.migrations.migration_006_cloud_ready import up as mig6
+from server.database.migrations import run_all_migrations
 from server.database.seed import seed_database
 from server.database.repositories.payment_repository import payment_repository
 from server.database.repositories.booking_repository import booking_repository
@@ -25,12 +20,7 @@ class TestPaymentsAndLoadBalancing(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         db = get_db()
-        mig1(db)
-        mig2(db)
-        mig3(db)
-        mig4(db)
-        mig5(db)
-        mig6(db)
+        run_all_migrations(db)
         seed_database(db)
         cls.client = TestClient(app)
 

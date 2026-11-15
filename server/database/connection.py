@@ -15,6 +15,7 @@ _local = threading.local()
 _all_connections: list[Any] = []
 _conns_lock = threading.Lock()
 _pg_engine = None
+_wal_initialized = False
 
 
 def get_db_path() -> str:
@@ -169,14 +170,20 @@ def _init_postgres_connection():
 
 def _init_sqlite_connection() -> sqlite3.Connection:
     """Initializes a high-concurrency SQLite connection."""
+    global _wal_initialized
     db_path = get_db_path()
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA synchronous = NORMAL")
+    if not _wal_initialized:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            _wal_initialized = True
+        except Exception:
+            pass
     return conn
 
 

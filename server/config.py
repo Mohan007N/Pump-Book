@@ -2,11 +2,12 @@
 import multiprocessing
 import os
 import secrets
+import sys
 
 
 class Settings:
     # ─── Server & Environment ───────────────────────────────────
-    PORT: int = int(os.getenv("PORT", "5000"))
+    PORT: int = int(os.getenv("PORT", "8000"))
     APP_ENV: str = os.getenv("APP_ENV", os.getenv("ENVIRONMENT", os.getenv("NODE_ENV", "development"))).lower()
     NODE_ENV: str = APP_ENV
     ENVIRONMENT: str = APP_ENV
@@ -22,6 +23,26 @@ class Settings:
     @property
     def is_development(self) -> bool:
         return not self.is_production
+
+    @property
+    def is_testing(self) -> bool:
+        for mod in ("pytest", "unittest", "fastapi.testclient", "starlette.testclient", "locust"):
+            if mod in sys.modules:
+                return True
+        return (
+            os.getenv("TESTING") == "1"
+            or self.APP_ENV in ("test", "testing")
+        )
+
+    ENABLE_BACKGROUND_JOBS: bool = os.getenv("ENABLE_BACKGROUND_JOBS", "true").lower() not in ("false", "0", "no")
+
+    @property
+    def should_start_background_jobs(self) -> bool:
+        if not self.ENABLE_BACKGROUND_JOBS:
+            return False
+        if self.is_testing:
+            return False
+        return True
 
     # Demo Mode (strictly locked out in production)
     DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() not in ("false", "0", "no")
@@ -119,6 +140,7 @@ class Settings:
             "http://127.0.0.1:5173",
             "http://127.0.0.1:3000",
             "http://localhost:5000",
+            "http://localhost:8000",
         ]
 
     # Backward compatibility with existing references
@@ -136,6 +158,30 @@ class Settings:
     @property
     def is_razorpay_configured(self) -> bool:
         return bool(self.RAZORPAY_KEY_ID and self.RAZORPAY_KEY_SECRET)
+
+    # ─── SMS / OTP Gateway ─────────────────────────────────────
+    SMS_PROVIDER: str = os.getenv("SMS_PROVIDER", "auto").lower()  # "fast2sms", "msg91", "twilio", "console"
+    FAST2SMS_API_KEY: str = os.getenv("FAST2SMS_API_KEY", "").strip()
+    MSG91_AUTH_KEY: str = os.getenv("MSG91_AUTH_KEY", "").strip()
+    MSG91_TEMPLATE_ID: str = os.getenv("MSG91_TEMPLATE_ID", "").strip()
+    TWILIO_ACCOUNT_SID: str = os.getenv("TWILIO_ACCOUNT_SID", "").strip()
+    TWILIO_AUTH_TOKEN: str = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    TWILIO_PHONE_NUMBER: str = os.getenv("TWILIO_PHONE_NUMBER", "").strip()
+
+    @property
+    def is_sms_configured(self) -> bool:
+        return bool(
+            self.FAST2SMS_API_KEY
+            or self.MSG91_AUTH_KEY
+            or (self.TWILIO_ACCOUNT_SID and self.TWILIO_AUTH_TOKEN)
+        )
+
+    # ─── Maps & Geolocation ────────────────────────────────────
+    GOOGLE_MAPS_API_KEY: str = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+    OVERPASS_API_URL: str = os.getenv("OVERPASS_API_URL", "https://overpass-api.de/api/interpreter").strip()
+
+    # ─── Single Device Session Policy ──────────────────────────
+    ENFORCE_SINGLE_DEVICE: bool = os.getenv("ENFORCE_SINGLE_DEVICE", "true").lower() not in ("false", "0", "no")
 
     def validate_gateway_for_production(self) -> None:
         """Fail fast if production environment lacks valid Razorpay credentials."""

@@ -3,6 +3,7 @@ from typing import Any, Callable, Optional
 from fastapi import Header, Depends
 from server.config import config
 from server.modules.auth.auth_service import auth_service
+from server.database.repositories.user_repository import user_repository
 from server.utils.errors import UnauthorizedError, ForbiddenError
 
 
@@ -28,6 +29,19 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict[
             user["id"] = user["userId"]
         elif "id" in user and "userId" not in user:
             user["userId"] = user["id"]
+
+        # ─── Single Active Device Enforcement ────────────────────
+        if config.ENFORCE_SINGLE_DEVICE:
+            token_session_id = user.get("sessionId")
+            user_id = user.get("id") or user.get("userId")
+            if token_session_id and user_id:
+                db_user = user_repository.find_by_id(user_id)
+                if db_user and db_user.get("current_session_id") and db_user["current_session_id"] != token_session_id:
+                    raise UnauthorizedError(
+                        "SESSION_TERMINATED: Your account was logged in on another device. "
+                        "Only one device can be active at a time."
+                    )
+
         return user
 
     if config.DEMO_MODE:

@@ -191,7 +191,51 @@ kubectl rollout undo deployment/fuelslot-api -n fuelslot
 
 ---
 
-## 5. Environment Variables Reference
+## 6. Vercel & Render Cloud Deployment (Serverless Frontend + Managed Backend)
+
+This is the recommended turnkey cloud deployment stack for FuelSlot:
+- **Frontend SPA**: Hosted on **Vercel** with global CDN edge caching, automatic HTTPS, and SPA routing rewrites.
+- **Backend API**: Hosted on **Render** using the provided `render.yaml` Blueprint with automatic multi-worker Gunicorn, managed PostgreSQL database, and managed Redis cluster.
+
+### A. Deploying Backend to Render (`render.yaml`)
+
+1. **Sign in to Render** ([dashboard.render.com](https://dashboard.render.com)).
+2. Go to **Blueprints** → Click **New Blueprint Instance**.
+3. Connect your GitHub repository (`Pump-Book` / `fuelslot`).
+4. Render automatically parses `render.yaml` and provisions:
+   - `fuelslot-api`: Multi-worker Python FastAPI web service with Gunicorn
+   - `fuelslot-db`: Managed PostgreSQL database (Singapore region for minimal Indian forecourt latency)
+   - `fuelslot-redis`: Managed Redis instance for distributed locks, caching, and rate limiting
+5. In the Render Dashboard under `fuelslot-api` → **Environment**, provide your live secrets:
+   - `FAST2SMS_API_KEY`: Your Fast2SMS Authorization Key (for real-time OTP delivery)
+   - `GOOGLE_MAPS_API_KEY`: Your Google Maps API key (with Places API & Directions API enabled)
+   - `RAZORPAY_KEY_ID`: `rzp_live_xxxxxxxxxxxx`
+   - `RAZORPAY_KEY_SECRET`: Your Razorpay Live API secret
+   - `RAZORPAY_WEBHOOK_SECRET`: Your Razorpay Webhook secret
+   - `CORS_ORIGINS`: `https://<your-vercel-app>.vercel.app`
+6. Click **Apply**. Once built, copy your Render web service URL (e.g., `https://fuelslot-api.onrender.com`).
+
+### B. Deploying Frontend to Vercel (`vercel.json`)
+
+1. **Sign in to Vercel** ([vercel.com](https://vercel.com)).
+2. Click **Add New Project** → Import your GitHub repository.
+3. Vercel automatically detects the Vite framework and uses `vercel.json`.
+4. In **Environment Variables**, add:
+   - `VITE_API_URL`: Your Render backend URL (e.g., `https://fuelslot-api.onrender.com`)
+   - `VITE_WS_URL`: Your Render WebSocket URL (e.g., `wss://fuelslot-api.onrender.com/ws`)
+   - `VITE_GOOGLE_MAPS_API_KEY`: Your Google Maps API key
+5. Click **Deploy**. Vercel builds and deploys your React application with instant edge propagation.
+6. Once deployed, ensure your Vercel URL (e.g., `https://fuelslot.vercel.app`) is included in `CORS_ORIGINS` in your Render backend settings.
+
+---
+
+## 7. Operational Health & Troubleshooting Runbook
+
+- **Health Probe**: `GET /api/health` returns complete database latency, Redis status, memory, CPU metrics, and Razorpay configuration status.
+- **Liveness Probe**: `GET /api/health/live` returns `{"status": "alive"}` for container orchestrators.
+- **Readiness Probe**: `GET /api/health/ready` returns `{"status": "ready", "database": "connected"}`.
+- **Prometheus Metrics**: `GET /metrics` exports real-time latency histograms, HTTP request counters, and active WebSocket connections.
+
 
 | Variable Name | Default | Required in Prod | Description |
 | :--- | :--- | :--- | :--- |

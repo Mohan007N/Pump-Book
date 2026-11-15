@@ -30,9 +30,10 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
 
-  // Initialize camera stream if available
+  // Initialize camera stream and auto-detect QR barcodes
   React.useEffect(() => {
     let active = true;
+    let detectionInterval: any = null;
 
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       navigator.mediaDevices.getUserMedia({
@@ -47,15 +48,36 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
           if (videoRef.current) {
             videoRef.current.srcObject = stream;
             videoRef.current.play().catch(() => {});
+
+            // Auto-detect QR codes from live camera feed
+            if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+              try {
+                const detector = new (window as any).BarcodeDetector({ formats: ['qr_code'] });
+                detectionInterval = setInterval(async () => {
+                  if (!active || !videoRef.current || videoRef.current.readyState < 2) return;
+                  try {
+                    const barcodes = await detector.detect(videoRef.current);
+                    if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+                      handleVerifyCode(barcodes[0].rawValue);
+                    }
+                  } catch {
+                    // Frame detection skip
+                  }
+                }, 400);
+              } catch {
+                // BarcodeDetector format not supported
+              }
+            }
           }
         })
         .catch(() => {
-          // Camera permission denied or not available; fallback gracefully
+          // Camera permission denied or not available; fallback to manual entry
         });
     }
 
     return () => {
       active = false;
+      if (detectionInterval) clearInterval(detectionInterval);
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
       }
@@ -103,12 +125,12 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
         setScanStatus('wrong_pump');
         setStatusMessage(res?.message || `This pass was reserved for a different station.`);
         if (res?.booking) setScannedBooking(res.booking);
-      } else if (reason === 'ALREADY_SERVED') {
+      } else if (reason === 'ALREADY_USED' || reason === 'ALREADY_SERVED') {
         setScanStatus('already_used');
-        setStatusMessage(res?.message || 'This pass has already been dispensed.');
-      } else if (reason === 'INACTIVE') {
+        setStatusMessage(res?.message || 'Security Alert: This 1-time pass has already been fulfilled.');
+      } else if (reason === 'EXPIRED_DAY' || reason === 'FUTURE_DATE' || reason === 'INACTIVE') {
         setScanStatus('expired');
-        setStatusMessage(res?.message || 'This booking pass is cancelled or expired.');
+        setStatusMessage(res?.message || 'This booking pass is not valid for today.');
       } else {
         setScanStatus('not_found');
         setStatusMessage(res?.message || 'No active booking found matching this code.');

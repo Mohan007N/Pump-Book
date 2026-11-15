@@ -1,4 +1,5 @@
 import React from 'react';
+import QRCode from 'qrcode';
 import { Fuel, MapPin, Clock, Calendar, ShieldCheck, Copy, Check } from 'lucide-react';
 import { Booking } from '../../types';
 import { StatusBadge } from './StatusBadge';
@@ -10,6 +11,22 @@ interface QRCodeTicketProps {
 
 export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _onPrint }) => {
   const [copied, setCopied] = React.useState(false);
+  const [qrDataUrl, setQrDataUrl] = React.useState<string>('');
+
+  React.useEffect(() => {
+    const payload = booking.qrPayload || `FUELSLOT-PASS:${booking.id}:${booking.pumpId}:${booking.date}`;
+    QRCode.toDataURL(payload, {
+      width: 240,
+      margin: 1,
+      color: {
+        dark: '#0F172A',
+        light: '#FFFFFF',
+      },
+      errorCorrectionLevel: 'M',
+    })
+      .then((url) => setQrDataUrl(url))
+      .catch((err) => console.error('Failed to generate real QR code', err));
+  }, [booking.id, booking.qrPayload, booking.date]);
 
   const copyBookingId = () => {
     navigator.clipboard.writeText(booking.id);
@@ -124,75 +141,19 @@ export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _o
 
         {/* Right Portion: QR Code & Security Pass ID */}
         <div className="md:w-72 p-6 flex flex-col items-center justify-center text-center space-y-3 bg-slate-50/40 md:bg-white shrink-0">
-          {/* Crisp black and white QR code */}
-          <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-2xs">
-            <svg
-              className="w-40 h-40"
-              viewBox="0 0 160 160"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              {/* Corner Markers */}
-              <rect x="10" y="10" width="40" height="40" rx="4" fill="#0F172A" />
-              <rect x="18" y="18" width="24" height="24" rx="2" fill="#FFFFFF" />
-              <rect x="23" y="23" width="14" height="14" rx="1" fill="#0F172A" />
-
-              <rect x="110" y="10" width="40" height="40" rx="4" fill="#0F172A" />
-              <rect x="118" y="18" width="24" height="24" rx="2" fill="#FFFFFF" />
-              <rect x="123" y="23" width="14" height="14" rx="1" fill="#0F172A" />
-
-              <rect x="10" y="110" width="40" height="40" rx="4" fill="#0F172A" />
-              <rect x="18" y="118" width="24" height="24" rx="2" fill="#FFFFFF" />
-              <rect x="23" y="123" width="14" height="14" rx="1" fill="#0F172A" />
-
-              {/* Matrix Data Points (Clean crisp monochrome pattern) */}
-              <rect x="60" y="15" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="15" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="15" width="8" height="8" fill="#0F172A" />
-              
-              <rect x="60" y="30" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="30" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="30" width="8" height="8" fill="#0F172A" />
-
-              <rect x="15" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="30" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="45" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="60" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="105" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="120" y="60" width="8" height="8" fill="#0F172A" />
-              <rect x="135" y="60" width="8" height="8" fill="#0F172A" />
-
-              <rect x="60" y="75" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="75" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="75" width="8" height="8" fill="#0F172A" />
-
-              <rect x="15" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="30" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="45" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="60" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="105" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="120" y="90" width="8" height="8" fill="#0F172A" />
-              <rect x="135" y="90" width="8" height="8" fill="#0F172A" />
-
-              <rect x="60" y="105" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="105" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="105" width="8" height="8" fill="#0F172A" />
-
-              <rect x="60" y="120" width="8" height="8" fill="#0F172A" />
-              <rect x="75" y="120" width="8" height="8" fill="#0F172A" />
-              <rect x="90" y="120" width="8" height="8" fill="#0F172A" />
-              <rect x="105" y="120" width="8" height="8" fill="#0F172A" />
-              <rect x="120" y="120" width="8" height="8" fill="#0F172A" />
-              <rect x="135" y="120" width="8" height="8" fill="#0F172A" />
-
-              {/* Central Badge */}
-              <circle cx="80" cy="80" r="12" fill="#FFFFFF" stroke="#0F172A" strokeWidth="2" />
-              <path d="M77 77H83V83H77V77Z" fill="#0F172A" />
-            </svg>
+          {/* Dynamic Scannable QR Code */}
+          <div className="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm flex items-center justify-center">
+            {qrDataUrl ? (
+              <img
+                src={qrDataUrl}
+                alt={`Real QR Pass for ${booking.id}`}
+                className="w-40 h-40 object-contain rounded-lg shadow-2xs"
+              />
+            ) : (
+              <div className="w-40 h-40 bg-slate-100 animate-pulse rounded-lg flex items-center justify-center text-xs text-slate-400 font-mono">
+                Generating QR...
+              </div>
+            )}
           </div>
 
           {/* Booking ID */}

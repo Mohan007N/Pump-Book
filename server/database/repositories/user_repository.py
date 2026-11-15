@@ -44,7 +44,7 @@ class UserRepository:
 
     @staticmethod
     def update(user_id: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]:
-        allowed = {"name", "email", "phone", "passwordHash", "role", "pumpId", "avatarUrl"}
+        allowed = {"name", "email", "phone", "passwordHash", "role", "pumpId", "avatarUrl", "current_session_id", "last_login_at", "login_device"}
         fields = []
         params = []
         for k, v in updates.items():

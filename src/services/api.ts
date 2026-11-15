@@ -1,6 +1,8 @@
 import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus, VehicleCategory, ForecourtBay, ForecourtKPIs, OutboxEvent, OutboxStats } from '../types';
 
-const API_BASE = '/api';
+const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL)
+  ? `${import.meta.env.VITE_API_URL.replace(/\/$/, '')}/api`
+  : '/api';
 
 // Token management
 let accessToken: string | null = localStorage.getItem('fuelslot_access_token');
@@ -35,27 +37,44 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
     headers: { ...authHeaders(), ...(options.headers || {}) },
   });
 
-  // If 401, try to refresh the token
-  if (res.status === 401 && refreshToken) {
+  // If 401, check if session was superseded by another device
+  if (res.status === 401) {
+    const cloned = res.clone();
     try {
-      const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      });
-      if (refreshRes.ok) {
-        const data = await refreshRes.json();
-        setTokens(data.accessToken, data.refreshToken);
-        // Retry original request with new token
-        return fetch(url, {
-          ...options,
-          headers: { ...authHeaders(), ...(options.headers || {}) },
-        });
+      const errJson = await cloned.json();
+      if (errJson && errJson.detail && typeof errJson.detail === 'string' && errJson.detail.includes('SESSION_TERMINATED')) {
+        clearTokens();
+        window.dispatchEvent(new CustomEvent('fuelslot:session_terminated', {
+          detail: { message: 'Your account was logged in on another device. Only one active device is allowed.' }
+        }));
+        return res;
       }
     } catch {
-      // Refresh failed, clear tokens
+      // not json, continue standard refresh
     }
-    clearTokens();
+
+    // Try to refresh token
+    if (refreshToken) {
+      try {
+        const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (refreshRes.ok) {
+          const data = await refreshRes.json();
+          setTokens(data.accessToken, data.refreshToken);
+          // Retry original request with new token
+          return fetch(url, {
+            ...options,
+            headers: { ...authHeaders(), ...(options.headers || {}) },
+          });
+        }
+      } catch {
+        // Refresh failed
+      }
+      clearTokens();
+    }
   }
   return res;
 }
