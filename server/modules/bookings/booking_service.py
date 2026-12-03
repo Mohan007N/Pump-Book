@@ -158,6 +158,24 @@ class BookingService:
         if not db_pump.get("isOpen", True):
             raise ValidationError("This petrol station is currently closed.")
 
+        # 1b. Authoritative Timezone-Aware Date, Operating Hours & Real-Time Cutoff Validation
+        from server.utils.helpers import is_slot_bookable, normalize_date_iso
+        pump_tz = db_pump.get("timezone") or config.DEFAULT_TIMEZONE
+        try:
+            date_str = normalize_date_iso(date_str)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+
+        bookable, reason = is_slot_bookable(
+            slot_time=time_slot,
+            slot_date=date_str,
+            tz_name=pump_tz,
+            open_hours=db_pump.get("openHours"),
+            cutoff_minutes=config.BOOKING_CUTOFF_MINUTES,
+        )
+        if not bookable:
+            raise ValidationError(reason or "Selected slot is not available for booking.")
+
         station_fuels = [str(f).strip().lower() for f in (db_pump.get("fuels") or [])]
         fuel_type_clean = fuel_type.lower()
         if station_fuels and not any(

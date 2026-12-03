@@ -67,10 +67,15 @@ class TestFuelSlotBackend(unittest.TestCase):
         self.assertIsNotNone(pump)
         self.assertIn("petrol", pump["fuels"])
 
-        # Slot repository
-        date_str = "2026-09-25"
+        # Slot repository respects station operating hours (T Nagar 06:00 AM - 10:00 PM -> 64 slots, Anna Nagar 24h -> 96 slots)
+        date_str = (datetime.now(timezone(timedelta(hours=5, minutes=30))).date() + timedelta(days=30)).strftime("%Y-%m-%d")
+        db = get_db()
+        db.execute("DELETE FROM slots WHERE pumpId IN ('pump-iocl-tnagar', 'pump-hp-annanagar') AND date = ?", (date_str,))
+        db.commit()
+        tnagar_slots = slot_repository.get_for_pump_date("pump-iocl-tnagar", date_str)
+        self.assertEqual(len(tnagar_slots), 64)
         slots = slot_repository.get_for_pump_date("pump-hp-annanagar", date_str)
-        self.assertEqual(len(slots), 64)
+        self.assertEqual(len(slots), 96)
 
         # Optimistic Concurrency Slot Locking test
         slot = slots[0]
@@ -121,91 +126,103 @@ class TestFuelSlotBackend(unittest.TestCase):
         self.assertIn("accessToken", refreshed)
         self.assertIn("refreshToken", refreshed)
 
-    # ─── Phase 3b: Mobile Number + OTP Login Flow ───────────────
+    # ─── Phase 3b: Modular OTP Login Flow (when OTP_ENABLED=true) ─
     def test_mobile_otp_flow(self):
-        # 1. Send OTP to valid 10-digit Indian mobile number
+        from unittest.mock import patch
+        from server.config import config
         from server.modules.auth.otp_service import _consume_otp_challenge
-        phone = "9876543210"
-        _consume_otp_challenge(phone)
-        res = self.client.post("/api/auth/otp/send", json={"phone": phone})
-        self.assertEqual(res.status_code, 200)
-        data = res.json()
-        self.assertEqual(data.get("deliveryStatus"), "NOT_CONFIGURED")
-        self.assertFalse(data.get("delivered"))
-        self.assertEqual(data.get("phone"), "+91 98765 43210")
-        self.assertIn("expiresIn", data)
-        otp = data["demoOtp"]
 
-        # 2. Rejection of invalid phone format
-        invalid_res = self.client.post("/api/auth/otp/send", json={"phone": "12345"})
-        self.assertEqual(invalid_res.status_code, 400)
+        # Disabled by default when AUTH_PROVIDER=password & OTP_ENABLED=false
+        disabled_res = self.client.post("/api/auth/otp/send", json={"phone": "9876543210"})
+        self.assertEqual(disabled_res.status_code, 403)
 
-        # 3. Rejection of incorrect OTP (401 Unauthorized)
-        bad_otp_res = self.client.post("/api/auth/otp/verify", json={
-            "phone": phone,
-            "otp": "000000",
-            "name": "Kavitha R"
-        })
-        self.assertEqual(bad_otp_res.status_code, 401)
+        with patch.object(config, "OTP_ENABLED", True):
+            phone = "9876543210"
+            _consume_otp_challenge(phone)
+            res = self.client.post("/api/auth/otp/send", json={"phone": phone})
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertEqual(data.get("deliveryStatus"), "NOT_CONFIGURED")
+            self.assertFalse(data.get("delivered"))
+            self.assertEqual(data.get("phone"), "+91 98765 43210")
+            self.assertIn("expiresIn", data)
+            otp = data["demoOtp"]
 
-        # 4. Successful verification with user creation / update
-        verify_res = self.client.post("/api/auth/otp/verify", json={
-            "phone": phone,
-            "otp": otp,
-            "name": "Kavitha R"
-        })
-        self.assertEqual(verify_res.status_code, 200)
-        auth_data = verify_res.json()
-        self.assertIn("accessToken", auth_data)
-        self.assertIn("refreshToken", auth_data)
-        self.assertEqual(auth_data["user"]["name"], "Kavitha R")
-        self.assertEqual(auth_data["user"]["phone"], "+91 98765 43210")
-        self.assertEqual(auth_data["user"]["role"], "customer")
+            # 2. Rejection of invalid phone format
+            invalid_res = self.client.post("/api/auth/otp/send", json={"phone": "12345"})
+            self.assertEqual(invalid_res.status_code, 400)
 
-        # 5. Authenticated profile check using OTP JWT
-        me_res = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {auth_data['accessToken']}"})
-        self.assertEqual(me_res.status_code, 200)
-        self.assertEqual(me_res.json()["name"], "Kavitha R")
+            # 3. Rejection of incorrect OTP (401 Unauthorized)
+            bad_otp_res = self.client.post("/api/auth/otp/verify", json={
+                "phone": phone,
+                "otp": "000000",
+                "name": "Kavitha R"
+            })
+            self.assertEqual(bad_otp_res.status_code, 401)
 
-        # 6. Rotate refresh token received via OTP
-        otp_refreshed = auth_service.refresh(auth_data["refreshToken"])
-        self.assertIn("accessToken", otp_refreshed)
-        self.assertIn("refreshToken", otp_refreshed)
+            # 4. Successful verification with user creation / update
+            verify_res = self.client.post("/api/auth/otp/verify", json={
+                "phone": phone,
+                "otp": otp,
+                "name": "Kavitha R"
+            })
+            self.assertEqual(verify_res.status_code, 200)
+            auth_data = verify_res.json()
+            self.assertIn("accessToken", auth_data)
+            self.assertIn("refreshToken", auth_data)
+            self.assertEqual(auth_data["user"]["name"], "Kavitha R")
+            self.assertEqual(auth_data["user"]["phone"], "+91 98765 43210")
+            self.assertEqual(auth_data["user"]["role"], "customer")
+
+            # 5. Authenticated profile check using OTP JWT
+            me_res = self.client.get("/api/auth/me", headers={"Authorization": f"Bearer {auth_data['accessToken']}"})
+            self.assertEqual(me_res.status_code, 200)
+            self.assertEqual(me_res.json()["name"], "Kavitha R")
+
+            # 6. Rotate refresh token received via OTP
+            otp_refreshed = auth_service.refresh(auth_data["refreshToken"])
+            self.assertIn("accessToken", otp_refreshed)
+            self.assertIn("refreshToken", otp_refreshed)
 
     # ─── Phase 5: Booking Lifecycle & Endpoints ────────────────
     def test_booking_flow(self):
+        from unittest.mock import patch
         pump = pump_repository.find_by_id("pump-hp-annanagar")
         self.assertIsNotNone(pump)
 
-        date_str = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%Y-%m-%d")
+        ist = timezone(timedelta(hours=5, minutes=30))
+        today_ist = datetime.now(ist).date()
+        date_str = today_ist.strftime("%Y-%m-%d")
+        fixed_morning = datetime(today_ist.year, today_ist.month, today_ist.day, 10, 0, 0, tzinfo=ist)
         time_slot = "11:00 AM – 11:15 AM"
         db = get_db()
         db.execute("DELETE FROM slots WHERE pumpId = ? AND date = ?", (pump["id"], date_str))
         db.commit()
 
-        # Create booking
-        booking = booking_service.create_booking({
+        # Create booking (with authoritative station time mocked to 10:00 AM IST before 11:00 AM slot start)
+        with patch("server.utils.helpers.now_in_timezone", return_value=fixed_morning):
+            booking = booking_service.create_booking({
 
-            "pump": pump,
-            "date": date_str,
-            "timeSlot": time_slot,
-            "fuelType": "petrol",
-            "estimatedAmount": 1500,
-            "customerName": "Test Driver",
-            "customerPhone": "+91 99999 88888",
-            "vehicleNumber": "TN 01 AA 1111",
-            "paymentMethod": "UPI"
-        })
-        self.assertIsNotNone(booking["id"])
-        self.assertEqual(booking["bookingStatus"], "CONFIRMED")
-        self.assertEqual(booking["totalPaid"], 1500.0)
+                "pump": pump,
+                "date": date_str,
+                "timeSlot": time_slot,
+                "fuelType": "petrol",
+                "estimatedAmount": 1500,
+                "customerName": "Test Driver",
+                "customerPhone": "+91 99999 88888",
+                "vehicleNumber": "TN 01 AA 1111",
+                "paymentMethod": "UPI"
+            })
+            self.assertIsNotNone(booking["id"])
+            self.assertEqual(booking["bookingStatus"], "CONFIRMED")
+            self.assertEqual(booking["totalPaid"], 1500.0)
 
-        # Verify QR atomically (transitions CONFIRMED -> QR_VALIDATED)
-        qr_payload = booking["qrPayload"]
-        verify_res = booking_service.verify_qr(qr_payload, pump["id"])
-        self.assertTrue(verify_res["verified"])
-        self.assertEqual(verify_res["reason"], "VALID")
-        self.assertEqual(verify_res["booking"]["bookingStatus"], "QR_VALIDATED")
+            # Verify QR atomically (transitions CONFIRMED -> QR_VALIDATED)
+            qr_payload = booking["qrPayload"]
+            verify_res = booking_service.verify_qr(qr_payload, pump["id"])
+            self.assertTrue(verify_res["verified"])
+            self.assertEqual(verify_res["reason"], "VALID")
+            self.assertEqual(verify_res["booking"]["bookingStatus"], "QR_VALIDATED")
 
         # Update status to FUELING
         fueling = booking_service.update_status(booking["id"], "FUELING")
@@ -244,8 +261,9 @@ class TestFuelSlotBackend(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["name"], "HP Fuel Station – Anna Nagar")
 
-        # Slots
-        res = self.client.get("/api/slots/pump-hp-annanagar?date=2026-09-20")
+        # Slots (tomorrow returns full schedule)
+        tomorrow_str = (datetime.now(timezone(timedelta(hours=5, minutes=30))).date() + timedelta(days=1)).strftime("%Y-%m-%d")
+        res = self.client.get(f"/api/slots/pump-hp-annanagar?date={tomorrow_str}")
         self.assertEqual(res.status_code, 200)
         self.assertGreater(len(res.json()), 0)
 

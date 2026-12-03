@@ -1,15 +1,18 @@
-// src/components/auth/CustomerLoginPage.tsx — Clean, Accessible Motorist & Customer Login Portal
+// src/components/auth/CustomerLoginPage.tsx — Customer Email/Username & Password Portal
 import React from 'react';
 import {
   Fuel,
   CheckCircle2,
   AlertCircle,
-  ArrowRight,
   ShieldCheck,
   Clock,
   QrCode,
   ArrowLeft,
-  Smartphone,
+  Lock,
+  Mail,
+  User,
+  Eye,
+  EyeOff,
   Sparkles,
 } from 'lucide-react';
 import { api } from '../../services/api';
@@ -24,64 +27,116 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
   onNavigate,
   onLoginSuccess,
 }) => {
-  const [mobilePhone, setMobilePhone] = React.useState('');
-  const [otpStep, setOtpStep] = React.useState<'phone' | 'code'>('phone');
-  const [enteredOtp, setEnteredOtp] = React.useState('');
-  const [userName, setUserName] = React.useState('');
-  const [resendTimer, setResendTimer] = React.useState(30);
+  const [mode, setMode] = React.useState<'login' | 'register' | 'reset'>('login');
+  const [identifier, setIdentifier] = React.useState('');
+  const [password, setPassword] = React.useState('');
+  const [showPassword, setShowPassword] = React.useState(false);
+
+  // Registration fields
+  const [name, setName] = React.useState('');
+  const [email, setEmail] = React.useState('');
+  const [username, setUsername] = React.useState('');
+  const [phone, setPhone] = React.useState('');
+
+  // Reset password fields
+  const [resetStep, setResetStep] = React.useState<'request' | 'confirm'>('request');
+  const [resetToken, setResetToken] = React.useState('');
+  const [newPassword, setNewPassword] = React.useState('');
+  const [devResetHint, setDevResetHint] = React.useState<string | null>(null);
+
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [devOtpHint, setDevOtpHint] = React.useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    let interval: any = null;
-    if (otpStep === 'code' && resendTimer > 0) {
-      interval = setInterval(() => {
-        setResendTimer((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [otpStep, resendTimer]);
+  const switchMode = (next: 'login' | 'register' | 'reset') => {
+    setMode(next);
+    setError(null);
+    setSuccessMsg(null);
+    setResetStep('request');
+    setDevResetHint(null);
+  };
 
-  const handleSendOtp = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const clean = mobilePhone.trim().replace(/\D/g, '');
-    if (clean.length !== 10) {
-      setError('Please enter a valid 10-digit mobile number');
-      return;
-    }
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setLoading(true);
     setError(null);
-    setDevOtpHint(null);
+    setSuccessMsg(null);
     try {
-      const res = await api.sendOtp(clean);
-      if (res.smsConfigured === false && res.demoOtp) {
-        setDevOtpHint(res.demoOtp);
-      }
-      setOtpStep('code');
-      setResendTimer(30);
+      const res = await api.login({ identifier: identifier.trim(), password, portal: 'customer' });
+      onLoginSuccess(res.user);
+      onNavigate('/customer/home');
     } catch (err: any) {
-      setError(err.message || 'Unable to send OTP. Please check your mobile network connection.');
+      setError(err.message || 'Invalid email/username or password.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleVerifyOtp = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const cleanOtp = enteredOtp.trim().replace(/\D/g, '');
-    if (!cleanOtp || cleanOtp.length < 6) {
-      setError('Please enter the complete 6-digit verification code');
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.register({
+        name: name.trim(),
+        email: email.trim() || undefined,
+        username: username.trim() || undefined,
+        phone: phone.trim() || undefined,
+        password,
+        role: 'customer',
+      });
+      onLoginSuccess(res.user);
+      onNavigate('/customer/home');
+    } catch (err: any) {
+      setError(err.message || 'Registration failed. Please check your details.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRequestReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    setSuccessMsg(null);
+    setDevResetHint(null);
+    try {
+      const res = await api.forgotPassword(identifier.trim());
+      setSuccessMsg(res.message);
+      if (res.resetToken) {
+        setDevResetHint(res.resetToken);
+      }
+      setResetStep('confirm');
+    } catch (err: any) {
+      setError(err.message || 'Could not initiate password reset.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleConfirmReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters.');
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await api.verifyOtp(mobilePhone, cleanOtp, userName || undefined, 'customer');
-      onLoginSuccess(res.user);
-      onNavigate('/customer/home');
+      const res = await api.resetPassword(resetToken.trim(), newPassword);
+      setSuccessMsg(res.message);
+      setPassword('');
+      setNewPassword('');
+      setResetToken('');
+      setDevResetHint(null);
+      setMode('login');
     } catch (err: any) {
-      setError(err.message || 'Invalid or expired verification code. Please try again.');
+      setError(err.message || 'Invalid or expired reset token.');
     } finally {
       setLoading(false);
     }
@@ -89,7 +144,6 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between selection:bg-blue-600 selection:text-white">
-      {/* Top Header */}
       <header className="border-b border-slate-200 bg-white/90 backdrop-blur-md px-4 sm:px-6 py-3.5 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <button
@@ -128,10 +182,8 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
         </div>
       </header>
 
-      {/* Main Content Area */}
       <main className="flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-10">
         <div className="max-w-4xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          {/* Left Column: Visual Highlights */}
           <div className="lg:col-span-6 space-y-6 hidden lg:block">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-100 border border-blue-200 text-xs font-semibold text-blue-700">
               <Sparkles className="w-3.5 h-3.5 text-blue-600" />
@@ -144,7 +196,7 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
             </h1>
 
             <p className="text-sm text-slate-600 leading-relaxed">
-              Login with your mobile number to discover verified live petrol rates, book dedicated express forecourt bays, and pay securely via UPI.
+              Sign in with your email or username to discover nearby partner stations, book express fueling bays, and get a single-use QR pass.
             </p>
 
             <div className="space-y-3 pt-2">
@@ -173,188 +225,281 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
                   <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-slate-900">100% Secure & Automated Refunds</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Any unpumped fuel amount is refunded automatically to your bank</div>
+                  <div className="text-sm font-bold text-slate-900">Single-Device Session Protection</div>
+                  <div className="text-xs text-slate-500 mt-0.5">Passwords hashed securely with automatic excess refund protection</div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Right Column: Clean Login Card */}
           <div className="lg:col-span-6">
             <div className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-xl relative overflow-hidden">
-              <div className="flex items-center justify-between pb-5 border-b border-slate-100">
+              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
                 <div>
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-600 block">
-                    Motorist Sign In
+                    Customer Portal
                   </span>
                   <h2 className="text-2xl font-bold text-slate-900 mt-0.5">
-                    {otpStep === 'phone' ? 'Enter Mobile Number' : 'Verify Mobile OTP'}
+                    {mode === 'login' ? 'Sign In' : mode === 'register' ? 'Create Account' : 'Reset Password'}
                   </h2>
                 </div>
                 <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-                  <Smartphone className="w-5 h-5" />
+                  <Lock className="w-5 h-5" />
                 </div>
               </div>
 
+              {/* Mode Tabs */}
+              <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl mt-4 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className={`py-2 rounded-lg transition-all cursor-pointer ${
+                    mode === 'login' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className={`py-2 rounded-lg transition-all cursor-pointer ${
+                    mode === 'register' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
+
               {error && (
-                <div className="mt-4 p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-start gap-2.5 animate-in fade-in">
+                <div className="mt-4 p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-start gap-2.5">
                   <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <span className="font-medium">{error}</span>
                 </div>
               )}
 
-              {otpStep === 'phone' ? (
-                <form onSubmit={handleSendOtp} className="mt-6 space-y-5">
+              {successMsg && (
+                <div className="mt-4 p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span className="font-medium">{successMsg}</span>
+                </div>
+              )}
+
+              {mode === 'login' && (
+                <form onSubmit={handleLogin} className="mt-5 space-y-4">
                   <div>
-                    <label className="text-xs font-bold text-slate-800 block mb-1.5">
-                      10-Digit Mobile Number
-                    </label>
-                    <div className="flex items-center rounded-2xl border border-slate-300 bg-white focus-within:border-blue-600 focus-within:ring-3 focus-within:ring-blue-100 transition-all overflow-hidden shadow-2xs">
-                      <div className="px-4 py-3 bg-slate-100/70 border-r border-slate-200 text-sm font-bold text-slate-700 flex items-center gap-1.5 shrink-0">
-                        <span>🇮🇳</span>
-                        <span>+91</span>
-                      </div>
+                    <label className="text-xs font-bold text-slate-800 block mb-1.5">Email or Username</label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
-                        type="tel"
-                        inputMode="numeric"
-                        maxLength={10}
-                        value={mobilePhone}
-                        onChange={(e) => setMobilePhone(e.target.value.replace(/\D/g, ''))}
-                        placeholder="98765 43210"
-                        className="w-full px-4 py-3.5 text-base font-semibold text-slate-900 focus:outline-none tracking-wider font-mono placeholder:text-slate-400 placeholder:font-normal placeholder:tracking-normal"
+                        type="text"
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="you@example.com or username"
+                        className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
                         required
                         autoFocus
                       />
                     </div>
-                    <p className="text-[12px] text-slate-500 mt-2">
-                      We will send a 6-digit verification code via SMS to your mobile phone.
-                    </p>
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">
-                      Your Name <span className="text-slate-400 font-normal">(Optional for first-time sign-in)</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={userName}
-                      onChange={(e) => setUserName(e.target.value)}
-                      placeholder="e.g. Anand Kumar"
-                      className="w-full px-4 py-3 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition-all placeholder:text-slate-400"
-                    />
-                  </div>
-
-                  <Button
-                    size="lg"
-                    fullWidth
-                    type="submit"
-                    disabled={loading || mobilePhone.length !== 10}
-                    className="min-h-[50px] text-base"
-                  >
-                    {loading ? 'Sending Code...' : 'Send Verification Code'}
-                  </Button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyOtp} className="mt-6 space-y-5">
-                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-                      <span className="text-blue-900 font-medium">
-                        Code sent to: <span className="font-bold font-mono">+91 {mobilePhone}</span>
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOtpStep('phone');
-                        setEnteredOtp('');
-                        setError(null);
-                      }}
-                      className="text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
-                    >
-                      Change
-                    </button>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-bold text-slate-800 block mb-2 text-center">
-                      Enter 6-Digit Verification Code
-                    </label>
-                    {devOtpHint && (
-                      <div className="mb-3 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
-                        <span className="text-amber-900 font-medium">
-                          Local Dev OTP (SMS gateway not configured): <span className="font-mono font-extrabold">{devOtpHint}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setEnteredOtp(devOtpHint)}
-                          className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold cursor-pointer"
-                        >
-                          Fill
-                        </button>
-                      </div>
-                    )}
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={enteredOtp}
-                      onChange={(e) => {
-                        const val = e.target.value.replace(/\D/g, '');
-                        setEnteredOtp(val);
-                        if (val.length === 6) {
-                          // Auto trigger verification
-                          setError(null);
-                        }
-                      }}
-                      placeholder="••••••"
-                      className="w-full py-3.5 px-4 text-center tracking-[0.5em] text-2xl font-bold bg-slate-50 border border-slate-300 rounded-2xl text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-3 focus:ring-blue-100 font-mono shadow-inner transition-all placeholder:tracking-widest"
-                      required
-                      autoFocus
-                    />
-                    <p className="text-[12px] text-slate-500 mt-2 text-center">
-                      Code valid for 5 minutes. Never share your OTP with anyone.
-                    </p>
-                  </div>
-
-                  <Button
-                    size="lg"
-                    fullWidth
-                    type="submit"
-                    disabled={loading || enteredOtp.length !== 6}
-                    className="min-h-[50px] text-base"
-                  >
-                    {loading ? 'Verifying...' : 'Verify & Continue'}
-                  </Button>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-                    <span className="text-slate-500">Didn't receive the SMS?</span>
-                    {resendTimer > 0 ? (
-                      <span className="font-semibold text-slate-400 font-mono">
-                        Resend in {resendTimer}s
-                      </span>
-                    ) : (
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-slate-800">Password</label>
                       <button
                         type="button"
-                        onClick={handleSendOtp}
-                        className="font-bold text-blue-600 hover:text-blue-700 cursor-pointer underline"
+                        onClick={() => switchMode('reset')}
+                        className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
                       >
-                        Resend Code Now
+                        Forgot password?
                       </button>
-                    )}
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        className="w-full pl-10 pr-10 py-3 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
+
+                  <Button size="lg" fullWidth type="submit" disabled={loading} className="min-h-[48px] text-sm">
+                    {loading ? 'Signing In...' : 'Sign In as Customer'}
+                  </Button>
                 </form>
               )}
 
-              <div className="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
-                <span>Station Owner or Attendant? </span>
+              {mode === 'register' && (
+                <form onSubmit={handleRegister} className="mt-5 space-y-3.5">
+                  <div>
+                    <label className="text-xs font-bold text-slate-800 block mb-1">Full Name</label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Enter your full name"
+                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-800 block mb-1">Email Address</label>
+                      <input
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-800 block mb-1">Username <span className="text-slate-400 font-normal">(optional)</span></label>
+                      <input
+                        type="text"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="e.g. anand_k"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-800 block mb-1">Phone Number <span className="text-slate-400 font-normal">(optional for receipts)</span></label>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 font-mono focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-800 block mb-1">Password <span className="text-slate-400 font-normal">(min 8 characters)</span></label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Create a strong password"
+                        className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                        minLength={8}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <Button size="lg" fullWidth type="submit" disabled={loading} className="min-h-[48px] text-sm">
+                    {loading ? 'Creating Account...' : 'Create Customer Account'}
+                  </Button>
+                </form>
+              )}
+
+              {mode === 'reset' && (
+                <div className="mt-5 space-y-4">
+                  {resetStep === 'request' ? (
+                    <form onSubmit={handleRequestReset} className="space-y-4">
+                      <div>
+                        <label className="text-xs font-bold text-slate-800 block mb-1.5">Email or Username</label>
+                        <input
+                          type="text"
+                          value={identifier}
+                          onChange={(e) => setIdentifier(e.target.value)}
+                          placeholder="Enter your registered email or username"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                          required
+                        />
+                      </div>
+                      <Button size="lg" fullWidth type="submit" disabled={loading}>
+                        {loading ? 'Generating Token...' : 'Request Password Reset'}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => switchMode('login')}
+                        className="w-full text-center text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        Back to Sign In
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleConfirmReset} className="space-y-3.5">
+                      {devResetHint && (
+                        <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center justify-between gap-2">
+                          <span className="truncate">Dev Reset Token: <strong className="font-mono">{devResetHint}</strong></span>
+                          <button
+                            type="button"
+                            onClick={() => setResetToken(devResetHint)}
+                            className="px-2 py-0.5 bg-amber-600 text-white rounded font-bold text-[10px] shrink-0 cursor-pointer"
+                          >
+                            Fill
+                          </button>
+                        </div>
+                      )}
+                      <div>
+                        <label className="text-xs font-bold text-slate-800 block mb-1">Reset Token</label>
+                        <input
+                          type="text"
+                          value={resetToken}
+                          onChange={(e) => setResetToken(e.target.value)}
+                          placeholder="Paste your reset token"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-slate-800 block mb-1">New Password (min 8 chars)</label>
+                        <input
+                          type="password"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="Enter new password"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                          minLength={8}
+                          required
+                        />
+                      </div>
+                      <Button size="lg" fullWidth type="submit" disabled={loading}>
+                        {loading ? 'Updating Password...' : 'Set New Password'}
+                      </Button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-6 pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
+                <span>Petrol Pump Owner or Attendant? </span>
                 <button
                   type="button"
                   onClick={() => onNavigate('/login')}
-                  className="text-blue-600 hover:text-blue-800 font-bold cursor-pointer underline"
+                  className="text-blue-600 font-bold hover:underline cursor-pointer"
                 >
-                  Switch Login Portal
+                  Switch Portal
                 </button>
               </div>
             </div>
@@ -362,9 +507,8 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
         </div>
       </main>
 
-      {/* Footer */}
       <footer className="border-t border-slate-200 bg-white py-4 px-6 text-center text-xs text-slate-500">
-        <p>© 2026 FuelSlot Cloud Infrastructure. Protected by single-device hardware session validation.</p>
+        <p>© 2026 FuelSlot Express. One active device login enforced per account.</p>
       </footer>
     </div>
   );

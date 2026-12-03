@@ -55,117 +55,131 @@ class TestRolePermissions(unittest.TestCase):
 
     def test_attendant_otp_login_blocks_uninvited_phone(self):
         """Forecourt attendant OTP login rejects phone numbers not registered in station staff roster."""
+        from unittest.mock import patch
+        from server.config import config
         from server.modules.auth.otp_service import _consume_otp_challenge
-        uninvited_phone = "+91 98888 77777"
-        _consume_otp_challenge("9888877777")
-        send_res = otp_service.send_otp(uninvited_phone)
-        otp_code = send_res["demoOtp"]
+        with patch.object(config, "OTP_ENABLED", True):
+            uninvited_phone = "+91 98888 77777"
+            _consume_otp_challenge("9888877777")
+            send_res = otp_service.send_otp(uninvited_phone)
+            otp_code = send_res["demoOtp"]
 
-        res = self.client.post("/api/auth/otp/verify", json={
-            "phone": uninvited_phone,
-            "otp": otp_code,
-            "portal": "attendant"
-        })
-        self.assertEqual(res.status_code, 403)
-        msg = res.json().get("error", {}).get("message", "")
-        self.assertIn("not registered as an attendant", msg)
+            res = self.client.post("/api/auth/otp/verify", json={
+                "phone": uninvited_phone,
+                "otp": otp_code,
+                "portal": "attendant"
+            })
+            self.assertEqual(res.status_code, 403)
+            msg = res.json().get("error", {}).get("message", "")
+            self.assertIn("not registered as an attendant", msg)
 
     def test_attendant_otp_login_succeeds_for_invited_phone(self):
         """Invited attendant can log in via OTP into attendant portal and gets assigned pump."""
+        from unittest.mock import patch
+        from server.config import config
         from server.modules.auth.otp_service import _consume_otp_challenge
-        # +91 98400 12345 was seeded / migrated for HPCL Anna Nagar
-        invited_phone = "+91 98400 12345"
-        _consume_otp_challenge("9840012345")
-        send_res = otp_service.send_otp(invited_phone)
-        otp_code = send_res["demoOtp"]
+        with patch.object(config, "OTP_ENABLED", True):
+            # +91 98400 12345 was seeded / migrated for HPCL Anna Nagar
+            invited_phone = "+91 98400 12345"
+            _consume_otp_challenge("9840012345")
+            send_res = otp_service.send_otp(invited_phone)
+            otp_code = send_res["demoOtp"]
 
-        res = self.client.post("/api/auth/otp/verify", json={
-            "phone": invited_phone,
-            "otp": otp_code,
-            "name": "R. Kumar",
-            "portal": "attendant"
-        })
-        self.assertEqual(res.status_code, 200)
-        data = res.json()
-        self.assertEqual(data["user"]["role"], "attendant")
-        self.assertIsNotNone(data["user"].get("pumpId"))
-        self.assertEqual(data["user"]["pumpId"], "pump-hp-annanagar")
+            res = self.client.post("/api/auth/otp/verify", json={
+                "phone": invited_phone,
+                "otp": otp_code,
+                "name": "R. Kumar",
+                "portal": "attendant"
+            })
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            self.assertEqual(data["user"]["role"], "attendant")
+            self.assertIsNotNone(data["user"].get("pumpId"))
+            self.assertEqual(data["user"]["pumpId"], "pump-hp-annanagar")
 
     def test_customer_cannot_escalate_to_owner_via_owner_portal(self):
         """An existing customer account cannot become an owner by selecting portal='owner'."""
+        from unittest.mock import patch
+        from server.config import config
         from server.modules.auth.otp_service import _consume_otp_challenge
-        cust_phone = "+91 98765 43210"
-        _consume_otp_challenge("9876543210")
-        send_res = otp_service.send_otp(cust_phone)
-        otp_code = send_res["demoOtp"]
+        with patch.object(config, "OTP_ENABLED", True):
+            cust_phone = "+91 98765 43210"
+            _consume_otp_challenge("9876543210")
+            send_res = otp_service.send_otp(cust_phone)
+            otp_code = send_res["demoOtp"]
 
-        res = self.client.post("/api/auth/otp/verify", json={
-            "phone": cust_phone,
-            "otp": otp_code,
-            "portal": "owner"
-        })
-        self.assertEqual(res.status_code, 403)
-        msg = res.json().get("error", {}).get("message", "")
-        self.assertIn("cannot escalate", msg.lower())
+            res = self.client.post("/api/auth/otp/verify", json={
+                "phone": cust_phone,
+                "otp": otp_code,
+                "portal": "owner"
+            })
+            self.assertEqual(res.status_code, 403)
+            msg = res.json().get("error", {}).get("message", "")
+            self.assertIn("cannot escalate", msg.lower())
 
     def test_otp_single_use_and_brute_force_protection(self):
         """OTP cannot be reused once verified and is invalidated after max failed attempts."""
+        from unittest.mock import patch
+        from server.config import config
         from server.modules.auth.otp_service import _consume_otp_challenge
-        phone = "+91 97111 22334"
-        _consume_otp_challenge("9711122334")
-        send_res = otp_service.send_otp(phone)
-        otp_code = send_res["demoOtp"]
+        with patch.object(config, "OTP_ENABLED", True):
+            phone = "+91 97111 22334"
+            _consume_otp_challenge("9711122334")
+            send_res = otp_service.send_otp(phone)
+            otp_code = send_res["demoOtp"]
 
-        # Resend within cooldown -> 429
-        cooldown_res = self.client.post("/api/auth/otp/send", json={"phone": phone})
-        self.assertEqual(cooldown_res.status_code, 429)
+            # Resend within cooldown -> 429
+            cooldown_res = self.client.post("/api/auth/otp/send", json={"phone": phone})
+            self.assertEqual(cooldown_res.status_code, 429)
 
-        # Verify once -> succeeds
-        ok_res = self.client.post("/api/auth/otp/verify", json={
-            "phone": phone,
-            "otp": otp_code,
-            "name": "Real Driver",
-            "portal": "customer"
-        })
-        self.assertEqual(ok_res.status_code, 200)
-        access_tok = ok_res.json()["accessToken"]
-        refresh_tok = ok_res.json()["refreshToken"]
+            # Verify once -> succeeds
+            ok_res = self.client.post("/api/auth/otp/verify", json={
+                "phone": phone,
+                "otp": otp_code,
+                "name": "Real Driver",
+                "portal": "customer"
+            })
+            self.assertEqual(ok_res.status_code, 200)
+            access_tok = ok_res.json()["accessToken"]
+            refresh_tok = ok_res.json()["refreshToken"]
 
-        # Reuse same OTP -> 401
-        reuse_res = self.client.post("/api/auth/otp/verify", json={
-            "phone": phone,
-            "otp": otp_code,
-            "portal": "customer"
-        })
-        self.assertEqual(reuse_res.status_code, 401)
+            # Reuse same OTP -> 401
+            reuse_res = self.client.post("/api/auth/otp/verify", json={
+                "phone": phone,
+                "otp": otp_code,
+                "portal": "customer"
+            })
+            self.assertEqual(reuse_res.status_code, 401)
 
-        # Logout revokes session and refresh token
-        logout_res = self.client.post("/api/auth/logout", headers={"Authorization": f"Bearer {access_tok}"})
-        self.assertEqual(logout_res.status_code, 200)
-        refresh_res = self.client.post("/api/auth/refresh", json={"refreshToken": refresh_tok})
-        self.assertEqual(refresh_res.status_code, 401)
+            # Logout revokes session and refresh token
+            logout_res = self.client.post("/api/auth/logout", headers={"Authorization": f"Bearer {access_tok}"})
+            self.assertEqual(logout_res.status_code, 200)
+            refresh_res = self.client.post("/api/auth/refresh", json={"refreshToken": refresh_tok})
+            self.assertEqual(refresh_res.status_code, 401)
 
-        # Brute-force wrong OTP (>5 attempts)
-        from server.modules.auth.otp_service import _consume_otp_challenge
-        _consume_otp_challenge("9711122335")
-        send_res2 = otp_service.send_otp("+91 97111 22335")
-        real_otp2 = send_res2["demoOtp"]
-        for _ in range(5):
-            bad = self.client.post("/api/auth/otp/verify", json={"phone": "+91 97111 22335", "otp": "000000"})
-            self.assertEqual(bad.status_code, 401)
-        # 6th attempt even with real OTP fails because challenge was invalidated
-        locked = self.client.post("/api/auth/otp/verify", json={"phone": "+91 97111 22335", "otp": real_otp2})
-        self.assertEqual(locked.status_code, 401)
+            # Brute-force wrong OTP (>5 attempts)
+            _consume_otp_challenge("9711122335")
+            send_res2 = otp_service.send_otp("+91 97111 22335")
+            real_otp2 = send_res2["demoOtp"]
+            for _ in range(5):
+                bad = self.client.post("/api/auth/otp/verify", json={"phone": "+91 97111 22335", "otp": "000000"})
+                self.assertEqual(bad.status_code, 401)
+            # 6th attempt even with real OTP fails because challenge was invalidated
+            locked = self.client.post("/api/auth/otp/verify", json={"phone": "+91 97111 22335", "otp": real_otp2})
+            self.assertEqual(locked.status_code, 401)
 
     def test_otp_expiry_rejection(self):
         """Expired OTP challenge is rejected with 401."""
         import time
+        from unittest.mock import patch
+        from server.config import config
         from server.modules.auth.otp_service import _store_otp_challenge, _hash_otp
-        phone = "9711122336"
-        _store_otp_challenge(phone, _hash_otp(phone, "654321"), time.time() - 10, time.time() - 10)
-        res = self.client.post("/api/auth/otp/verify", json={"phone": phone, "otp": "654321"})
-        self.assertEqual(res.status_code, 401)
-        self.assertIn("expired", res.json().get("error", {}).get("message", "").lower())
+        with patch.object(config, "OTP_ENABLED", True):
+            phone = "9711122336"
+            _store_otp_challenge(phone, _hash_otp(phone, "654321"), time.time() - 10, time.time() - 10)
+            res = self.client.post("/api/auth/otp/verify", json={"phone": phone, "otp": "654321"})
+            self.assertEqual(res.status_code, 401)
+            self.assertIn("expired", res.json().get("error", {}).get("message", "").lower())
 
     def test_customer_cannot_perform_privileged_forecourt_or_admin_operations(self):
         """Customer role cannot add staff, update pump status, or access admin metrics."""

@@ -7,6 +7,9 @@ import {
   Plus,
   Trash2,
   ShieldCheck,
+  Lock,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { Button } from '../common/Button';
 import { api } from '../../services/api';
@@ -59,6 +62,33 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [newVehicleModel, setNewVehicleModel] = React.useState('');
   const [newVehicleType, setNewVehicleType] = React.useState<'Petrol' | 'Diesel' | 'CNG' | 'Electric'>('Petrol');
   const [showAddVehicle, setShowAddVehicle] = React.useState(false);
+
+  const [currentPwd, setCurrentPwd] = React.useState('');
+  const [newPwd, setNewPwd] = React.useState('');
+  const [pwdSaving, setPwdSaving] = React.useState(false);
+  const [pwdMsg, setPwdMsg] = React.useState<string | null>(null);
+  const [pwdErr, setPwdErr] = React.useState<string | null>(null);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg(null);
+    setPwdErr(null);
+    if (newPwd.length < 8) {
+      setPwdErr('New password must be at least 8 characters.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      const res = await api.changePassword(currentPwd, newPwd);
+      setPwdMsg(res.message);
+      setCurrentPwd('');
+      setNewPwd('');
+    } catch (err: any) {
+      setPwdErr(err.message || 'Could not update password.');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
 
   React.useEffect(() => {
     try {
@@ -311,6 +341,54 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Password & Security */}
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-blue-600" />
+              <h3 className="text-base font-bold text-slate-900">Account Security & Password</h3>
+            </div>
+            {pwdMsg && (
+              <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{pwdMsg}</span>
+              </div>
+            )}
+            {pwdErr && (
+              <div className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{pwdErr}</span>
+              </div>
+            )}
+            <form onSubmit={handleChangePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs items-end">
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">Current Password</label>
+                <input
+                  type="password"
+                  value={currentPwd}
+                  onChange={(e) => setCurrentPwd(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">New Password (min 8 chars)</label>
+                <input
+                  type="password"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  placeholder="••••••••"
+                  minLength={8}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900"
+                  required
+                />
+              </div>
+              <Button size="sm" type="submit" disabled={pwdSaving}>
+                {pwdSaving ? 'Updating...' : 'Update Password'}
+              </Button>
+            </form>
           </div>
 
           {/* Razorpay Checkout Info */}

@@ -6,7 +6,19 @@ from server.database.connection import get_db, now_utc_iso
 class UserRepository:
     @staticmethod
     def find_by_email(email: str) -> Optional[dict[str, Any]]:
-        cursor = get_db().execute("SELECT * FROM users WHERE email = ?", (email,))
+        norm = (email or "").strip().lower()
+        if not norm:
+            return None
+        cursor = get_db().execute("SELECT * FROM users WHERE LOWER(email) = ?", (norm,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
+    def find_by_username(username: str) -> Optional[dict[str, Any]]:
+        norm = (username or "").strip().lower()
+        if not norm:
+            return None
+        cursor = get_db().execute("SELECT * FROM users WHERE LOWER(username) = ?", (norm,))
         row = cursor.fetchone()
         return dict(row) if row else None
 
@@ -18,18 +30,49 @@ class UserRepository:
 
     @staticmethod
     def find_by_phone(phone: str) -> Optional[dict[str, Any]]:
+        cleaned = "".join(c for c in (phone or "") if c.isdigit())[-10:]
         cursor = get_db().execute("SELECT * FROM users WHERE phone = ?", (phone,))
         row = cursor.fetchone()
-        return dict(row) if row else None
+        if row:
+            return dict(row)
+        if cleaned and len(cleaned) == 10:
+            for candidate in get_db().execute("SELECT * FROM users").fetchall():
+                c_digits = "".join(c for c in (candidate["phone"] or "") if c.isdigit())[-10:]
+                if c_digits == cleaned:
+                    return dict(candidate)
+        return None
+
+    @staticmethod
+    def find_by_identifier(identifier: str) -> Optional[dict[str, Any]]:
+        """Resolve a user by email, username, or 10-digit phone number."""
+        raw = (identifier or "").strip()
+        if not raw:
+            return None
+        if "@" in raw:
+            user = UserRepository.find_by_email(raw)
+            if user:
+                return user
+        user = UserRepository.find_by_username(raw)
+        if user:
+            return user
+        user = UserRepository.find_by_email(raw)
+        if user:
+            return user
+        digits = "".join(c for c in raw if c.isdigit())
+        if len(digits) >= 10:
+            return UserRepository.find_by_phone(raw)
+        return None
 
     @staticmethod
     def create(user: dict[str, Any]) -> dict[str, Any]:
         db = get_db()
+        username = (user.get("username") or "").strip().lower() or None
+        email = (user.get("email") or "").strip().lower() or None
         db.execute("""
-            INSERT INTO users (id, name, email, phone, passwordHash, role, pumpId, avatarUrl)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (id, name, email, username, phone, passwordHash, role, pumpId, avatarUrl)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
-            user["id"], user["name"], user.get("email"), user["phone"],
+            user["id"], user["name"], email, username, user.get("phone") or "",
             user["passwordHash"], user.get("role", "customer"),
             user.get("pumpId"), user.get("avatarUrl")
         ))
@@ -44,7 +87,11 @@ class UserRepository:
 
     @staticmethod
     def update(user_id: str, updates: dict[str, Any]) -> Optional[dict[str, Any]]:
-        allowed = {"name", "email", "phone", "passwordHash", "role", "pumpId", "avatarUrl", "current_session_id", "last_login_at", "login_device"}
+        allowed = {
+            "name", "email", "username", "phone", "passwordHash",
+            "role", "pumpId", "avatarUrl", "current_session_id",
+            "last_login_at", "login_device", "isActive",
+        }
         fields = []
         params = []
         for k, v in updates.items():

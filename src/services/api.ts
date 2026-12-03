@@ -113,15 +113,23 @@ export const api = {
     localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
     return result;
   },
-  async register(data: { name: string; email: string; phone: string; password: string; role?: string }) {
+  async register(data: {
+    name: string;
+    email?: string;
+    username?: string;
+    phone?: string;
+    password: string;
+    role?: string;
+    inviteCode?: string;
+  }) {
     const res = await fetch(`${API_BASE}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error?.message || 'Registration failed');
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Registration failed');
     }
     const result = await res.json();
     setTokens(result.accessToken, result.refreshToken);
@@ -129,20 +137,81 @@ export const api = {
     return result;
   },
 
-  async login(data: { email: string; password: string }) {
+  async login(data: { identifier?: string; email?: string; username?: string; password: string; portal?: string }) {
     const res = await fetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error?.message || 'Login failed');
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Login failed');
     }
     const result = await res.json();
     setTokens(result.accessToken, result.refreshToken);
     localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
     return result;
+  },
+
+  async activateAttendantInvite(data: {
+    inviteCode: string;
+    email?: string;
+    username?: string;
+    name?: string;
+    phone?: string;
+    password: string;
+  }) {
+    const res = await fetch(`${API_BASE}/auth/attendant/activate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Invitation activation failed');
+    }
+    const result = await res.json();
+    setTokens(result.accessToken, result.refreshToken);
+    localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
+    return result;
+  },
+
+  async forgotPassword(identifier: string): Promise<{ success: boolean; message: string; resetToken?: string; expiresInMinutes?: number }> {
+    const res = await fetch(`${API_BASE}/auth/password/forgot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Password reset request failed');
+    }
+    return res.json();
+  },
+
+  async resetPassword(token: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+    const res = await fetch(`${API_BASE}/auth/password/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, newPassword }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Password reset failed');
+    }
+    return res.json();
+  },
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+    const res = await authFetch(`${API_BASE}/auth/password/change`, {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Password update failed');
+    }
+    return res.json();
   },
 
   async getProfile() {
@@ -275,6 +344,45 @@ export const api = {
     if (params.limit !== undefined) q.set('limit', String(params.limit));
     const res = await authFetch(`${API_BASE}/pumps/nearby?${q}`);
     if (!res.ok) throw new Error(`Failed to fetch nearby pumps: ${res.statusText}`);
+    return res.json();
+  },
+
+  async discoverNearbyPumps(params: {
+    lat: number;
+    lng: number;
+    radiusKm?: number;
+    fuelType?: string;
+    isOpen?: boolean;
+    includeExternal?: boolean;
+    limit?: number;
+  }): Promise<{
+    stations: PumpStation[];
+    count: number;
+    partnerCount: number;
+    externalCount: number;
+    radiusKm: number;
+    center: { latitude: number; longitude: number };
+    diagnostics: {
+      googlePlaces?: { status: string; count: number; message: string };
+      openStreetMap?: { status: string; count: number; message: string };
+      degraded?: boolean;
+      cached?: boolean;
+      summary?: string;
+    };
+  }> {
+    const q = new URLSearchParams();
+    q.set('lat', String(params.lat));
+    q.set('lng', String(params.lng));
+    if (params.radiusKm !== undefined) q.set('radiusKm', String(params.radiusKm));
+    if (params.fuelType) q.set('fuelType', params.fuelType);
+    if (params.isOpen !== undefined) q.set('isOpen', String(params.isOpen));
+    if (params.includeExternal !== undefined) q.set('includeExternal', String(params.includeExternal));
+    if (params.limit !== undefined) q.set('limit', String(params.limit));
+    const res = await authFetch(`${API_BASE}/pumps/discover?${q}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || `Failed to discover nearby stations (${res.status})`);
+    }
     return res.json();
   },
 
@@ -458,14 +566,19 @@ export const api = {
     return res.json();
   },
 
-  async addStaff(staff: Omit<StaffMember, 'id'> & { pumpId?: string }): Promise<StaffMember> {
+  async addStaff(staff: Omit<StaffMember, 'id'> & {
+    pumpId?: string;
+    email?: string;
+    username?: string;
+    password?: string;
+  }): Promise<StaffMember & { inviteCode?: string }> {
     const res = await authFetch(`${API_BASE}/staff`, {
       method: 'POST',
       body: JSON.stringify(staff),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err.error?.message || `Failed to add staff: ${res.statusText}`);
+      throw new Error(err.error?.message || err.detail || `Failed to add staff: ${res.statusText}`);
     }
     return res.json();
   },

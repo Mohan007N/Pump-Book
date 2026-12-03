@@ -134,7 +134,7 @@ class PumpService:
         return pump_repository.search(filters)
 
     @staticmethod
-    def get_nearby(
+    def get_nearby_with_meta(
         lat: float,
         lng: float,
         radius_km: float = 5.0,
@@ -142,7 +142,9 @@ class PumpService:
         is_open: Optional[bool] = None,
         limit: Optional[int] = None,
         include_external: bool = True,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, Any]:
+        from server.modules.geolocation.station_discovery_service import is_duplicate_station
+
         # 1. Fetch APPROVED partner pumps within radius
         db_pumps = pump_repository.find_nearby(
             lat=lat,
@@ -159,10 +161,27 @@ class PumpService:
             p["sourceType"] = "PARTNER"
 
         merged: list[dict[str, Any]] = list(db_pumps)
+        diagnostics: dict[str, Any] = {
+            "googlePlaces": {"status": "SKIPPED", "count": 0, "message": "External discovery disabled."},
+            "openStreetMap": {"status": "SKIPPED", "count": 0, "message": "External discovery disabled."},
+            "degraded": False,
+            "cached": False,
+            "summary": "",
+        }
 
         # 2. Discover genuine external petrol pumps if enabled (marked bookingAvailable=False)
         if include_external:
-            try:
+            if hasattr(station_discovery_service, "discover_nearby_with_diagnostics"):
+                disc_res = station_discovery_service.discover_nearby_with_diagnostics(
+                    lat=lat,
+                    lng=lng,
+                    radius_km=radius_km,
+                    fuel_type=fuel_type,
+                    is_open_filter=is_open,
+                )
+                discovered = disc_res.get("stations", [])
+                diagnostics = disc_res.get("diagnostics", diagnostics)
+            else:
                 discovered = station_discovery_service.discover_nearby_stations(
                     lat=lat,
                     lng=lng,
@@ -170,23 +189,50 @@ class PumpService:
                     fuel_type=fuel_type,
                     is_open_filter=is_open,
                 )
-            except Exception:
-                discovered = []
 
             for d in discovered:
-                if not any(
-                    haversine_km(d["latitude"], d["longitude"], p["latitude"], p["longitude"]) < 0.25
-                    for p in db_pumps
-                    if p.get("latitude") is not None and p.get("longitude") is not None
-                ):
+                if not is_duplicate_station(d, db_pumps, proximity_km=0.25):
                     d["isPartner"] = False
                     d["bookingAvailable"] = False
+                    d["approvalStatus"] = "EXTERNAL"
                     merged.append(d)
 
         merged.sort(key=lambda x: x.get("distanceKm", 999.0))
         if limit and limit > 0:
-            return merged[:limit]
-        return merged
+            merged = merged[:limit]
+
+        partner_count = sum(1 for s in merged if s.get("isPartner"))
+        external_count = len(merged) - partner_count
+        return {
+            "stations": merged,
+            "count": len(merged),
+            "partnerCount": partner_count,
+            "externalCount": external_count,
+            "radiusKm": radius_km,
+            "center": {"latitude": lat, "longitude": lng},
+            "diagnostics": diagnostics,
+        }
+
+    @staticmethod
+    def get_nearby(
+        lat: float,
+        lng: float,
+        radius_km: float = 5.0,
+        fuel_type: Optional[str] = None,
+        is_open: Optional[bool] = None,
+        limit: Optional[int] = None,
+        include_external: bool = True,
+    ) -> list[dict[str, Any]]:
+        result = PumpService.get_nearby_with_meta(
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            fuel_type=fuel_type,
+            is_open=is_open,
+            limit=limit,
+            include_external=include_external,
+        )
+        return result["stations"]
 
 
 pump_service = PumpService()

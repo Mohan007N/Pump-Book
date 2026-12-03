@@ -1,4 +1,5 @@
 # server/tests/test_payments.py — Comprehensive tests for Load Balancing, Health Probes & Razorpay Integration
+from datetime import datetime, timedelta, timezone
 import threading
 import unittest
 from fastapi.testclient import TestClient
@@ -147,7 +148,7 @@ class TestPaymentsAndLoadBalancing(unittest.TestCase):
     def test_booking_and_razorpay_payment_flow(self):
         from server.database.repositories.slot_repository import slot_repository
         import uuid
-        test_date = "2026-10-15"
+        test_date = (datetime.now(timezone(timedelta(hours=5, minutes=30))).date() + timedelta(days=5)).strftime("%Y-%m-%d")
         test_slot = "14:00 – 14:15"
         db = get_db()
         db.execute("DELETE FROM bookings WHERE customerId = 'user-customer-demo' AND date = ? AND timeSlot = ?", (test_date, test_slot))

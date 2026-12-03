@@ -125,14 +125,16 @@ class TestFuelPriceEngine(unittest.TestCase):
 
     # ─── 5. Booking Price Snapshot ──────────────────────────────
     def test_booking_price_snapshot(self):
+        from datetime import datetime, timedelta, timezone
         pump_id = "pump-hp-annanagar"
+        future_date = (datetime.now(timezone(timedelta(hours=5, minutes=30))).date() + timedelta(days=6)).strftime("%Y-%m-%d")
         db = get_db()
-        db.execute("DELETE FROM slots WHERE pumpId = ? AND date = ?", (pump_id, "2026-09-29"))
+        db.execute("DELETE FROM slots WHERE pumpId = ? AND date = ?", (pump_id, future_date))
         db.commit()
         booking = booking_service.create_booking({
 
             "pump": {"id": pump_id, "name": "HP Station", "prices": {"petrol": 100.75}},
-            "date": "2026-09-29",
+            "date": future_date,
             "timeSlot": "09:00 AM – 09:15 AM",
             "fuelType": "petrol",
             "estimatedAmount": 1500,

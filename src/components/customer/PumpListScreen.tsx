@@ -1,10 +1,9 @@
 import React from 'react';
-import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Map as MapIcon, Compass } from 'lucide-react';
+import { Search, MapPin, Star, List, ArrowLeft, ArrowRight, Map as MapIcon, Compass, RefreshCw, AlertCircle } from 'lucide-react';
 import { PumpStation, FuelType, FuelPriceItem } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
-import { PumpRadarMap } from './PumpRadarMap';
+import { PumpRadarMap, RadiusFilterOption, StationDiscoveryDiagnostics } from './PumpRadarMap';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 import { calculateDistance, Coordinates } from '../../services/geolocation';
 
@@ -25,17 +24,18 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   userCoords,
   onLocationChange,
 }) => {
-  const [pumps, setPumps] = React.useState<PumpStation[]>(() =>
-    storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED')
-  );
+  const [pumps, setPumps] = React.useState<PumpStation[]>([]);
   const [stationPrices, setStationPrices] = React.useState<Record<string, FuelPriceItem[]>>({});
   const [search, setSearch] = React.useState('');
   const [viewMode, setViewMode] = React.useState<'list' | 'radar'>(initialViewMode);
-  const [radiusFilter, setRadiusFilter] = React.useState<'2km' | '3km' | '5km' | 'all'>('5km');
+  const [radiusFilter, setRadiusFilter] = React.useState<RadiusFilterOption>('5km');
   const [selectedBrand, setSelectedBrand] = React.useState<string>('ALL');
   const [selectedFuel, setSelectedFuel] = React.useState<string>('ALL');
   const [onlyOpen, setOnlyOpen] = React.useState(false);
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
+  const [isLoadingStations, setIsLoadingStations] = React.useState<boolean>(true);
+  const [discoveryError, setDiscoveryError] = React.useState<string | null>(null);
+  const [discoveryDiagnostics, setDiscoveryDiagnostics] = React.useState<StationDiscoveryDiagnostics | null>(null);
 
   const activeCoords = userCoords;
 
@@ -45,46 +45,59 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
     setViewMode(initialViewMode);
   }
 
-  React.useEffect(() => {
-    let isMounted = true;
-    const loadStations = async () => {
-      try {
-        if (activeCoords) {
-          const nearby = await api.getNearbyPumps({
-            lat: activeCoords.latitude,
-            lng: activeCoords.longitude,
-            radiusKm: radiusFilter === '2km' ? 2 : radiusFilter === '3km' ? 3 : radiusFilter === '5km' ? 5 : 15,
-          });
-          if (isMounted && Array.isArray(nearby)) {
-            setPumps(nearby.filter(p => p.approvalStatus === 'APPROVED' || p.isPartner === false || p.approvalStatus === 'EXTERNAL'));
-            const priceMap: Record<string, FuelPriceItem[]> = {};
-            nearby.forEach((p: any) => {
-              if (Array.isArray(p.fuelPrices) && p.fuelPrices.length > 0) {
-                priceMap[p.id] = p.fuelPrices;
-              }
-            });
-            setStationPrices(priceMap);
-          }
-        } else {
-          const partnerOnly = await api.getPumps();
-          if (isMounted && Array.isArray(partnerOnly)) {
-            setPumps(partnerOnly.filter(p => p.approvalStatus === 'APPROVED'));
-          }
-        }
-      } catch {
-        // Retain current pumps if transient fetch error occurs
-      }
-    };
-    loadStations();
+  const radiusKmValue = React.useMemo(() => {
+    if (radiusFilter === '2km') return 2;
+    if (radiusFilter === '3km') return 3;
+    if (radiusFilter === '5km') return 5;
+    if (radiusFilter === '10km') return 10;
+    if (radiusFilter === '15km') return 15;
+    return 25;
+  }, [radiusFilter]);
 
-    const unsub = storageService.subscribe(() => {
-      setPumps(storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED'));
-    });
-    return () => {
-      isMounted = false;
-      unsub();
-    };
-  }, [activeCoords, radiusFilter]);
+  const loadStations = React.useCallback(async () => {
+    setIsLoadingStations(true);
+    setDiscoveryError(null);
+    try {
+      if (activeCoords) {
+        const res = await api.discoverNearbyPumps({
+          lat: activeCoords.latitude,
+          lng: activeCoords.longitude,
+          radiusKm: radiusKmValue,
+        });
+        const stations = Array.isArray(res?.stations) ? res.stations : [];
+        setPumps(
+          stations.filter(
+            p => p.approvalStatus === 'APPROVED' || p.isPartner === false || p.approvalStatus === 'EXTERNAL'
+          )
+        );
+        setDiscoveryDiagnostics(res?.diagnostics || null);
+        const priceMap: Record<string, FuelPriceItem[]> = {};
+        stations.forEach((p: any) => {
+          if (Array.isArray(p.fuelPrices) && p.fuelPrices.length > 0) {
+            priceMap[p.id] = p.fuelPrices;
+          }
+        });
+        setStationPrices(priceMap);
+      } else {
+        const partnerOnly = await api.getPumps();
+        const approved = Array.isArray(partnerOnly)
+          ? partnerOnly.filter(p => p.approvalStatus === 'APPROVED')
+          : [];
+        setPumps(approved);
+        setDiscoveryDiagnostics(null);
+      }
+    } catch (err: any) {
+      setPumps([]);
+      setDiscoveryDiagnostics(null);
+      setDiscoveryError(err?.message || 'Unable to discover nearby fuel stations right now. Please retry.');
+    } finally {
+      setIsLoadingStations(false);
+    }
+  }, [activeCoords, radiusKmValue]);
+
+  React.useEffect(() => {
+    loadStations();
+  }, [loadStations]);
 
   // Compute dynamic real-time distance from user coordinates
   const pumpsWithDistance = React.useMemo(() => {
@@ -98,42 +111,56 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   }, [pumps, activeCoords]);
 
   const stationsWithin2kmCount = React.useMemo(() => {
-    return pumpsWithDistance.filter(p => p.distanceKm <= 2.0).length;
+    return pumpsWithDistance.filter(p => (p.distanceKm ?? 9999) <= 2.0).length;
   }, [pumpsWithDistance]);
 
   const stationsWithin3kmCount = React.useMemo(() => {
-    return pumpsWithDistance.filter(p => p.distanceKm <= 3.0).length;
+    return pumpsWithDistance.filter(p => (p.distanceKm ?? 9999) <= 3.0).length;
   }, [pumpsWithDistance]);
 
   const stationsWithin5kmCount = React.useMemo(() => {
-    return pumpsWithDistance.filter(p => p.distanceKm <= 5.0).length;
+    return pumpsWithDistance.filter(p => (p.distanceKm ?? 9999) <= 5.0).length;
   }, [pumpsWithDistance]);
 
-  const filteredPumps = pumpsWithDistance
-    .filter(p => {
-      const matchSearch =
-        p.name.toLowerCase().includes(search.toLowerCase()) ||
-        p.area.toLowerCase().includes(search.toLowerCase()) ||
-        p.brand.toLowerCase().includes(search.toLowerCase());
-      const matchBrand = selectedBrand === 'ALL' || p.brand === selectedBrand;
-      const matchFuel = selectedFuel === 'ALL' || p.fuels.includes(selectedFuel as FuelType);
-      const matchOpen = !onlyOpen || p.isOpen === true;
-      const dist = p.distanceKm ?? 9999;
-      const matchRadius =
-        radiusFilter === 'all' || !activeCoords
-          ? true
-          : radiusFilter === '2km'
-          ? dist <= 2.0
-          : radiusFilter === '3km'
-          ? dist <= 3.0
-          : dist <= 5.0;
-      return matchSearch && matchBrand && matchFuel && matchOpen && matchRadius;
-    })
-    .sort((a, b) => {
-      if (sortBy === 'distance') return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
-      if (sortBy === 'rating') return (b.rating ?? 0) - (a.rating ?? 0);
-      return (b.availableSlotsCount ?? 0) - (a.availableSlotsCount ?? 0);
-    });
+  const stationsWithin10kmCount = React.useMemo(() => {
+    return pumpsWithDistance.filter(p => (p.distanceKm ?? 9999) <= 10.0).length;
+  }, [pumpsWithDistance]);
+
+  const stationsWithin15kmCount = React.useMemo(() => {
+    return pumpsWithDistance.filter(p => (p.distanceKm ?? 9999) <= 15.0).length;
+  }, [pumpsWithDistance]);
+
+  const filteredPumps = React.useMemo(() => {
+    return pumpsWithDistance
+      .filter(p => {
+        const matchSearch =
+          p.name.toLowerCase().includes(search.toLowerCase()) ||
+          p.area.toLowerCase().includes(search.toLowerCase()) ||
+          p.brand.toLowerCase().includes(search.toLowerCase());
+        const matchBrand = selectedBrand === 'ALL' || p.brand === selectedBrand;
+        const matchFuel = selectedFuel === 'ALL' || (p.fuels || []).includes(selectedFuel as FuelType);
+        const matchOpen = !onlyOpen || p.isOpen === true;
+        const dist = p.distanceKm ?? 9999;
+        const matchRadius =
+          radiusFilter === 'all' || !activeCoords
+            ? true
+            : radiusFilter === '2km'
+            ? dist <= 2.0
+            : radiusFilter === '3km'
+            ? dist <= 3.0
+            : radiusFilter === '5km'
+            ? dist <= 5.0
+            : radiusFilter === '10km'
+            ? dist <= 10.0
+            : dist <= 15.0;
+        return matchSearch && matchBrand && matchFuel && matchOpen && matchRadius;
+      })
+      .sort((a, b) => {
+        if (sortBy === 'distance') return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
+        if (sortBy === 'rating') return (b.rating ?? 0) - (a.rating ?? 0);
+        return (b.availableSlotsCount ?? 0) - (a.availableSlotsCount ?? 0);
+      });
+  }, [pumpsWithDistance, search, selectedBrand, selectedFuel, onlyOpen, radiusFilter, activeCoords, sortBy]);
 
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12 space-y-6">
@@ -148,13 +175,26 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Partner Petrol Stations</h1>
-            <p className="text-xs sm:text-sm text-slate-500">{filteredPumps.length} authorized forecourt stations with reserved express bays</p>
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Nearby Petrol Stations</h1>
+            <p className="text-xs sm:text-sm text-slate-500">
+              {filteredPumps.length} station(s) around {currentLocation} · Live FuelSlot partners &amp; surrounding map stations
+            </p>
           </div>
         </div>
 
-        {/* View Mode Switcher */}
-        <div className="flex items-center bg-slate-100/90 border border-slate-200/90 rounded-xl p-1 self-start sm:self-auto shadow-2xs">
+        {/* View Mode Switcher & Refresh */}
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={loadStations}
+            disabled={isLoadingStations}
+            className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 shadow-2xs flex items-center gap-1.5 cursor-pointer"
+            title="Refresh live stations"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-blue-600 ${isLoadingStations ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+          <div className="flex items-center bg-slate-100/90 border border-slate-200/90 rounded-xl p-1 shadow-2xs">
           <button
             onClick={() => setViewMode('list')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
@@ -178,6 +218,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
             <span>Interactive Map</span>
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse ml-0.5"></span>
           </button>
+          </div>
         </div>
       </div>
 
@@ -195,55 +236,33 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           />
         </div>
 
-        {/* Radius Filter Strip (2km, 3km, 5km, All) */}
+        {/* Radius Filter Strip (2km, 3km, 5km, 10km, 15km, All) */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs pt-1 border-b border-slate-100 pb-2">
           <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider shrink-0 flex items-center gap-1">
             <Compass className="w-3.5 h-3.5 text-blue-600" />
             <span>Radius:</span>
           </span>
-          <button
-            onClick={() => setRadiusFilter('2km')}
-            className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
-              radiusFilter === '2km'
-                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {radiusFilter === '2km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
-            <span>≤ 2 km ({stationsWithin2kmCount})</span>
-          </button>
-          <button
-            onClick={() => setRadiusFilter('3km')}
-            className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
-              radiusFilter === '3km'
-                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {radiusFilter === '3km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
-            <span>≤ 3 km ({stationsWithin3kmCount})</span>
-          </button>
-          <button
-            onClick={() => setRadiusFilter('5km')}
-            className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
-              radiusFilter === '5km'
-                ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
-                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
-            }`}
-          >
-            {radiusFilter === '5km' && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
-            <span>≤ 5 km ({stationsWithin5kmCount})</span>
-          </button>
-          <button
-            onClick={() => setRadiusFilter('all')}
-            className={`px-3 py-1.5 rounded-lg font-medium whitespace-nowrap border transition-all cursor-pointer ${
-              radiusFilter === 'all'
-                ? 'bg-blue-600 text-white border-blue-700 shadow-xs font-bold'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            All Forecourts ({pumpsWithDistance.length})
-          </button>
+          {([
+            { id: '2km', label: `≤ 2 km (${stationsWithin2kmCount})` },
+            { id: '3km', label: `≤ 3 km (${stationsWithin3kmCount})` },
+            { id: '5km', label: `≤ 5 km (${stationsWithin5kmCount})` },
+            { id: '10km', label: `≤ 10 km (${stationsWithin10kmCount})` },
+            { id: '15km', label: `≤ 15 km (${stationsWithin15kmCount})` },
+            { id: 'all', label: `All (${pumpsWithDistance.length})` },
+          ] as { id: RadiusFilterOption; label: string }[]).map((opt) => (
+            <button
+              key={opt.id}
+              onClick={() => setRadiusFilter(opt.id)}
+              className={`px-3 py-1.5 rounded-lg font-bold whitespace-nowrap border transition-all cursor-pointer flex items-center gap-1.5 ${
+                radiusFilter === opt.id
+                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {radiusFilter === opt.id && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>}
+              <span>{opt.label}</span>
+            </button>
+          ))}
         </div>
 
         {/* Secondary Filters Strip (Sort, Brand, Fuel, Open) */}
@@ -299,6 +318,30 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
         </div>
       </div>
 
+      {/* Provider Diagnostics & Honest Error Banner */}
+      {discoveryError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-900">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Live Station Discovery Failed</p>
+              <p className="text-rose-700 mt-0.5">{discoveryError}</p>
+            </div>
+          </div>
+          <Button size="sm" onClick={loadStations}>Retry</Button>
+        </div>
+      )}
+
+      {!discoveryError && discoveryDiagnostics?.degraded && discoveryDiagnostics?.summary && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs text-amber-900">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">Live External Provider Notice: </span>
+            <span>{discoveryDiagnostics.summary}</span>
+          </div>
+        </div>
+      )}
+
       {/* Interactive Map View vs Card Grid */}
       {viewMode === 'radar' ? (
         <PumpRadarMap
@@ -309,11 +352,22 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           currentLocation={currentLocation}
           userCoords={activeCoords}
           onLocationChange={onLocationChange}
+          radiusFilter={radiusFilter}
+          onRadiusChange={setRadiusFilter}
+          discoveryDiagnostics={discoveryDiagnostics}
+          discoveryError={discoveryError}
+          isLoadingStations={isLoadingStations}
+          onRefreshStations={loadStations}
         />
       ) : (
         /* List View */
         <div>
-          {filteredPumps.length === 0 ? (
+          {isLoadingStations && filteredPumps.length === 0 ? (
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
+              <RefreshCw className="w-6 h-6 text-blue-600 animate-spin mx-auto" />
+              <p className="text-sm font-semibold text-slate-700">Discovering surrounding petrol stations around {currentLocation}…</p>
+            </div>
+          ) : filteredPumps.length === 0 ? (
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-4">
               <p className="text-base text-slate-600 font-medium">
                 {radiusFilter === '5km'

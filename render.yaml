@@ -58,11 +58,11 @@ services:
         generateValue: true
       - key: JWT_REFRESH_SECRET
         generateValue: true
-      # Real SMS, Maps, and Razorpay production keys (configure in Render Dashboard)
-      - key: SMS_PROVIDER
-        value: auto
-      - key: FAST2SMS_API_KEY
-        sync: false
+      # Authentication & Google Maps credentials
+      - key: AUTH_PROVIDER
+        value: password
+      - key: OTP_ENABLED
+        value: "false"
       - key: GOOGLE_MAPS_API_KEY
         sync: false
       # Switch PAYMENT_MODE to "live" only after test-mode acceptance checks pass and live keys are set

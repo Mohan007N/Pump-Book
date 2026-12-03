@@ -153,6 +153,161 @@ class TestPhase4StationDiscovery(unittest.TestCase):
             body = res.json()
             self.assertEqual(body.get("error", {}).get("code"), "LOCATION_UNAVAILABLE")
 
+    def test_places_api_new_parsing_and_diagnostics(self):
+        import io
+        import json
+        import urllib.error
+
+        StationDiscoveryService.clear_cache()
+
+        places_response = {
+            "places": [
+                {
+                    "id": "ChIJ_test_1",
+                    "displayName": {"text": "City Highway Fuels"},
+                    "formattedAddress": "42 GST Road, Guindy, Chennai",
+                    "shortFormattedAddress": "Guindy, Chennai",
+                    "location": {"latitude": 13.0095, "longitude": 80.2120},
+                    "rating": 4.4,
+                    "userRatingCount": 120,
+                    "currentOpeningHours": {"openNow": True},
+                    "regularOpeningHours": {"weekdayDescriptions": ["Monday: 6:00 AM – 10:00 PM"]},
+                    "googleMapsUri": "https://maps.google.com/?cid=123",
+                },
+                {
+                    "id": "ChIJ_far_station",
+                    "displayName": {"text": "Far Outskirts Shell"},
+                    "formattedAddress": "Sriperumbudur Highway",
+                    "location": {"latitude": 12.9675, "longitude": 79.9410},
+                    "currentOpeningHours": {"openNow": False},
+                },
+            ]
+        }
+
+        captured_req = {}
+
+        class _MockResp:
+            def __init__(self, data: bytes):
+                self._data = data
+
+            def read(self) -> bytes:
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=6):
+            captured_req["url"] = req.full_url
+            captured_req["method"] = req.get_method()
+            captured_req["headers"] = {k.lower(): v for k, v in req.header_items()}
+            captured_req["body"] = json.loads(req.data.decode("utf-8"))
+            return _MockResp(json.dumps(places_response).encode("utf-8"))
+
+        with patch("server.config.config.GOOGLE_MAPS_API_KEY", "test-places-key-123"), \
+             patch("server.modules.geolocation.station_discovery_service.urllib.request.urlopen", side_effect=fake_urlopen), \
+             patch.object(StationDiscoveryService, "_fetch_osm_pumps", return_value=[]):
+            res_2km = self.client.get("/api/pumps/discover?lat=13.0080&lng=80.2110&radiusKm=2")
+            self.assertEqual(res_2km.status_code, 200)
+            body = res_2km.json()
+            self.assertEqual(captured_req["url"], "https://places.googleapis.com/v1/places:searchNearby")
+            self.assertEqual(captured_req["method"], "POST")
+            self.assertEqual(captured_req["headers"].get("x-goog-api-key"), "test-places-key-123")
+            self.assertIn("places.displayName", captured_req["headers"].get("x-goog-fieldmask", ""))
+            self.assertEqual(captured_req["body"]["includedTypes"], ["gas_station"])
+            self.assertEqual(body["diagnostics"]["googlePlaces"]["status"], "OK")
+
+            ext_stations = [s for s in body["stations"] if s["id"] == "place-ChIJ_test_1"]
+            self.assertEqual(len(ext_stations), 1)
+            self.assertFalse(ext_stations[0]["isPartner"])
+            self.assertFalse(ext_stations[0]["bookingAvailable"])
+            self.assertEqual(ext_stations[0]["brand"], "Independent")
+            self.assertEqual(ext_stations[0]["prices"], {})
+            self.assertTrue(ext_stations[0]["isOpen"])
+            # Far station (~29 km) excluded by 2km filter
+            self.assertFalse(any(s["id"] == "place-ChIJ_far_station" for s in body["stations"]))
+
+        # Verify structured Google Places HTTP error diagnostics (403 API_NOT_ENABLED & 429 QUOTA_EXCEEDED)
+        err_403 = urllib.error.HTTPError(
+            url="https://places.googleapis.com/v1/places:searchNearby",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,
+            fp=io.BytesIO(json.dumps({
+                "error": {
+                    "code": 403,
+                    "status": "PERMISSION_DENIED",
+                    "message": "Places API (New) has not been used in project before or it is disabled.",
+                }
+            }).encode("utf-8")),
+        )
+        with patch("server.config.config.GOOGLE_MAPS_API_KEY", "test-places-key-123"), \
+             patch("server.modules.geolocation.station_discovery_service.urllib.request.urlopen", side_effect=err_403), \
+             patch.object(StationDiscoveryService, "_fetch_osm_pumps", return_value=[]):
+            diag_res = StationDiscoveryService.discover_nearby_with_diagnostics(lat=13.0080, lng=80.2110, radius_km=5)
+            self.assertEqual(diag_res["diagnostics"]["googlePlaces"]["status"], "API_NOT_ENABLED")
+            self.assertTrue(diag_res["diagnostics"]["degraded"])
+
+        err_429 = urllib.error.HTTPError(
+            url="https://places.googleapis.com/v1/places:searchNearby",
+            code=429,
+            msg="Too Many Requests",
+            hdrs=None,
+            fp=io.BytesIO(json.dumps({"error": {"status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded"}}).encode("utf-8")),
+        )
+        with patch("server.config.config.GOOGLE_MAPS_API_KEY", "test-places-key-123"), \
+             patch("server.modules.geolocation.station_discovery_service.urllib.request.urlopen", side_effect=err_429), \
+             patch.object(StationDiscoveryService, "_fetch_osm_pumps", return_value=[]):
+            diag_429 = StationDiscoveryService.discover_nearby_with_diagnostics(lat=13.0080, lng=80.2110, radius_km=5)
+            self.assertEqual(diag_429["diagnostics"]["googlePlaces"]["status"], "QUOTA_EXCEEDED")
+
+    def test_radius_filters_and_partner_external_deduplication(self):
+        # Overlapping external station at same coordinates as pump-hp-annanagar (13.0850, 80.2101) MUST be deduplicated
+        overlapping_ext = [{
+            "id": "place-overlap-anna",
+            "name": "HP Fuel Station Anna Nagar",
+            "brand": "HP",
+            "area": "Anna Nagar",
+            "address": "2nd Ave",
+            "latitude": 13.0851,
+            "longitude": 80.2102,
+            "isOpen": True,
+            "operatingHours": "Open now",
+            "openHours": "Open now",
+            "rating": 4.2,
+            "totalReviews": 50,
+            "expressSlotsAvailable": 0,
+            "availableSlotsCount": 0,
+            "totalExpressSlots": 0,
+            "fuels": [],
+            "amenities": [],
+            "imageUrl": "",
+            "phone": "",
+            "isPartner": False,
+            "bookingAvailable": False,
+            "sourceType": "GOOGLE_PLACES",
+            "approvalStatus": "EXTERNAL",
+        }]
+        with patch.object(StationDiscoveryService, "_fetch_google_places", return_value=overlapping_ext), \
+             patch.object(StationDiscoveryService, "_fetch_osm_pumps", return_value=[]), \
+             patch("server.config.config.GOOGLE_MAPS_API_KEY", "test-key"):
+            res = self.client.get("/api/pumps/discover?lat=13.0850&lng=80.2101&radiusKm=15")
+            self.assertEqual(res.status_code, 200)
+            data = res.json()
+            ids = {s["id"] for s in data["stations"]}
+            self.assertIn("pump-hp-annanagar", ids)
+            self.assertNotIn("place-overlap-anna", ids)
+            partner_station = next(s for s in data["stations"] if s["id"] == "pump-hp-annanagar")
+            self.assertTrue(partner_station["isPartner"])
+            self.assertTrue(partner_station["bookingAvailable"])
+
+            # Verify radius expansion from 2 km -> 15 km includes farther stations
+            r2 = self.client.get("/api/pumps/discover?lat=13.0850&lng=80.2101&radiusKm=2").json()
+            r15 = self.client.get("/api/pumps/discover?lat=13.0850&lng=80.2101&radiusKm=15").json()
+            self.assertGreaterEqual(len(r15["stations"]), len(r2["stations"]))
+
 
 if __name__ == "__main__":
     unittest.main()

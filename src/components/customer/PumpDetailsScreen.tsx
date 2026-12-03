@@ -8,6 +8,8 @@ import {
   Check,
   Radio,
   AlertCircle,
+  Clock,
+  RefreshCw,
   Bike,
   Car,
   Truck,
@@ -40,40 +42,108 @@ interface PumpDetailsScreenProps {
   }) => void;
 }
 
-const FALLBACK_SLOTS: TimeSlot[] = [
-  // Morning
-  { id: 's1', pumpId: '', time: '08:00 AM – 08:15 AM', group: 'morning', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
-  { id: 's2', pumpId: '', time: '08:15 AM – 08:30 AM', group: 'morning', status: 'ALMOST_FULL', capacity: 3, bookedCount: 2, durationMin: 15 },
-  { id: 's3', pumpId: '', time: '08:30 AM – 08:45 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-  { id: 's4', pumpId: '', time: '08:45 AM – 09:00 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-  { id: 's4b', pumpId: '', time: '09:00 AM – 09:15 AM', group: 'morning', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-  
-  // Afternoon
-  { id: 's5', pumpId: '', time: '01:00 PM – 01:15 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-  { id: 's6', pumpId: '', time: '01:15 PM – 01:30 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-  { id: 's7', pumpId: '', time: '02:00 PM – 02:15 PM', group: 'afternoon', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
-  { id: 's8', pumpId: '', time: '03:30 PM – 03:45 PM', group: 'afternoon', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
+interface BookingDateOption {
+  label: string;
+  dateStr: string;
+  shortDisplay: string;
+  day: string;
+}
 
-  // Evening
-  { id: 's9', pumpId: '', time: '06:00 PM – 06:15 PM', group: 'evening', status: 'BOOKED', capacity: 3, bookedCount: 3, durationMin: 15 },
-  { id: 's10', pumpId: '', time: '06:30 PM – 06:45 PM', group: 'evening', status: 'ALMOST_FULL', capacity: 3, bookedCount: 2, durationMin: 15 },
-  { id: 's11', pumpId: '', time: '07:00 PM – 07:15 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-  { id: 's12', pumpId: '', time: '07:30 PM – 07:45 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 1, durationMin: 15 },
-  { id: 's13', pumpId: '', time: '08:00 PM – 08:15 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-  { id: 's14', pumpId: '', time: '08:30 PM – 08:45 PM', group: 'evening', status: 'AVAILABLE', capacity: 3, bookedCount: 0, durationMin: 15 },
-];
+function getDatePartsInTz(dateObj: Date, timeZone: string) {
+  const isoFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const labelFormatter = new Intl.DateTimeFormat('en-IN', {
+    timeZone,
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+  });
+  const dateStr = isoFormatter.format(dateObj);
+  const parts = labelFormatter.formatToParts(dateObj);
+  const day = parts.find(p => p.type === 'weekday')?.value || '';
+  const dayNum = parts.find(p => p.type === 'day')?.value || '';
+  const monthStr = parts.find(p => p.type === 'month')?.value || '';
+  return {
+    dateStr,
+    day,
+    shortDisplay: `${dayNum} ${monthStr}`.trim(),
+  };
+}
+
+function buildDynamicDates(timeZone: string = 'Asia/Kolkata', daysCount: number = 4): BookingDateOption[] {
+  const result: BookingDateOption[] = [];
+  const nowMs = Date.now();
+  const seen = new Set<string>();
+  for (let i = 0; i < daysCount + 1 && result.length < daysCount; i += 1) {
+    const target = new Date(nowMs + i * 24 * 60 * 60 * 1000);
+    const { dateStr, day, shortDisplay } = getDatePartsInTz(target, timeZone);
+    if (seen.has(dateStr)) continue;
+    seen.add(dateStr);
+    let label = shortDisplay;
+    if (result.length === 0) label = 'Today';
+    else if (result.length === 1) label = 'Tomorrow';
+    result.push({ label, dateStr, shortDisplay, day });
+  }
+  return result;
+}
+
+function getNowMinutesInTz(timeZone: string = 'Asia/Kolkata'): { dateStr: string; minutes: number } {
+  const now = new Date();
+  const isoFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const timeFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  const dateStr = isoFormatter.format(now);
+  const parts = timeFormatter.formatToParts(now);
+  const hh = parseInt(parts.find(p => p.type === 'hour')?.value || '0', 10) % 24;
+  const mm = parseInt(parts.find(p => p.type === 'minute')?.value || '0', 10);
+  return { dateStr, minutes: hh * 60 + mm };
+}
+
+function parseSlotStartMinutes(timeWindow: string): number | null {
+  const startRaw = (timeWindow || '').split(/\s*[–-]\s*/)[0]?.trim() || '';
+  const m = startRaw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (!m) return null;
+  let hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  const mer = m[3]?.toUpperCase();
+  if (mer === 'AM') {
+    if (hh === 12) hh = 0;
+  } else if (mer === 'PM') {
+    if (hh !== 12) hh += 12;
+  }
+  return hh * 60 + mm;
+}
+
+function formatSlotStartTime12h(timeWindow: string): string {
+  const mins = parseSlotStartMinutes(timeWindow);
+  if (mins === null) return timeWindow.split(/\s*[–-]\s*/)[0] || timeWindow;
+  const hh24 = Math.floor(mins / 60) % 24;
+  const mm = mins % 60;
+  const mer = hh24 >= 12 ? 'PM' : 'AM';
+  const hh12 = hh24 % 12 === 0 ? 12 : hh24 % 12;
+  return `${String(hh12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${mer}`;
+}
 
 export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   pump,
   onBack,
   onProceedToBooking,
 }) => {
-  const dates = [
-    { label: 'Today', dateStr: '19 Sep 2026', day: 'Sat' },
-    { label: 'Tomorrow', dateStr: '20 Sep 2026', day: 'Sun' },
-    { label: '21 Sep', dateStr: '21 Sep 2026', day: 'Mon' },
-    { label: '22 Sep', dateStr: '22 Sep 2026', day: 'Tue' },
-  ];
+  const stationTz = pump.timezone || 'Asia/Kolkata';
+  const dates = React.useMemo(() => buildDynamicDates(stationTz, 4), [stationTz]);
 
   // ─── Step 1: Vehicle Type State ─────────────────────────────
   const [selectedVehicleType, setSelectedVehicleType] = React.useState<VehicleCategory>('four_wheeler');
@@ -87,16 +157,26 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
   // ─── Step 3: Slot & Date State ──────────────────────────────
   const [selectedDateIndex, setSelectedDateIndex] = React.useState(0);
-  const [selectedSlotTime, setSelectedSlotTime] = React.useState<string>('07:30 PM – 07:45 PM');
-  const [slotsList, setSlotsList] = React.useState<TimeSlot[]>(FALLBACK_SLOTS);
+  const [selectedSlotTime, setSelectedSlotTime] = React.useState<string>('');
+  const [slotsList, setSlotsList] = React.useState<TimeSlot[]>([]);
+  const [loadingSlots, setLoadingSlots] = React.useState<boolean>(true);
+  const [slotsError, setSlotsError] = React.useState<string | null>(null);
+  const [slotNotice, setSlotNotice] = React.useState<string | null>(null);
   const [liveSyncCount, setLiveSyncCount] = React.useState(0);
 
   // Dynamic Fuel Prices State
   const [stationPrices, setStationPrices] = React.useState<FuelPriceItem[]>([]);
   const [loadingPrices, setLoadingPrices] = React.useState(true);
 
-  const selectedDate = dates[selectedDateIndex].dateStr;
+  const selectedDateObj = dates[selectedDateIndex] || dates[0];
+  const selectedDate = selectedDateObj.dateStr;
   const currentVehicleConfig = VEHICLE_CONFIGS[selectedVehicleType];
+
+  // Clear invalid slot selection whenever selected date or station changes
+  React.useEffect(() => {
+    setSelectedSlotTime('');
+    setSlotNotice(null);
+  }, [selectedDate, pump.id]);
 
   // Load verified prices and subscribe to live price updates
   React.useEffect(() => {
@@ -131,42 +211,74 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     };
   }, [pump.id]);
 
-  // Load dynamic slots from backend API with fallback
-  React.useEffect(() => {
-    let isMounted = true;
-    const loadSlots = async () => {
-      try {
-        const data = await api.getAvailableSlots(pump.id, selectedDate);
-        if (isMounted && Array.isArray(data) && data.length > 0) {
-          const mapped: TimeSlot[] = data.map((d: any) => ({
-            id: d.id,
-            pumpId: d.pumpId,
-            time: d.timeWindow,
-            group: d.slotGroup as SlotGroup,
-            status: d.status,
-            capacity: d.capacity,
-            bookedCount: d.bookedCount,
-            durationMin: 15,
-          }));
-          setSlotsList(mapped);
+  // Load real-time, timezone-aware slots from backend API (no mock fallback)
+  const fetchSlots = React.useCallback(async (showSpinner: boolean = false) => {
+    if (showSpinner) {
+      setLoadingSlots(true);
+    }
+    setSlotsError(null);
+    try {
+      const data = await api.getAvailableSlots(pump.id, selectedDate);
+      const rows = Array.isArray(data) ? data : [];
+      const mapped: TimeSlot[] = rows.map((d: any) => ({
+        id: d.id,
+        pumpId: d.pumpId,
+        time: d.timeWindow,
+        group: d.slotGroup as SlotGroup,
+        status: d.status,
+        capacity: d.capacity,
+        bookedCount: d.bookedCount,
+        durationMin: 15,
+      }));
+      setSlotsList(mapped);
+      setSelectedSlotTime(prev => {
+        const stillAvailable = mapped.find(
+          s => s.time === prev && s.status !== 'BOOKED' && s.status !== 'BLOCKED'
+        );
+        if (stillAvailable) return prev;
+        if (prev) {
+          setSlotNotice('Your previously selected slot expired or became full. Please select another time.');
         }
-      } catch {
-        // Keep fallback
-      }
-    };
+        const firstOpen = mapped.find(s => s.status !== 'BOOKED' && s.status !== 'BLOCKED');
+        return firstOpen ? firstOpen.time : '';
+      });
+    } catch (err: any) {
+      setSlotsList([]);
+      setSelectedSlotTime('');
+      setSlotsError(err?.message || 'Unable to load live slot availability. Please try again.');
+    } finally {
+      setLoadingSlots(false);
+    }
+  }, [pump.id, selectedDate]);
 
-    loadSlots();
+  React.useEffect(() => {
+    fetchSlots(true);
 
     const unsub = wsClient.subscribe(`slots:${pump.id}`, () => {
       setLiveSyncCount(c => c + 1);
-      loadSlots();
+      fetchSlots(false);
     });
 
-    return () => {
-      isMounted = false;
-      unsub();
+    const intervalId = window.setInterval(() => {
+      fetchSlots(false);
+    }, 30000);
+
+    const handleWindowFocus = () => fetchSlots(false);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchSlots(false);
+      }
     };
-  }, [pump.id, selectedDate]);
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      unsub();
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [pump.id, fetchSlots]);
 
   // Resolve active price item
   const selectedPriceItem = stationPrices.find(
@@ -295,8 +407,12 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             return (
               <button
                 key={slot.id}
+                type="button"
                 disabled={isBooked}
-                onClick={() => setSelectedSlotTime(slot.time)}
+                onClick={() => {
+                  setSelectedSlotTime(slot.time);
+                  setSlotNotice(null);
+                }}
                 className={`relative overflow-hidden p-3.5 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between ${
                   isSelected
                     ? 'bg-blue-50/80 border-blue-600 text-blue-900 ring-2 ring-blue-500/30 shadow-xs'
@@ -309,7 +425,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
                 <div className="flex items-center justify-between w-full">
                   <span className="text-xs font-black font-mono-nums tracking-tight">
-                    {slot.time.split(' – ')[0]}
+                    {formatSlotStartTime12h(slot.time)}
                   </span>
                   
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 border ${traffic.badgeBg}`}>
@@ -352,12 +468,32 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     }
   };
 
+  const selectedSlotObj = React.useMemo(
+    () => slotsList.find(s => s.time === selectedSlotTime && s.status !== 'BOOKED' && s.status !== 'BLOCKED') || null,
+    [slotsList, selectedSlotTime]
+  );
+
+  const openSlotsCount = React.useMemo(
+    () => slotsList.filter(s => s.status !== 'BOOKED' && s.status !== 'BLOCKED').length,
+    [slotsList]
+  );
+
   const handleProceed = () => {
-    if (!isPriceAvailable || fuelAmount <= 0) return;
+    if (!isPriceAvailable || fuelAmount <= 0 || !selectedSlotObj) return;
+
+    // Prevent stale slot submission if clock ticked past slot start while page stayed open
+    const { dateStr: nowDateStr, minutes: nowMins } = getNowMinutesInTz(stationTz);
+    const slotStartMins = parseSlotStartMinutes(selectedSlotObj.time);
+    if (selectedDate < nowDateStr || (selectedDate === nowDateStr && slotStartMins !== null && slotStartMins <= nowMins)) {
+      setSlotNotice('This slot has already started in station time. Refreshing live slots now.');
+      fetchSlots(false);
+      return;
+    }
+
     onProceedToBooking({
       pump,
       selectedDate,
-      selectedSlot: selectedSlotTime,
+      selectedSlot: selectedSlotObj.time,
       selectedFuel,
       vehicleType: selectedVehicleType,
       fuelAmount,
@@ -787,14 +923,28 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
                     Step 3: Reserve 15-Minute Slot ({currentVehicleConfig.title})
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Dedicated express bay reserved for {selectedDate}
+                    Dedicated express bay reserved for {selectedDateObj.shortDisplay} ({selectedDate}) · {pump.openHours || 'Live Schedule'}
                   </p>
                 </div>
               </div>
 
-              <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200 self-start sm:self-auto">
-                {pump.availableSlotsCount} slots available
-              </span>
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                <span className={`text-xs font-bold px-3 py-1 rounded-full border ${
+                  openSlotsCount > 0
+                    ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                    : 'text-amber-700 bg-amber-50 border-amber-200'
+                }`}>
+                  {loadingSlots ? 'Checking slots…' : `${openSlotsCount} slots available`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => fetchSlots(true)}
+                  className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+                  title="Refresh live slot availability"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingSlots ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             </div>
 
             {/* Vehicle Bay Allocation Banner */}
@@ -865,10 +1015,68 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               </div>
             </div>
 
-            {/* Time Slot Grids */}
-            {renderSlotGroup('Morning Hours (08:00 AM – 12:00 PM)', 'morning')}
-            {renderSlotGroup('Afternoon Hours (12:00 PM – 05:00 PM)', 'afternoon')}
-            {renderSlotGroup('Evening Hours (05:00 PM – 10:00 PM)', 'evening')}
+            {/* Live Time Slot Grids & Honest States */}
+            {slotNotice && (
+              <div className="flex items-center gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 font-medium">
+                <Clock className="w-4 h-4 shrink-0 text-amber-600" />
+                <span>{slotNotice}</span>
+              </div>
+            )}
+
+            {loadingSlots ? (
+              <div className="py-10 text-center space-y-2 border border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <RefreshCw className="w-5 h-5 text-blue-600 animate-spin mx-auto" />
+                <p className="text-xs font-semibold text-slate-600">Loading live booking slots for {selectedDateObj.label}…</p>
+              </div>
+            ) : slotsError ? (
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs text-rose-800">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold">Could not load live slots</p>
+                    <p className="mt-0.5 text-rose-700">{slotsError}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchSlots(true)}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : slotsList.length === 0 ? (
+              <div className="p-6 text-center bg-slate-50 border border-dashed border-slate-300 rounded-2xl space-y-3">
+                <Clock className="w-7 h-7 text-slate-400 mx-auto" />
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900">
+                    {selectedDateIndex === 0
+                      ? 'No remaining slots available for today'
+                      : `No slots available for ${selectedDateObj.shortDisplay}`}
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                    {selectedDateIndex === 0
+                      ? `All slots for today have started or the station (${pump.openHours || 'scheduled hours'}) is closed for the rest of today. Select Tomorrow or a future date to book.`
+                      : 'Please choose another date or refresh to check updated availability.'}
+                  </p>
+                </div>
+                {selectedDateIndex === 0 && dates.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDateIndex(1)}
+                    className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 cursor-pointer"
+                  >
+                    View Tomorrow&apos;s Slots ({dates[1].shortDisplay})
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-5">
+                {renderSlotGroup('Morning Hours (Before 12:00 PM)', 'morning')}
+                {renderSlotGroup('Afternoon Hours (12:00 PM – 05:00 PM)', 'afternoon')}
+                {renderSlotGroup('Evening & Night Hours (05:00 PM Onwards)', 'evening')}
+              </div>
+            )}
           </div>
         </div>
 
@@ -931,7 +1139,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Reserved Slot</span>
                 <strong className="text-slate-900 font-bold font-mono-nums">
-                  {selectedSlotTime.split(' – ')[0]} · {selectedDate.split(' ')[0]} {selectedDate.split(' ')[1]}
+                  {selectedSlotObj ? `${formatSlotStartTime12h(selectedSlotObj.time)} · ${selectedDateObj.shortDisplay}` : `No slot selected · ${selectedDateObj.shortDisplay}`}
                 </strong>
               </div>
 
@@ -967,12 +1175,14 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
             {/* Desktop Proceed to Step 4 CTA Button */}
             <Button
               size="lg"
-              disabled={!isPriceAvailable || fuelAmount <= 0}
+              disabled={!isPriceAvailable || fuelAmount <= 0 || !selectedSlotObj}
               className="w-full font-bold shadow-sm"
               onClick={handleProceed}
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              Proceed to Step 4: Payment (₹{fuelAmount.toLocaleString('en-IN')})
+              {selectedSlotObj
+                ? `Proceed to Step 4: Payment (₹${fuelAmount.toLocaleString('en-IN')})`
+                : 'Select an Available Slot to Continue'}
             </Button>
           </div>
         </div>
@@ -995,10 +1205,10 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
 
           <Button
             size="md"
-            disabled={!isPriceAvailable || fuelAmount <= 0}
+            disabled={!isPriceAvailable || fuelAmount <= 0 || !selectedSlotObj}
             onClick={handleProceed}
           >
-            Step 4: Pay ₹{fuelAmount.toLocaleString('en-IN')}
+            {selectedSlotObj ? `Step 4: Pay ₹${fuelAmount.toLocaleString('en-IN')}` : 'Select Slot'}
           </Button>
         </div>
       </div>

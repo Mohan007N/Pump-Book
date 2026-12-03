@@ -1,9 +1,16 @@
 # server/tests/test_payment_integrity_audit.py — Rigorous Security & Payment Integrity Audit Tests
+from datetime import datetime, timedelta, timezone
 import concurrent.futures
 import json
 import threading
 import unittest
 from fastapi.testclient import TestClient
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _audit_date(offset_days: int) -> str:
+    return (datetime.now(_IST).date() + timedelta(days=offset_days)).strftime("%Y-%m-%d")
 
 from server.config import config
 from server.main import app
@@ -35,7 +42,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def setUp(self):
         # Clean all audit test dates once before each test in the main thread
         db = get_db()
-        db.execute("DELETE FROM slots WHERE date LIKE '2026-11-%'")
+        db.execute("DELETE FROM slots WHERE date >= ?", (_audit_date(1),))
         db.commit()
 
     def _sample_booking_data(self, pump_id: str, date_str: str, slot_str: str, amount: float = 500.0) -> dict:
@@ -66,7 +73,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_concurrency_100_attempts_capacity_1(self):
         """100 simultaneous booking attempts for capacity 1 must yield exactly 1 booking."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-01"
+        date_str = _audit_date(10)
         slot_str = "08:00 – 08:15"
 
         db = get_db()
@@ -113,7 +120,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_concurrency_100_attempts_capacity_5(self):
         """100 simultaneous booking attempts for capacity 5 must yield exactly 5 bookings."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-02"
+        date_str = _audit_date(11)
         slot_str = "09:00 – 09:15"
 
         db = get_db()
@@ -162,7 +169,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_duplicate_payment_verification_is_idempotent(self):
         """Duplicate verify requests must be safe and idempotent."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-03"
+        date_str = _audit_date(12)
         slot_str = "10:00 – 10:15"
         slot_repository.generate_slots(pump_id, date_str)
 
@@ -199,7 +206,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_duplicate_payment_webhook_is_idempotent(self):
         """Duplicate webhook delivery must be handled idempotently."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-04"
+        date_str = _audit_date(13)
         slot_str = "11:00 – 11:15"
         slot_repository.generate_slots(pump_id, date_str)
 
@@ -250,7 +257,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_duplicate_refund_requests_are_impossible(self):
         """Duplicate refund attempts must be rejected and impossible."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-05"
+        date_str = _audit_date(14)
         slot_str = "12:00 – 12:15"
         slot_repository.generate_slots(pump_id, date_str)
 
@@ -279,7 +286,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_payment_idempotency_duplicate_create_order(self):
         """Duplicate create-order calls must return the existing order rather than creating multiple."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-06"
+        date_str = _audit_date(15)
         slot_str = "13:00 – 13:15"
         slot_repository.generate_slots(pump_id, date_str)
 
@@ -355,7 +362,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_booking_state_machine_invalid_transitions(self):
         """State machine must reject illegal transitions."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-07"
+        date_str = _audit_date(16)
         slot_str = "14:00 – 14:15"
         slot_repository.generate_slots(pump_id, date_str)
 
@@ -376,7 +383,7 @@ class TestPaymentSecurityAndIntegrityAudit(unittest.TestCase):
     def test_never_trust_frontend_payment_status(self):
         """Booking cannot be confirmed without verified payment transaction."""
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-11-08"
+        date_str = _audit_date(17)
         slot_str = "15:00 – 15:15"
         slot_repository.generate_slots(pump_id, date_str)
 

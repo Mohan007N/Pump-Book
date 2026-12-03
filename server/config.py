@@ -173,7 +173,12 @@ class Settings:
     def is_razorpay_configured(self) -> bool:
         return bool(self.RAZORPAY_KEY_ID and self.RAZORPAY_KEY_SECRET)
 
-    # ─── SMS / OTP Gateway ─────────────────────────────────────
+    # ─── Authentication Mode (Modular: password by default, OTP optional) ─
+    AUTH_PROVIDER: str = os.getenv("AUTH_PROVIDER", "password").lower().strip()
+    OTP_ENABLED: bool = os.getenv("OTP_ENABLED", "false").lower() in ("true", "1", "yes")
+    LOGIN_BRUTE_FORCE_ENABLED: bool = os.getenv("LOGIN_BRUTE_FORCE_ENABLED", "true").lower() not in ("false", "0", "no")
+
+    # ─── SMS / OTP Gateway (Optional: only required when OTP_ENABLED=true) ─
     SMS_PROVIDER: str = os.getenv("SMS_PROVIDER", "auto").lower()  # "fast2sms", "msg91", "twilio", "console"
     FAST2SMS_API_KEY: str = os.getenv("FAST2SMS_API_KEY", "").strip()
     MSG91_AUTH_KEY: str = os.getenv("MSG91_AUTH_KEY", "").strip()
@@ -189,6 +194,12 @@ class Settings:
             or self.MSG91_AUTH_KEY
             or (self.TWILIO_ACCOUNT_SID and self.TWILIO_AUTH_TOKEN)
         )
+
+    # ─── Slot Scheduling & Timezone ─────────────────────────────
+    DEFAULT_TIMEZONE: str = os.getenv("DEFAULT_TIMEZONE", "Asia/Kolkata").strip() or "Asia/Kolkata"
+    SLOT_DURATION_MINUTES: int = int(os.getenv("SLOT_DURATION_MINUTES", "15"))
+    BOOKING_CUTOFF_MINUTES: int = int(os.getenv("BOOKING_CUTOFF_MINUTES", "0"))
+    STATION_DISCOVERY_CACHE_SECONDS: int = int(os.getenv("STATION_DISCOVERY_CACHE_SECONDS", "120"))
 
     # ─── Maps & Geolocation ────────────────────────────────────
     OVERPASS_API_URL: str = os.getenv("OVERPASS_API_URL", "https://overpass-api.de/api/interpreter").strip()

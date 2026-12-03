@@ -113,6 +113,11 @@ def _consume_otp_challenge(cleaned_phone: str) -> None:
 class OtpService:
     @staticmethod
     def send_otp(phone: str) -> dict[str, Any]:
+        if not config.OTP_ENABLED:
+            raise ForbiddenError(
+                "OTP authentication is disabled (AUTH_PROVIDER=password, OTP_ENABLED=false). "
+                "Sign in with your email/username and password."
+            )
         cleaned = clean_phone(phone)
         if len(cleaned) != 10 or not cleaned.isdigit():
             raise ValidationError("Please enter a valid 10-digit mobile number")
@@ -207,6 +212,11 @@ class OtpService:
         ip_address: Optional[str] = None,
         is_registration: bool = False,
     ) -> dict[str, Any]:
+        if not config.OTP_ENABLED:
+            raise ForbiddenError(
+                "OTP authentication is disabled (AUTH_PROVIDER=password, OTP_ENABLED=false). "
+                "Sign in with your email/username and password."
+            )
         cleaned = clean_phone(phone)
         if len(cleaned) != 10 or not cleaned.isdigit():
             raise ValidationError("Please enter a valid 10-digit mobile number")

@@ -19,7 +19,10 @@ router = APIRouter(prefix="/staff", tags=["staff"])
 
 class AddStaffRequest(BaseModel):
     name: str
-    phone: Optional[str] = "+91 98400 00000"
+    email: Optional[str] = None
+    username: Optional[str] = None
+    phone: Optional[str] = ""
+    password: Optional[str] = None
     role: Optional[str] = "Senior Attendant"
     assignedDispenser: Optional[str] = "Bay 1 (Express)"
     shift: Optional[str] = "Morning (06:00 AM – 02:00 PM)"

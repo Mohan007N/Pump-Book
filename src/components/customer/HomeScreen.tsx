@@ -20,7 +20,6 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { PumpStation, Booking, FuelPriceItem } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { useTranslation } from '../../services/i18n';
 import { Button } from '../common/Button';
@@ -54,27 +53,44 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [selectedStationId, setSelectedStationId] = useState<string>('');
   const [stationPrices, setStationPrices] = useState<Record<string, FuelPriceItem[]>>({});
   const [isLoadingPrices, setIsLoadingPrices] = useState(false);
+  const [stationsLoadError, setStationsLoadError] = useState<string | null>(null);
 
   const activeCoords = userCoords;
 
   useEffect(() => {
     let isMounted = true;
     const updateData = async () => {
-      // 1. Fetch approved partner stations (nearby if coordinates exist)
+      setStationsLoadError(null);
+      // 1. Fetch approved partner stations & live surrounding discovery (no mock fallback)
       try {
-        const fetched = activeCoords
-          ? await api.getNearbyPumps({
-              lat: activeCoords.latitude,
-              lng: activeCoords.longitude,
-              radiusKm: 10,
-            })
-          : await api.getPumps();
-        if (isMounted && Array.isArray(fetched)) {
-          setPumps(fetched.filter(p => p.approvalStatus === 'APPROVED' || p.isPartner === false));
+        if (activeCoords) {
+          const disc = await api.discoverNearbyPumps({
+            lat: activeCoords.latitude,
+            lng: activeCoords.longitude,
+            radiusKm: 10,
+          });
+          const stations = Array.isArray(disc?.stations) ? disc.stations : [];
+          if (isMounted) {
+            setPumps(stations.filter(p => p.approvalStatus === 'APPROVED' || p.isPartner === false || p.approvalStatus === 'EXTERNAL'));
+            const priceMap: Record<string, FuelPriceItem[]> = {};
+            stations.forEach((p: any) => {
+              if (Array.isArray(p.fuelPrices) && p.fuelPrices.length > 0) {
+                priceMap[p.id] = p.fuelPrices;
+              }
+            });
+            setStationPrices(prev => ({ ...prev, ...priceMap }));
+          }
+        } else {
+          const fetched = await api.getPumps();
+          if (isMounted && Array.isArray(fetched)) {
+            setPumps(fetched.filter(p => p.approvalStatus === 'APPROVED'));
+          }
         }
-      } catch {
-        const allPumps = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
-        if (isMounted) setPumps(allPumps);
+      } catch (err: any) {
+        if (isMounted) {
+          setPumps([]);
+          setStationsLoadError(err?.message || 'Unable to load nearby fuel stations right now.');
+        }
       }
 
       // 2. Fetch real database bookings from backend API
@@ -89,35 +105,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       }
 
       setStoredUser(api.getStoredUser());
-
-      // 3. Fetch verified nearby pump prices from backend API
-      if (activeCoords) {
-        try {
-          const nearbyData = await api.getNearbyPumpsWithPrices(
-            activeCoords.latitude,
-            activeCoords.longitude,
-            10
-          );
-          if (isMounted && Array.isArray(nearbyData)) {
-            const priceMap: Record<string, FuelPriceItem[]> = {};
-            nearbyData.forEach((p: any) => {
-              if (p.fuelPrices && Array.isArray(p.fuelPrices)) {
-                priceMap[p.id] = p.fuelPrices;
-              }
-            });
-            setStationPrices(priceMap);
-          }
-        } catch {
-          // Leave prices empty if backend unavailable
-        }
-      }
     };
 
     updateData();
-    const unsub = storageService.subscribe(updateData);
     return () => {
       isMounted = false;
-      unsub();
     };
   }, [activeCoords]);
 
@@ -163,11 +155,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         return { ...p, distanceKm: dist };
       }
       return p;
-    }).sort((a, b) => a.distanceKm - b.distanceKm);
+    }).sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
   }, [pumps, activeCoords]);
 
   const stationsWithin5km = React.useMemo(() => {
-    return pumpsWithDistance.filter(p => p.distanceKm <= 5.0);
+    return pumpsWithDistance.filter(p => (p.distanceKm ?? 9999) <= 5.0);
   }, [pumpsWithDistance]);
 
   const filteredPumps = pumpsWithDistance.filter(p => {
@@ -177,10 +169,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       p.brand.toLowerCase().includes(searchQuery.toLowerCase());
     
     if (!matchesSearch) return false;
-    if (selectedFilter === 'within5km') return p.distanceKm <= 5.0;
-    if (selectedFilter === 'open') return p.isOpen;
-    if (selectedFilter === 'petrol') return p.fuels.includes('petrol');
-    if (selectedFilter === 'diesel') return p.fuels.includes('diesel');
+    if (selectedFilter === 'within5km') return (p.distanceKm ?? 9999) <= 5.0;
+    if (selectedFilter === 'open') return p.isOpen === true;
+    if (selectedFilter === 'petrol') return (p.fuels || []).includes('petrol');
+    if (selectedFilter === 'diesel') return (p.fuels || []).includes('diesel');
     if (selectedFilter === 'ev') return p.amenities?.some(a => a.toLowerCase().includes('ev'));
     return true;
   });
@@ -563,6 +555,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             Showing {filteredPumps.length} stations
           </span>
         </div>
+
+        {/* Live Error Notice if backend discovery failed */}
+        {stationsLoadError && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{stationsLoadError}</span>
+          </div>
+        )}
 
         {/* 5km Radius Live Location Info Notice */}
         {selectedFilter === 'within5km' && stationsWithin5km.length === 0 && (

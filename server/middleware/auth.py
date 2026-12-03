@@ -43,7 +43,7 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict[
         if config.ENFORCE_SINGLE_DEVICE and db_user:
             token_session_id = user.get("sessionId")
             active_session_id = db_user.get("current_session_id")
-            if active_session_id and token_session_id != active_session_id:
+            if (token_session_id or active_session_id) and token_session_id != active_session_id:
                 raise UnauthorizedError(
                     "SESSION_TERMINATED: Your account was logged in on another device or logged out. "
                     "Only one device can be active at a time."

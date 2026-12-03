@@ -12,17 +12,45 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 class RegisterRequest(BaseModel):
     name: str
-    email: str
-    phone: str
+    email: Optional[str] = None
+    username: Optional[str] = None
+    phone: Optional[str] = ""
     password: str
     role: Optional[str] = "customer"
+    inviteCode: Optional[str] = None
     pumpId: Optional[str] = None
     avatarUrl: Optional[str] = None
 
 
 class LoginRequest(BaseModel):
-    email: str
+    identifier: Optional[str] = None
+    email: Optional[str] = None
+    username: Optional[str] = None
     password: str
+    portal: Optional[str] = None
+
+
+class AttendantActivateRequest(BaseModel):
+    inviteCode: str
+    email: Optional[str] = None
+    username: Optional[str] = None
+    name: Optional[str] = None
+    phone: Optional[str] = ""
+    password: str
+
+
+class ForgotPasswordRequest(BaseModel):
+    identifier: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
+    newPassword: str
+
+
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str
+    newPassword: str
 
 
 class RefreshRequest(BaseModel):
@@ -84,6 +112,32 @@ async def login(req: LoginRequest, request: Request) -> dict[str, Any]:
     data["deviceInfo"] = request.headers.get("user-agent", "Web Browser")
     data["ipAddress"] = request.client.host if request.client else "127.0.0.1"
     return auth_service.login(data)
+
+
+@router.post("/attendant/activate", status_code=status.HTTP_201_CREATED)
+async def activate_attendant(req: AttendantActivateRequest, request: Request) -> dict[str, Any]:
+    data = req.model_dump()
+    data["deviceInfo"] = request.headers.get("user-agent", "Web Browser")
+    data["ipAddress"] = request.client.host if request.client else "127.0.0.1"
+    return auth_service.activate_attendant_invite(data)
+
+
+@router.post("/password/forgot")
+async def forgot_password(req: ForgotPasswordRequest) -> dict[str, Any]:
+    return auth_service.request_password_reset(req.identifier)
+
+
+@router.post("/password/reset")
+async def reset_password(req: ResetPasswordRequest) -> dict[str, Any]:
+    return auth_service.reset_password(req.token, req.newPassword)
+
+
+@router.post("/password/change")
+async def change_password(
+    req: ChangePasswordRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return auth_service.change_password(user["userId"], req.currentPassword, req.newPassword)
 
 
 @router.post("/refresh")

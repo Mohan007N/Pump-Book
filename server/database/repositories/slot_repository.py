@@ -2,46 +2,88 @@ import threading
 from typing import Any, Optional
 import uuid
 from server.database.connection import get_db
-from server.utils.helpers import generate_slot_windows, get_slot_group
-
+from server.utils.helpers import generate_slot_windows, get_slot_group, normalize_date_iso
 
 
 class SlotRepository:
     @staticmethod
+    def _get_pump_schedule_config(pump_id: str) -> Optional[dict[str, Any]]:
+        db = get_db()
+        row = db.execute(
+            "SELECT id, openHours, slotCapacity, timezone, approvalStatus, isOpen FROM pumps WHERE id = ?",
+            (pump_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    @staticmethod
     def get_for_pump_date(pump_id: str, date: str) -> list[dict[str, Any]]:
         db = get_db()
-        pump = db.execute("SELECT id FROM pumps WHERE id = ?", (pump_id,)).fetchone()
+        pump = SlotRepository._get_pump_schedule_config(pump_id)
         if not pump:
+            return []
+
+        try:
+            norm_date = normalize_date_iso(date)
+        except ValueError:
             return []
 
         cursor = db.execute(
             "SELECT * FROM slots WHERE pumpId = ? AND date = ? ORDER BY timeWindow ASC",
-            (pump_id, date)
+            (pump_id, norm_date),
         )
         rows = [dict(r) for r in cursor.fetchall()]
 
-        if not rows:
-            SlotRepository.generate_slots(pump_id, date)
+        expected_windows = generate_slot_windows(open_hours=pump.get("openHours"))
+        existing_windows = {r.get("timeWindow") for r in rows}
+        if not rows or any(w not in existing_windows for w in expected_windows):
+            SlotRepository.generate_slots(
+                pump_id,
+                norm_date,
+                capacity=int(pump.get("slotCapacity") or 4),
+                open_hours=pump.get("openHours"),
+            )
             cursor = db.execute(
                 "SELECT * FROM slots WHERE pumpId = ? AND date = ? ORDER BY timeWindow ASC",
-                (pump_id, date)
+                (pump_id, norm_date),
             )
             rows = [dict(r) for r in cursor.fetchall()]
 
         return rows
 
     @staticmethod
-    def generate_slots(pump_id: str, date: str, capacity: int = 4) -> None:
+    def generate_slots(
+        pump_id: str,
+        date: str,
+        capacity: Optional[int] = None,
+        open_hours: Optional[str] = None,
+    ) -> None:
         db = get_db()
-        pump = db.execute("SELECT id FROM pumps WHERE id = ?", (pump_id,)).fetchone()
+        pump = SlotRepository._get_pump_schedule_config(pump_id)
         if not pump:
             return
 
-        windows = generate_slot_windows(6, 22)
+        try:
+            norm_date = normalize_date_iso(date)
+        except ValueError:
+            return
+
+        effective_capacity = max(1, int(capacity if capacity is not None else (pump.get("slotCapacity") or 4)))
+        effective_hours = open_hours if open_hours is not None else pump.get("openHours")
+        windows = generate_slot_windows(open_hours=effective_hours)
         records = []
         for w in windows:
             group = get_slot_group(w)
-            records.append((f"slot-{uuid.uuid4().hex[:12]}", pump_id, date, w, group, capacity, 0, "AVAILABLE", 0))
+            records.append((
+                f"slot-{uuid.uuid4().hex[:12]}",
+                pump_id,
+                norm_date,
+                w,
+                group,
+                effective_capacity,
+                0,
+                "AVAILABLE",
+                0,
+            ))
 
         db.executemany("""
             INSERT INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)

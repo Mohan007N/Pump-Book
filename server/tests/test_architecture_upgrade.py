@@ -1,9 +1,16 @@
 # server/tests/test_architecture_upgrade.py — Automated Concurrency, Idempotency & Architecture Tests
+from datetime import datetime, timedelta, timezone
 import concurrent.futures
 import json
 import time
 import unittest
 from fastapi.testclient import TestClient
+
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _future_date(days_ahead: int) -> str:
+    return (datetime.now(_IST).date() + timedelta(days=days_ahead)).strftime("%Y-%m-%d")
 
 from server.main import app
 from server.config import config
@@ -35,7 +42,7 @@ class TestArchitectureUpgrade(unittest.TestCase):
     # ─── 1. Concurrency: 100 Simultaneous Requests for Capacity 1 ──
     def test_concurrency_capacity_one(self):
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-12-01"
+        date_str = _future_date(2)
         time_slot = "08:00 AM – 08:15 AM"
 
         db = get_db()
@@ -99,7 +106,7 @@ class TestArchitectureUpgrade(unittest.TestCase):
     # ─── 2. Concurrency: 100 Simultaneous Requests for Capacity 5 ──
     def test_concurrency_capacity_five(self):
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-12-02"
+        date_str = _future_date(3)
         time_slot = "09:00 AM – 09:15 AM"
 
         db = get_db()
@@ -162,7 +169,7 @@ class TestArchitectureUpgrade(unittest.TestCase):
     # ─── 3. HTTP Idempotency Key Middleware ─────────────────────
     def test_http_idempotency_key_replay(self):
         pump_id = "pump-hp-annanagar"
-        date_str = "2026-12-05"
+        date_str = _future_date(4)
         time_slot = "10:00 AM – 10:15 AM"
 
         db = get_db()

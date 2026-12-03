@@ -14,6 +14,12 @@ interface FuelPriceDisplayProps {
   onSelectFuel?: (priceItem: FuelPriceItem) => void;
 }
 
+function resolveUnitPrice(item: Partial<FuelPriceItem> & { pricePerUnit?: number }): number | null {
+  const raw = item?.pricePerLitre ?? item?.pricePerUnit;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 export const FuelPriceDisplay: React.FC<FuelPriceDisplayProps> = ({
   prices,
   pumpName,
@@ -97,12 +103,13 @@ export const FuelPriceDisplay: React.FC<FuelPriceDisplayProps> = ({
     return (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {prices.map((item) => {
-          const isSelected = selectedFuelId === item.priceId || selectedFuelId === item.fuelType.toLowerCase();
-          const isUnavailable = !item.pricePerLitre || item.pricePerLitre <= 0;
+          const unitPrice = resolveUnitPrice(item);
+          const isSelected = selectedFuelId === item.priceId || selectedFuelId === (item.fuelType || '').toLowerCase();
+          const isUnavailable = unitPrice === null;
 
           return (
             <button
-              key={item.priceId}
+              key={item.priceId || `${item.fuelProductId}-${item.fuelType}`}
               type="button"
               disabled={isUnavailable}
               onClick={() => onSelectFuel && onSelectFuel(item)}
@@ -115,7 +122,7 @@ export const FuelPriceDisplay: React.FC<FuelPriceDisplayProps> = ({
               }`}
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold block truncate">{item.productName}</span>
+                <span className="text-xs font-bold block truncate">{item.productName || item.fuelType}</span>
                 {isSelected && <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />}
               </div>
 
@@ -126,7 +133,7 @@ export const FuelPriceDisplay: React.FC<FuelPriceDisplayProps> = ({
               ) : (
                 <>
                   <div className="text-lg sm:text-xl font-extrabold font-mono-nums text-slate-900 mt-1 block">
-                    ₹{item.pricePerLitre.toFixed(2)}
+                    ₹{unitPrice.toFixed(2)}
                   </div>
                   <span className="text-[10px] text-slate-400 block">per {item.unit || 'Litre'}</span>
                 </>
@@ -159,10 +166,20 @@ export const FuelPriceDisplay: React.FC<FuelPriceDisplayProps> = ({
     }
 
     const primaryPrice = prices.find((p) => p.fuelType === 'PETROL') || prices[0];
+    const primaryUnitPrice = primaryPrice ? resolveUnitPrice(primaryPrice) : null;
+    if (primaryUnitPrice === null) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+          <AlertCircle className="w-3 h-3 text-amber-500" />
+          Price unavailable
+        </span>
+      );
+    }
+    const label = (primaryPrice.productName || primaryPrice.fuelType || 'Fuel').split(' ')[0];
     return (
       <div className="text-xs font-mono-nums">
-        <span className="text-slate-400 mr-1">{primaryPrice.productName.split(' ')[0]}:</span>
-        <strong className="text-slate-900 font-bold">₹{primaryPrice.pricePerLitre.toFixed(2)}/{primaryPrice.unit || 'L'}</strong>
+        <span className="text-slate-400 mr-1">{label}:</span>
+        <strong className="text-slate-900 font-bold">₹{primaryUnitPrice.toFixed(2)}/{primaryPrice.unit || 'L'}</strong>
         {primaryPrice.isIndicative && (
           <span className="ml-1 text-[10px] text-amber-600 font-medium">(Indicative)</span>
         )}
@@ -216,24 +233,27 @@ export const FuelPriceDisplay: React.FC<FuelPriceDisplayProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-          {prices.slice(0, 3).map((item) => (
-            <div
-              key={item.priceId}
-              className={`p-3 sm:p-3.5 rounded-xl border text-center transition-all ${
-                item.fuelType === 'PREMIUM_PETROL'
-                  ? 'bg-blue-50/60 border-blue-100'
-                  : 'bg-slate-50 border-slate-100'
-              }`}
-            >
-              <span className="text-[11px] sm:text-xs font-semibold text-slate-600 block truncate" title={item.productName}>
-                {item.productName}
-              </span>
-              <span className="text-base sm:text-lg lg:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">
-                ₹{item.pricePerLitre.toFixed(2)}
-              </span>
-              <span className="text-[10px] text-slate-400">/{item.unit || 'L'}</span>
-            </div>
-          ))}
+          {prices.slice(0, 3).map((item) => {
+            const unitPrice = resolveUnitPrice(item);
+            return (
+              <div
+                key={item.priceId || `${item.fuelProductId}-${item.fuelType}`}
+                className={`p-3 sm:p-3.5 rounded-xl border text-center transition-all ${
+                  item.fuelType === 'PREMIUM_PETROL'
+                    ? 'bg-blue-50/60 border-blue-100'
+                    : 'bg-slate-50 border-slate-100'
+                }`}
+              >
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-600 block truncate" title={item.productName}>
+                  {item.productName || item.fuelType}
+                </span>
+                <span className="text-base sm:text-lg lg:text-xl font-extrabold text-slate-900 font-mono-nums mt-1 block">
+                  {unitPrice !== null ? `₹${unitPrice.toFixed(2)}` : 'N/A'}
+                </span>
+                <span className="text-[10px] text-slate-400">/{item.unit || 'L'}</span>
+              </div>
+            );
+          })}
         </div>
       )}
 

@@ -54,10 +54,14 @@ export const OwnerDashboard: React.FC = () => {
   // New staff modal
   const [showAddStaff, setShowAddStaff] = React.useState(false);
   const [newStaffName, setNewStaffName] = React.useState('');
+  const [newStaffEmail, setNewStaffEmail] = React.useState('');
+  const [newStaffUsername, setNewStaffUsername] = React.useState('');
   const [newStaffPhone, setNewStaffPhone] = React.useState('');
+  const [newStaffPassword, setNewStaffPassword] = React.useState('');
   const [newStaffRole, setNewStaffRole] = React.useState<'Senior Attendant' | 'Forecourt Cashier' | 'Dispenser Master'>('Senior Attendant');
   const [newStaffBay, setNewStaffBay] = React.useState('Bay 1 (Express)');
   const [staffError, setStaffError] = React.useState<string | null>(null);
+  const [staffInviteNotice, setStaffInviteNotice] = React.useState<string | null>(null);
   const [isSavingStaff, setIsSavingStaff] = React.useState(false);
 
   const loadStationData = React.useCallback(async (pumpId: string, slotDate: string) => {
@@ -124,13 +128,20 @@ export const OwnerDashboard: React.FC = () => {
 
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentPump || !newStaffName.trim() || !newStaffPhone.trim()) return;
+    if (!currentPump || !newStaffName.trim() || (!newStaffEmail.trim() && !newStaffPhone.trim())) {
+      setStaffError('Please enter attendant name and an email address or phone number.');
+      return;
+    }
     setStaffError(null);
+    setStaffInviteNotice(null);
     setIsSavingStaff(true);
     try {
-      await api.addStaff({
+      const created = await api.addStaff({
         name: newStaffName.trim(),
+        email: newStaffEmail.trim() || undefined,
+        username: newStaffUsername.trim() || undefined,
         phone: newStaffPhone.trim(),
+        password: newStaffPassword.trim() || undefined,
         role: newStaffRole,
         assignedDispenser: newStaffBay.trim() || 'Bay 1',
         shift: 'Morning (06:00 AM – 02:00 PM)',
@@ -138,8 +149,20 @@ export const OwnerDashboard: React.FC = () => {
         ratings: 5.0,
         pumpId: currentPump.id,
       });
+      if (created?.inviteCode) {
+        setStaffInviteNotice(
+          `Invitation created for ${created.name}. Share one-time activation code: ${created.inviteCode} (Attendant Portal → Activate Invite Code).`
+        );
+      } else {
+        setStaffInviteNotice(
+          `Attendant account created for ${created.name}. They can sign in on the Attendant Portal with their email/username & password.`
+        );
+      }
       setNewStaffName('');
+      setNewStaffEmail('');
+      setNewStaffUsername('');
       setNewStaffPhone('');
+      setNewStaffPassword('');
       setShowAddStaff(false);
       await loadStationData(currentPump.id, selectedSlotDate);
     } catch (err) {
@@ -525,7 +548,7 @@ export const OwnerDashboard: React.FC = () => {
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Forecourt Staff</h1>
-                <p className="text-xs text-slate-500">Invite attendants by phone number to authorize their Attendant Portal login for {currentPump.name}</p>
+                <p className="text-xs text-slate-500">Create attendant login credentials or issue one-time invite codes for {currentPump.name}</p>
               </div>
 
               <Button
@@ -543,9 +566,15 @@ export const OwnerDashboard: React.FC = () => {
               </div>
             )}
 
+            {staffInviteNotice && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 font-medium">
+                {staffInviteNotice}
+              </div>
+            )}
+
             {showAddStaff && (
               <form onSubmit={handleAddStaff} className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
-                <h3 className="text-sm font-bold text-slate-900">Invite Forecourt Attendant</h3>
+                <h3 className="text-sm font-bold text-slate-900">Invite / Create Forecourt Attendant</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
                     <label className="text-slate-600 block mb-1">Full Name</label>
@@ -559,14 +588,44 @@ export const OwnerDashboard: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="text-slate-600 block mb-1">Phone Number (used for Attendant OTP Login)</label>
+                    <label className="text-slate-600 block mb-1">Email Address</label>
+                    <input
+                      type="email"
+                      value={newStaffEmail}
+                      onChange={(e) => setNewStaffEmail(e.target.value)}
+                      placeholder="attendant@station.com"
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">Username <span className="text-slate-400">(optional)</span></label>
+                    <input
+                      type="text"
+                      value={newStaffUsername}
+                      onChange={(e) => setNewStaffUsername(e.target.value)}
+                      placeholder="e.g. bay1_attendant"
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">Phone Number <span className="text-slate-400">(optional)</span></label>
                     <input
                       type="tel"
                       value={newStaffPhone}
                       onChange={(e) => setNewStaffPhone(e.target.value)}
                       placeholder="+91 9XXXXXXXXX"
                       className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 font-mono-nums"
-                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">Initial Password <span className="text-slate-400">(optional — leave blank for invite code)</span></label>
+                    <input
+                      type="password"
+                      value={newStaffPassword}
+                      onChange={(e) => setNewStaffPassword(e.target.value)}
+                      placeholder="Min 8 chars (or leave blank)"
+                      minLength={8}
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
                     />
                   </div>
                   <div>
@@ -581,7 +640,7 @@ export const OwnerDashboard: React.FC = () => {
                       <option value="Dispenser Master">Dispenser Master</option>
                     </select>
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="text-slate-600 block mb-1">Assigned Dispenser Bay</label>
                     <input
                       type="text"
