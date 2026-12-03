@@ -1,7 +1,6 @@
 import React from 'react';
-import { X, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { X, CheckCircle2, ArrowLeft, MapPin, AlertTriangle } from 'lucide-react';
 import { FuelType } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
 
@@ -16,18 +15,24 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
   onClose,
   onSuccess,
 }) => {
+  const user = api.getStoredUser();
   const [currentStep, setCurrentStep] = React.useState(1);
   const totalSteps = 8;
 
   // Form states
   const [pumpName, setPumpName] = React.useState('');
   const [brand, setBrand] = React.useState<'HP' | 'IndianOil' | 'Bharat Petroleum' | 'Shell'>('HP');
-  const [ownerName, setOwnerName] = React.useState('');
-  const [ownerEmail, setOwnerEmail] = React.useState('');
-  const [ownerPhone, setOwnerPhone] = React.useState('');
+  const [ownerName, setOwnerName] = React.useState(user?.name || '');
+  const [ownerEmail, setOwnerEmail] = React.useState(user?.email || '');
+  const [ownerPhone, setOwnerPhone] = React.useState(user?.phone || '');
   const [address, setAddress] = React.useState('');
-  const [city, setCity] = React.useState('Chennai');
+  const [area, setArea] = React.useState('');
+  const [city, setCity] = React.useState('');
+  const [stateName, setStateName] = React.useState('');
   const [pincode, setPincode] = React.useState('');
+  const [latitude, setLatitude] = React.useState('');
+  const [longitude, setLongitude] = React.useState('');
+  const [gpsStatus, setGpsStatus] = React.useState<string | null>(null);
   const [operatingHours, setOperatingHours] = React.useState('24 Hours Open');
   const [selectedFuels, setSelectedFuels] = React.useState<FuelType[]>(['petrol', 'diesel']);
   const [dispensersCount, setDispensersCount] = React.useState(4);
@@ -37,37 +42,88 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
   const [gstNumber, setGstNumber] = React.useState('');
   const [licenseNumber, setLicenseNumber] = React.useState('');
   const [isSubmitted, setIsSubmitted] = React.useState(false);
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
 
   if (!isOpen) return null;
 
-  const handleNext = () => {
+  const handleUseCurrentGps = () => {
+    setGpsStatus(null);
+    if (!navigator.geolocation) {
+      setGpsStatus('Geolocation is not supported by your browser.');
+      return;
+    }
+    setGpsStatus('Detecting GPS coordinates...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(pos.coords.latitude.toFixed(6));
+        setLongitude(pos.coords.longitude.toFixed(6));
+        setGpsStatus(`Detected (±${Math.round(pos.coords.accuracy)}m accuracy)`);
+      },
+      (err) => {
+        setGpsStatus(`Location error (${err.message}). Enter latitude and longitude manually.`);
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  const handleNext = async () => {
+    setSubmitError(null);
     if (currentStep < totalSteps) {
       setCurrentStep(currentStep + 1);
-    } else {
-      // Submit registration
-      const newPumpData = {
-        name: pumpName || 'Express Petroleum Forecourt',
-        brand,
-        address: address || 'Mount Road, Chennai',
-        city,
-        fuels: selectedFuels,
-        phone: ownerPhone || '+91 98401 99999',
-        openHours: operatingHours,
-      };
-      storageService.registerNewPump(newPumpData);
+      return;
+    }
 
-      // Sync with backend API
-      api.registerPump({
-        ...newPumpData,
-        approvalStatus: 'PENDING',
-      }).catch(err => console.warn('[PumpRegistration] Backend sync note:', err?.message || err));
+    if (!pumpName.trim() || !address.trim() || !city.trim()) {
+      setSubmitError('Station name, address, and city are required.');
+      return;
+    }
+    const latNum = parseFloat(latitude);
+    const lngNum = parseFloat(longitude);
+    if (Number.isNaN(latNum) || Number.isNaN(lngNum)) {
+      setSubmitError('Valid station latitude and longitude coordinates are required.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const docs = [
+        licenseNumber ? `PESO:${licenseNumber.trim()}` : '',
+        gstNumber ? `GSTIN:${gstNumber.trim()}` : '',
+        ifscCode ? `IFSC:${ifscCode.trim()}` : '',
+      ].filter(Boolean);
+
+      await api.registerPump({
+        name: pumpName.trim(),
+        brand,
+        area: (area || city).trim(),
+        address: pincode ? `${address.trim()}, ${pincode.trim()}` : address.trim(),
+        city: city.trim(),
+        state: stateName.trim() || undefined,
+        country: 'India',
+        latitude: latNum,
+        longitude: lngNum,
+        fuels: selectedFuels,
+        phone: ownerPhone.trim(),
+        openHours: operatingHours,
+        slotCapacity: dispensersCount,
+        businessName: ownerName.trim() || pumpName.trim(),
+        gstin: gstNumber.trim() || undefined,
+        licenseNumber: licenseNumber.trim() || undefined,
+        documents: docs,
+      });
 
       setIsSubmitted(true);
       setTimeout(() => {
         setIsSubmitted(false);
+        setCurrentStep(1);
         onSuccess();
         onClose();
-      }, 2000);
+      }, 1500);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Failed to submit station application.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -200,7 +256,19 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
               {/* Step 3: Location */}
               {currentStep === 3 && (
                 <div className="space-y-3">
-                  <h3 className="text-sm font-bold text-slate-900">Step 3: Station Geographic Location</h3>
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">Step 3: Station Geographic Location</h3>
+                    <button
+                      type="button"
+                      onClick={handleUseCurrentGps}
+                      className="text-xs font-semibold text-blue-700 hover:text-blue-900 flex items-center gap-1 cursor-pointer"
+                    >
+                      <MapPin className="w-3.5 h-3.5" /> Use My GPS
+                    </button>
+                  </div>
+                  {gpsStatus && (
+                    <p className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded border border-slate-200">{gpsStatus}</p>
+                  )}
                   <div>
                     <label className="text-xs text-slate-700 font-medium block mb-1">Full Postal Address</label>
                     <textarea
@@ -213,11 +281,34 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
+                      <label className="text-xs text-slate-700 font-medium block mb-1">Area / Locality</label>
+                      <input
+                        type="text"
+                        value={area}
+                        onChange={(e) => setArea(e.target.value)}
+                        placeholder="e.g. Anna Nagar West"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
                       <label className="text-xs text-slate-700 font-medium block mb-1">City</label>
                       <input
                         type="text"
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
+                        placeholder="Enter city"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-slate-700 font-medium block mb-1">State</label>
+                      <input
+                        type="text"
+                        value={stateName}
+                        onChange={(e) => setStateName(e.target.value)}
+                        placeholder="e.g. Tamil Nadu"
                         className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600"
                       />
                     </div>
@@ -228,6 +319,30 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                         value={pincode}
                         onChange={(e) => setPincode(e.target.value)}
                         placeholder="600040"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 font-mono-nums focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-slate-700 font-medium block mb-1">Latitude</label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={latitude}
+                        onChange={(e) => setLatitude(e.target.value)}
+                        placeholder="e.g. 13.0850"
+                        className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 font-mono-nums focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-700 font-medium block mb-1">Longitude</label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={longitude}
+                        onChange={(e) => setLongitude(e.target.value)}
+                        placeholder="e.g. 80.2101"
                         className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 font-mono-nums focus:outline-none focus:border-blue-600"
                       />
                     </div>
@@ -361,23 +476,35 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Station Name:</span>
-                      <strong className="text-slate-900">{pumpName || 'Express Petroleum'}</strong>
+                      <strong className="text-slate-900">{pumpName || 'Not provided'}</strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Brand:</span>
                       <strong className="text-blue-700">{brand}</strong>
                     </div>
                     <div className="flex justify-between">
+                      <span className="text-slate-500">Coordinates:</span>
+                      <strong className="text-slate-900 font-mono-nums">
+                        {latitude && longitude ? `${latitude}, ${longitude}` : 'Required in Step 3'}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
                       <span className="text-slate-500">Owner Contact:</span>
-                      <strong className="text-slate-900">{ownerPhone || '+91 98401 23456'}</strong>
+                      <strong className="text-slate-900">{ownerPhone || 'Not provided'}</strong>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-slate-500">Fuels Offered:</span>
                       <strong className="text-emerald-700 capitalize">{selectedFuels.join(', ')}</strong>
                     </div>
                   </div>
+                  {submitError && (
+                    <div className="p-2.5 bg-red-50 border border-red-200 rounded-lg text-red-700 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
                   <p className="text-[11px] text-slate-500">
-                    By submitting, you agree to FuelSlot Forecourt SLA and automated T+1 settlements.
+                    Application status starts as PENDING. Your station will appear to customers only after platform approval.
                   </p>
                 </div>
               )}
@@ -398,7 +525,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
               <ArrowLeft className="w-3.5 h-3.5" /> Back
             </button>
 
-            <Button size="sm" onClick={handleNext}>
+            <Button size="sm" onClick={handleNext} isLoading={isSubmitting}>
               {currentStep === totalSteps ? 'Submit Application' : 'Next Step'}
             </Button>
           </div>

@@ -6,7 +6,8 @@ from pydantic import BaseModel
 from server.modules.forecourt.forecourt_service import forecourt_service
 from server.infrastructure.outbox_service import outbox_service
 from server.jobs.outbox_processor import process_outbox_events
-from server.middleware.auth import get_optional_user
+from server.middleware.auth import require_roles
+from server.middleware.authorization import assert_pump_access
 
 router = APIRouter(prefix="/forecourt", tags=["forecourt"])
 
@@ -27,18 +28,20 @@ class BayTelemetryRequest(BaseModel):
 @router.get("/bays/{pump_id}")
 async def get_station_bays(
     pump_id: str,
-    _user: Any = Depends(get_optional_user)
+    user: dict[str, Any] = Depends(require_roles("owner", "attendant", "admin", "platform_operator"))
 ) -> list[dict[str, Any]]:
     """Returns real-time forecourt bays, occupied cars, dispenser flow, and turnaround SLA timers."""
+    assert_pump_access(user, pump_id)
     return forecourt_service.get_station_bays(pump_id)
 
 
 @router.get("/kpis/{pump_id}")
 async def get_forecourt_kpis(
     pump_id: str,
-    _user: Any = Depends(get_optional_user)
+    user: dict[str, Any] = Depends(require_roles("owner", "attendant", "admin", "platform_operator"))
 ) -> dict[str, Any]:
     """Returns high-level forecourt performance indicators (throughput, turnaround, occupancy)."""
+    assert_pump_access(user, pump_id)
     return forecourt_service.get_forecourt_kpis(pump_id)
 
 
@@ -47,9 +50,10 @@ async def dispatch_bay_action(
     pump_id: str,
     bay_id: str,
     req: BayActionRequest,
-    _user: Any = Depends(get_optional_user)
+    user: dict[str, Any] = Depends(require_roles("owner", "attendant", "admin", "platform_operator"))
 ) -> dict[str, Any]:
     """Station manager action: maintenance lock, emergency stop, assign vehicle, or release bay."""
+    assert_pump_access(user, pump_id)
     payload = {"bookingId": req.bookingId, "notes": req.notes}
     return forecourt_service.dispatch_bay_action(pump_id, bay_id, req.action, payload)
 
@@ -59,9 +63,10 @@ async def update_bay_telemetry(
     pump_id: str,
     bay_id: str,
     req: BayTelemetryRequest,
-    _user: Any = Depends(get_optional_user)
+    user: dict[str, Any] = Depends(require_roles("owner", "attendant", "admin", "platform_operator"))
 ) -> dict[str, Any]:
     """Pushes live nozzle/flow meter telemetry updates and broadcasts via WebSocket."""
+    assert_pump_access(user, pump_id)
     return forecourt_service.update_bay_telemetry(
         pump_id=pump_id,
         bay_id=bay_id,
@@ -72,11 +77,11 @@ async def update_bay_telemetry(
     )
 
 
-# ─── Outbox Worker Control Endpoints ─────────────────────────
+# ─── Outbox Worker Control Endpoints (Platform Operator only) ─
 
 @router.get("/outbox/status")
 async def get_outbox_status(
-    _user: Any = Depends(get_optional_user)
+    _user: Any = Depends(require_roles("platform_operator", "admin"))
 ) -> dict[str, Any]:
     """Returns status metrics of the transactional outbox worker."""
     stats = outbox_service.get_stats()
@@ -90,7 +95,7 @@ async def get_outbox_status(
 @router.get("/outbox/events")
 async def get_recent_outbox_events(
     limit: int = 20,
-    _user: Any = Depends(get_optional_user)
+    _user: Any = Depends(require_roles("platform_operator", "admin"))
 ) -> list[dict[str, Any]]:
     """Returns recent outbox events for live audit stream."""
     return outbox_service.get_recent_events(limit=limit)
@@ -98,7 +103,7 @@ async def get_recent_outbox_events(
 
 @router.post("/outbox/flush")
 async def flush_outbox_events(
-    _user: Any = Depends(get_optional_user)
+    _user: Any = Depends(require_roles("platform_operator", "admin"))
 ) -> dict[str, Any]:
     """Force flushes pending outbox events directly to WebSockets and message queue."""
     processed = process_outbox_events()

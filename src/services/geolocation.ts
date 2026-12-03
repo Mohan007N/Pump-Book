@@ -42,8 +42,9 @@ export const CHENNAI_HUBS: Record<string, Coordinates> = {
   'Royapuram / Central, Chennai': { latitude: 13.0895, longitude: 80.2739 },
 };
 
-// Default fallback centroid (Chennai Central Hub)
-export const DEFAULT_COORDS: Coordinates = { latitude: 13.0827, longitude: 80.2707 };
+  // Default viewport fallback (map camera only when user has not shared GPS/selected location)
+export const MAP_DEFAULT_CENTER: Coordinates = { latitude: 20.5937, longitude: 78.9629 };
+export const DEFAULT_COORDS: Coordinates = MAP_DEFAULT_CENTER;
 
 const STORAGE_KEYS = {
   COORDS: 'fuelslot_user_coords_v2',
@@ -215,6 +216,7 @@ export async function reverseGeocode(coords: Coordinates): Promise<string> {
  */
 export async function fetchLiveLocation(): Promise<GeolocationResult> {
   // ─── TIER 1: Real Device Hardware GPS ───
+  let lastErrorMsg = 'Location unavailable. Allow browser GPS permission or enter your locality manually.';
   if (typeof window !== 'undefined' && navigator.geolocation) {
     try {
       const gpsResult = await new Promise<GeolocationResult>((resolve, reject) => {
@@ -250,25 +252,32 @@ export async function fetchLiveLocation(): Promise<GeolocationResult> {
           },
           (err) => {
             clearTimeout(timeout);
-            reject(err);
+            let message = 'Unable to retrieve your device GPS location.';
+            if (err.code === err.PERMISSION_DENIED) {
+              message = 'Location permission denied. Enable browser GPS or enter your locality manually.';
+            } else if (err.code === err.POSITION_UNAVAILABLE) {
+              message = 'GPS position is currently unavailable. Please enter your location manually.';
+            } else if (err.code === err.TIMEOUT) {
+              message = 'GPS location request timed out. Try again or search manually.';
+            }
+            reject(new Error(message));
           },
           {
             enableHighAccuracy: true,
-            timeout: 6500,
+            timeout: 8000,
             maximumAge: 0,
           }
         );
       });
 
-      // Save successful GPS result to cache
       saveLocation(gpsResult);
       return gpsResult;
     } catch (gpsError: any) {
-      console.info('[Geolocation] Device GPS not active or denied, falling back to IP detection:', gpsError?.message || gpsError);
+      lastErrorMsg = gpsError?.message || 'Unable to fetch GPS location.';
     }
   }
 
-  // ─── TIER 2: Live Network IP Geolocation ───
+  // ─── TIER 2: Live Network IP Geolocation (when browser geolocation API missing or GPS unavailable) ───
   try {
     const ipData = await api.detectLocation();
     if (ipData?.coords?.latitude && ipData?.coords?.longitude) {
@@ -278,7 +287,7 @@ export async function fetchLiveLocation(): Promise<GeolocationResult> {
           longitude: ipData.coords.longitude,
           accuracy: ipData.coords.accuracy || 2000,
         },
-        areaName: ipData.areaName || `${ipData.city || 'Chennai'}, ${ipData.state || 'Tamil Nadu'}`,
+        areaName: ipData.areaName || [ipData.city, ipData.state].filter(Boolean).join(', ') || 'Approximate Location',
         city: ipData.city,
         state: ipData.state,
         country: ipData.country,
@@ -290,23 +299,18 @@ export async function fetchLiveLocation(): Promise<GeolocationResult> {
       saveLocation(result);
       return result;
     }
-  } catch (ipErr) {
-    console.warn('[Geolocation] IP detection failed, checking cache:', ipErr);
+  } catch (ipErr: any) {
+    lastErrorMsg = ipErr?.message || lastErrorMsg;
   }
 
-  // ─── TIER 3: Local Cached Location ───
+  // ─── TIER 3: Local Cached Location (explicitly selected/saved earlier) ───
   const cached = getSavedLocation();
   if (cached) {
     return cached;
   }
 
-  // ─── TIER 4: Default Centroid ───
-  return {
-    coords: DEFAULT_COORDS,
-    areaName: 'Chennai Central, Tamil Nadu',
-    source: 'preset',
-    accuracyMeters: 5000,
-  };
+  // Never silently fabricate a default Chennai location — raise explicit error for manual selection
+  throw new Error(lastErrorMsg);
 }
 
 /**
@@ -397,7 +401,7 @@ export async function searchLocations(query: string, limit = 6): Promise<PlaceSe
 export function getDirectionsUrl(
   from: Coordinates,
   to: Coordinates,
-  destinationName?: string
+  _destinationName?: string
 ): string {
   const destParam = `${to.latitude},${to.longitude}`;
   const originParam = `${from.latitude},${from.longitude}`;

@@ -220,111 +220,26 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     }
   };
 
-  // ─── Initiate Order & Open Simulated Authorization Modal ─────────
-  const handleInitiatePayment = async () => {
-    setErrorMessage('');
-    setCountdown(165);
-    const mockOrder = `ORD-${Math.floor(100000 + Math.random() * 900000)}`;
-    setOrderRefId(mockOrder);
-
-    try {
-      // 1. Create booking on backend
-      let booking: Booking;
-      try {
-        booking = await api.createBooking({
-          pump,
-          date: initialDate,
-          timeSlot: initialSlot,
-          fuelType: selectedFuel,
-          estimatedAmount,
-          customerName,
-          customerPhone,
-          vehicleNumber,
-          vehicleType: selectedVehicleType,
-          slotBay: initialBay || vehicleConfig.allocatedBay,
-          paymentMethod: paymentTab === 'card' ? 'CARD' : paymentTab === 'wallet' ? 'WALLET' : 'UPI',
-        });
-      } catch {
-        booking = storageService.createBooking({
-          pump,
-          date: initialDate,
-          timeSlot: initialSlot,
-          fuelType: selectedFuel,
-          estimatedAmount,
-          customerName,
-          customerPhone,
-          vehicleNumber,
-          vehicleType: selectedVehicleType,
-          slotBay: initialBay || vehicleConfig.allocatedBay,
-          paymentMethod: paymentTab.toUpperCase() as any,
-        });
-      }
-
-      setActiveBooking(booking);
-
-      // 2. If already confirmed in zero-payment demo, bypass
-      if (booking.bookingStatus === 'CONFIRMED' && booking.paymentStatus === 'PAID') {
-        try {
-          confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
-        } catch {}
-        onBookingSuccess(booking);
-        return;
-      }
-
-      // Fetch or generate order ID from backend for ledger alignment
-      try {
-        const orderData = await api.createPaymentOrder(booking.id);
-        if (orderData?.orderId) {
-          setOrderRefId(orderData.orderId);
-        }
-      } catch {}
-
-      // 3. Open realistic 3D Secure / UPI Authorization Modal
-      setAuthStep('waiting');
-      setIsAuthModalOpen(true);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unable to initiate reservation order.';
-      setErrorMessage(msg);
-    }
-  };
-
   // ─── Official Razorpay Standard Checkout Modal ───────────────────
   const handlePayWithRazorpay = async () => {
     setErrorMessage('');
     setIsProcessingPayment(true);
 
     try {
-      // 1. Create booking on backend
-      let booking: Booking;
-      try {
-        booking = await api.createBooking({
-          pump,
-          date: initialDate,
-          timeSlot: initialSlot,
-          fuelType: selectedFuel,
-          estimatedAmount,
-          customerName,
-          customerPhone,
-          vehicleNumber,
-          vehicleType: selectedVehicleType,
-          slotBay: initialBay || vehicleConfig.allocatedBay,
-          paymentMethod: 'RAZORPAY',
-        });
-      } catch {
-        booking = storageService.createBooking({
-          pump,
-          date: initialDate,
-          timeSlot: initialSlot,
-          fuelType: selectedFuel,
-          estimatedAmount,
-          customerName,
-          customerPhone,
-          vehicleNumber,
-          vehicleType: selectedVehicleType,
-          slotBay: initialBay || vehicleConfig.allocatedBay,
-          paymentMethod: 'RAZORPAY',
-        });
-      }
+      // 1. Create authoritative booking hold on backend (never fall back to localStorage)
+      const booking = activeBooking || await api.createBooking({
+        pump,
+        date: initialDate,
+        timeSlot: initialSlot,
+        fuelType: selectedFuel,
+        estimatedAmount,
+        customerName,
+        customerPhone,
+        vehicleNumber,
+        vehicleType: selectedVehicleType,
+        slotBay: initialBay || vehicleConfig.allocatedBay,
+        paymentMethod: 'RAZORPAY',
+      });
 
       setActiveBooking(booking);
 
@@ -337,160 +252,98 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
         return;
       }
 
-      // 2. Fetch authoritative Razorpay order from backend
+      // 2. Fetch authoritative Razorpay order calculated on backend
       const orderData = await api.createPaymentOrder(booking.id);
-      if (!orderData?.orderId) {
-        throw new Error('Failed to create Razorpay payment order from server.');
+      if (!orderData?.orderId || !orderData?.keyId) {
+        throw new Error('Razorpay payment gateway is not configured on the server.');
       }
       setOrderRefId(orderData.orderId);
 
-      // 3. Launch Razorpay Standard Checkout SDK if loaded in browser
-      if (typeof window !== 'undefined' && window.Razorpay) {
-        const options = {
-          key: orderData.keyId || 'rzp_test_fuelslot_demo',
-          amount: orderData.amountPaise,
-          currency: orderData.currency || 'INR',
-          name: pump.name || 'FuelSlot Express',
-          description: `${selectedFuel.toUpperCase()} Bay Reservation (₹${totalAmount})`,
-          order_id: orderData.orderId,
-          prefill: {
-            name: customerName,
-            contact: customerPhone.replace(/\D/g, ''),
-          },
-          notes: {
-            bookingId: booking.id,
-            pumpId: pump.id,
-            slotBay: initialBay || vehicleConfig.allocatedBay,
-          },
-          theme: {
-            color: '#2563eb',
-          },
-          handler: async function (response: any) {
-            setAuthStep('verifying');
-            setIsAuthModalOpen(true);
-            try {
-              const verifyRes = await api.verifyPayment({
-                bookingId: booking.id,
-                razorpayOrderId: response.razorpay_order_id || orderData.orderId,
-                razorpayPaymentId: response.razorpay_payment_id,
-                razorpaySignature: response.razorpay_signature,
-                method: 'RAZORPAY',
-              });
-              setAuthStep('success');
-              try {
-                confetti({ particleCount: 85, spread: 75, origin: { y: 0.55 } });
-              } catch {}
-              setTimeout(() => {
-                setIsAuthModalOpen(false);
-                onBookingSuccess(verifyRes.booking || {
-                  ...booking,
-                  bookingStatus: 'CONFIRMED',
-                  paymentStatus: 'PAID',
-                });
-              }, 1000);
-            } catch (err: any) {
-              setAuthStep('failed');
-              setErrorMessage(err.message || 'Signature verification failed.');
-            } finally {
-              setIsProcessingPayment(false);
-            }
-          },
-          modal: {
-            ondismiss: async function () {
-              setIsProcessingPayment(false);
-              await api.reportPaymentFailure({
-                bookingId: booking.id,
-                razorpayOrderId: orderData.orderId,
-                errorCode: 'PAYMENT_CANCELLED_BY_USER',
-                errorDescription: 'Customer dismissed Razorpay Checkout modal',
-              });
-            },
-          },
-        };
-
-        const rzpInstance = new window.Razorpay(options);
-        rzpInstance.on('payment.failed', async function (response: any) {
-          setIsProcessingPayment(false);
-          await api.reportPaymentFailure({
-            bookingId: booking.id,
-            razorpayOrderId: orderData.orderId,
-            errorCode: response.error?.code,
-            errorDescription: response.error?.description,
-          });
-          setErrorMessage(response.error?.description || 'Payment declined by gateway.');
-        });
-        rzpInstance.open();
-      } else {
-        // Fallback: If Razorpay SDK is blocked or offline, fall back to simulation modal
-        setIsAuthModalOpen(true);
-        setAuthStep('waiting');
-        setIsProcessingPayment(false);
+      // 3. Launch Razorpay Standard Checkout SDK (never simulate payment when SDK missing)
+      if (typeof window === 'undefined' || !window.Razorpay) {
+        throw new Error('Razorpay Checkout SDK could not be loaded. Check your internet connection or ad blocker and retry.');
       }
+
+      const options = {
+        key: orderData.keyId,
+        amount: orderData.amountPaise,
+        currency: orderData.currency || 'INR',
+        name: pump.name || 'FuelSlot Express',
+        description: `${selectedFuel.toUpperCase()} Bay Reservation (₹${booking.totalPaid ?? totalAmount})`,
+        order_id: orderData.orderId,
+        prefill: {
+          name: customerName,
+          contact: customerPhone.replace(/\D/g, ''),
+        },
+        notes: {
+          bookingId: booking.id,
+          pumpId: pump.id,
+          slotBay: initialBay || vehicleConfig.allocatedBay,
+        },
+        theme: {
+          color: '#2563eb',
+        },
+        handler: async function (response: any) {
+          setAuthStep('verifying');
+          setIsAuthModalOpen(true);
+          try {
+            const verifyRes = await api.verifyPayment({
+              bookingId: booking.id,
+              razorpayOrderId: response.razorpay_order_id || orderData.orderId,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+              method: 'RAZORPAY',
+            });
+            setAuthStep('success');
+            try {
+              confetti({ particleCount: 85, spread: 75, origin: { y: 0.55 } });
+            } catch {}
+            setTimeout(() => {
+              setIsAuthModalOpen(false);
+              onBookingSuccess(verifyRes.booking);
+            }, 900);
+          } catch (err: any) {
+            setAuthStep('failed');
+            setErrorMessage(err.message || 'Signature verification failed.');
+          } finally {
+            setIsProcessingPayment(false);
+          }
+        },
+        modal: {
+          ondismiss: async function () {
+            setIsProcessingPayment(false);
+            await api.reportPaymentFailure({
+              bookingId: booking.id,
+              razorpayOrderId: orderData.orderId,
+              errorCode: 'PAYMENT_CANCELLED_BY_USER',
+              errorDescription: 'Customer dismissed Razorpay Checkout modal',
+            });
+          },
+        },
+      };
+
+      const rzpInstance = new window.Razorpay(options);
+      rzpInstance.on('payment.failed', async function (response: any) {
+        setIsProcessingPayment(false);
+        await api.reportPaymentFailure({
+          bookingId: booking.id,
+          razorpayOrderId: orderData.orderId,
+          errorCode: response.error?.code,
+          errorDescription: response.error?.description,
+        });
+        setErrorMessage(response.error?.description || 'Payment declined by gateway.');
+      });
+      rzpInstance.open();
     } catch (err: unknown) {
       setIsProcessingPayment(false);
       const msg = err instanceof Error ? err.message : 'Unable to initiate payment with gateway.';
-      setErrorMessage(msg);
-      // Fallback to simulation modal
-      setIsAuthModalOpen(true);
-      setAuthStep('waiting');
-    }
-  };
-
-  // ─── Complete Simulated Authorization ────────────────────────────
-  const handleAuthorizeSimulation = async () => {
-    if (!activeBooking) return;
-    setAuthStep('verifying');
-
-    try {
-      let orderId = orderRefId;
-      try {
-        const orderData = await api.createPaymentOrder(activeBooking.id);
-        if (orderData?.orderId) orderId = orderData.orderId;
-      } catch {}
-
-      const paymentMethodStr = paymentTab === 'card' ? 'CARD' : paymentTab === 'wallet' ? 'WALLET' : 'UPI';
-      const nowTs = Date.now();
-      const verifyRes = await api.verifyPayment({
-        bookingId: activeBooking.id,
-        razorpayOrderId: orderId.startsWith('order_') ? orderId : `order_demo_${nowTs}`,
-        razorpayPaymentId: `pay_demo_${nowTs}`,
-        razorpaySignature: `demo_sig_${nowTs}`,
-        method: paymentMethodStr,
-      });
-
-      setAuthStep('success');
-      try {
-        confetti({ particleCount: 85, spread: 75, origin: { y: 0.55 } });
-      } catch {}
-
-      const confirmedBooking = (verifyRes && verifyRes.booking) || {
-        ...activeBooking,
-        bookingStatus: 'CONFIRMED' as const,
-        paymentStatus: 'PAID' as const,
-      };
-
-      setTimeout(() => {
-        setIsAuthModalOpen(false);
-        onBookingSuccess(confirmedBooking);
-      }, 1200);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Bank authorization declined.';
-      setAuthStep('failed');
       setErrorMessage(msg);
     }
   };
 
   const handleDismissModal = async () => {
-    if (activeBooking && authStep === 'waiting') {
-      await api.reportPaymentFailure({
-        bookingId: activeBooking.id,
-        razorpayOrderId: orderRefId,
-        errorCode: 'USER_DISMISSED',
-        errorDescription: 'User dismissed bank authorization modal',
-      });
-    }
     setIsAuthModalOpen(false);
-    setAuthStep('waiting');
+    setAuthStep('verifying');
   };
 
   return (
@@ -1083,18 +936,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
               className="py-4 text-base font-black shadow-md cursor-pointer flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white"
             >
               <CreditCard className="w-5 h-5 shrink-0" />
-              <span>{isProcessingPayment ? 'Initializing Gateway...' : `Authorize ₹${totalAmount}.00 with Razorpay Gateway →`}</span>
+              <span>{isProcessingPayment ? 'Initializing Gateway...' : `Pay ₹${totalAmount}.00 with Razorpay →`}</span>
             </Button>
-
-            <button
-              type="button"
-              disabled={isProcessingPayment}
-              onClick={handleInitiatePayment}
-              className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer border border-slate-200"
-            >
-              <Zap className="w-4 h-4 text-amber-500" />
-              <span>Simulated Bank 3D Secure / UPI Authorization (1-Click Test)</span>
-            </button>
 
             <div className="flex flex-wrap items-center justify-center gap-6 mt-3 text-[11px] text-slate-500 font-semibold">
               <span className="flex items-center gap-1">
@@ -1238,50 +1081,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             {/* Modal Content */}
             <div className="p-6 space-y-5 text-center">
               {authStep === 'waiting' && (
-                <div className="space-y-4">
-                  <div className="w-16 h-16 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto ring-8 ring-blue-50/50">
-                    <Smartphone className="w-8 h-8 animate-pulse" />
-                  </div>
-
-                  <div>
-                    <h3 className="text-base font-black text-slate-900">
-                      {paymentTab === 'upi' ? `Approve via ${selectedUpiApp.toUpperCase()}` : '3D Secure Bank Verification'}
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-1">
-                      {paymentTab === 'upi'
-                        ? `A payment collect request for ₹${totalAmount}.00 has been sent to your UPI app (${customVpa}).`
-                        : `Enter the 6-digit verification code sent to ${customerPhone}.`}
-                    </p>
-                  </div>
-
-                  {paymentTab === 'card' && (
-                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
-                      <span className="text-[11px] font-bold text-slate-600 block mb-1">One-Time Password (OTP)</span>
-                      <input
-                        type="text"
-                        value={authOtp}
-                        onChange={(e) => setAuthOtp(e.target.value)}
-                        className="w-36 text-center text-lg font-black tracking-widest font-mono-nums bg-white border border-slate-300 rounded-lg py-1.5 mx-auto block text-slate-900"
-                      />
-                    </div>
-                  )}
-
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs text-slate-600 flex items-center justify-between font-mono-nums">
-                    <span>Order ID: {orderRefId}</span>
-                    <span className="text-amber-700 font-bold">
-                      Expires in {Math.floor(countdown / 60).toString().padStart(2, '0')}:{(countdown % 60).toString().padStart(2, '0')}
-                    </span>
-                  </div>
-
-                  {/* Simulate Approval Button */}
-                  <Button
-                    size="md"
-                    fullWidth
-                    onClick={handleAuthorizeSimulation}
-                    className="font-bold text-sm shadow-md cursor-pointer"
-                  >
-                    Simulate Payment Approval (Instant) →
-                  </Button>
+                <div className="py-6 space-y-3">
+                  <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                  <h4 className="text-base font-black text-slate-900">Awaiting Payment Verification</h4>
+                  <p className="text-xs text-slate-500">Order Reference: {orderRefId}</p>
                 </div>
               )}
 

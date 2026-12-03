@@ -3,7 +3,7 @@ import { CheckCircle2, Clock, Fuel, XCircle, AlertTriangle, ShieldCheck, ShieldA
 import { BookingStatus } from '../../types';
 
 interface StatusBadgeProps {
-  status: BookingStatus | 'APPROVED' | 'PENDING' | 'REJECTED' | 'OPEN' | 'CLOSED' | 'AVAILABLE' | 'ALMOST_FULL' | 'BOOKED' | 'BLOCKED';
+  status: BookingStatus | 'APPROVED' | 'PENDING' | 'REJECTED' | 'SUSPENDED' | 'EXTERNAL' | 'OPEN' | 'CLOSED' | 'AVAILABLE' | 'ALMOST_FULL' | 'BOOKED' | 'BLOCKED';
   size?: 'sm' | 'md';
   showIcon?: boolean;
 }
@@ -68,6 +68,18 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
           label: 'Rejected',
           icon: <ShieldAlert className="w-3.5 h-3.5 text-red-600" />,
           styles: 'bg-red-50 text-red-700 border-red-200',
+        };
+      case 'SUSPENDED':
+        return {
+          label: 'Suspended',
+          icon: <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />,
+          styles: 'bg-amber-50 text-amber-800 border-amber-300',
+        };
+      case 'EXTERNAL':
+        return {
+          label: 'External Station',
+          icon: <AlertTriangle className="w-3.5 h-3.5 text-slate-600" />,
+          styles: 'bg-slate-100 text-slate-700 border-slate-300',
         };
       case 'OPEN':
         return {

@@ -200,7 +200,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Vehicle Registered</span>
                     <strong className="text-slate-900 font-mono-nums uppercase text-sm block mt-0.5">TN 09 BX 4589</strong>
-                    <span className="text-[11px] text-slate-500">Mohan K.</span>
+                    <span className="text-[11px] text-slate-500">Verified Driver</span>
                   </div>
                 </div>
 
@@ -481,7 +481,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({
               onClick={onEnterOwner}
               className="w-full sm:w-auto text-white hover:bg-white/10"
             >
-              Owner Demo
+              Owner Portal Sign In
             </Button>
           </div>
         </div>

@@ -5,6 +5,9 @@ import secrets
 import sys
 
 
+_DEV_FALLBACK_JWT_SECRET = "fuelslot-local-dev-only-jwt-secret-change-in-prod"
+
+
 class Settings:
     # ─── Server & Environment ───────────────────────────────────
     PORT: int = int(os.getenv("PORT", "8000"))
@@ -82,10 +85,21 @@ class Settings:
     GOOGLE_MAPS_API_KEY: str = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
 
     # ─── JWT Authentication ─────────────────────────────────────
-    JWT_SECRET: str = os.getenv("JWT_SECRET", secrets.token_hex(32))
+    _raw_jwt_secret: str = os.getenv("JWT_SECRET", "").strip()
+    JWT_SECRET: str = _raw_jwt_secret or _DEV_FALLBACK_JWT_SECRET
+    JWT_REFRESH_SECRET: str = os.getenv("JWT_REFRESH_SECRET", "").strip() or JWT_SECRET
     JWT_ALGORITHM: str = "HS256"
-    JWT_ACCESS_EXPIRY_SECONDS: int = int(os.getenv("JWT_ACCESS_EXPIRE", str(24 * 3600)))
-    JWT_REFRESH_EXPIRY_SECONDS: int = int(os.getenv("JWT_REFRESH_EXPIRE", str(7 * 24 * 3600)))
+    JWT_ACCESS_EXPIRY_SECONDS: int = int(os.getenv("JWT_ACCESS_EXPIRE", os.getenv("JWT_ACCESS_EXPIRY_SECONDS", str(24 * 3600))))
+    JWT_REFRESH_EXPIRY_SECONDS: int = int(os.getenv("JWT_REFRESH_EXPIRE", os.getenv("JWT_REFRESH_EXPIRY_SECONDS", str(7 * 24 * 3600))))
+
+    # ─── OTP & Auth Hardening ───────────────────────────────────
+    OTP_EXPIRY_SECONDS: int = int(os.getenv("OTP_EXPIRY_SECONDS", "300"))
+    OTP_MAX_ATTEMPTS: int = int(os.getenv("OTP_MAX_ATTEMPTS", "5"))
+    OTP_RESEND_COOLDOWN_SECONDS: int = int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "30"))
+    OTP_RATE_LIMIT_MAX: int = int(os.getenv("OTP_RATE_LIMIT_MAX", "3"))
+    OTP_RATE_LIMIT_WINDOW_SECONDS: int = int(os.getenv("OTP_RATE_LIMIT_WINDOW_SECONDS", "300"))
+    LOGIN_MAX_ATTEMPTS: int = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
+    LOGIN_LOCKOUT_SECONDS: int = int(os.getenv("LOGIN_LOCKOUT_SECONDS", "900"))
 
     # ─── Rate Limiting ──────────────────────────────────────────
     RATE_LIMIT_ENABLED: bool = os.getenv("RATE_LIMIT_ENABLED", "true").lower() not in ("false", "0", "no")
@@ -126,7 +140,7 @@ class Settings:
     KEEPALIVE: int = int(os.getenv("KEEPALIVE", "5"))
 
     # ─── CORS ───────────────────────────────────────────────────
-    CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", "")
+    CORS_ALLOWED_ORIGINS: str = os.getenv("CORS_ALLOWED_ORIGINS", os.getenv("CORS_ORIGINS", "")).strip()
 
     @property
     def allowed_origins(self) -> list[str]:
@@ -177,7 +191,6 @@ class Settings:
         )
 
     # ─── Maps & Geolocation ────────────────────────────────────
-    GOOGLE_MAPS_API_KEY: str = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
     OVERPASS_API_URL: str = os.getenv("OVERPASS_API_URL", "https://overpass-api.de/api/interpreter").strip()
 
     # ─── Single Device Session Policy ──────────────────────────
@@ -190,6 +203,47 @@ class Settings:
                 "CRITICAL SECURITY CONFIGURATION ERROR: Running in production environment, "
                 "but RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are not configured! "
                 "Mock/demo fallback payments are strictly disabled in production."
+            )
+        if self.is_production and (
+            self.RAZORPAY_KEY_ID.startswith("rzp_test_demo")
+            or self.RAZORPAY_KEY_SECRET == "mock_secret_key"
+            or "replace_with" in self.RAZORPAY_KEY_ID.lower()
+            or "replace_with" in self.RAZORPAY_KEY_SECRET.lower()
+        ):
+            raise RuntimeError(
+                "CRITICAL SECURITY CONFIGURATION ERROR: Production cannot use placeholder Razorpay keys."
+            )
+        if self.is_production and self.PAYMENT_MODE.lower() == "live":
+            if (
+                not self.RAZORPAY_WEBHOOK_SECRET
+                or self.RAZORPAY_WEBHOOK_SECRET.startswith("whsec_demo")
+                or "replace_with" in self.RAZORPAY_WEBHOOK_SECRET.lower()
+            ):
+                raise RuntimeError(
+                    "CRITICAL SECURITY CONFIGURATION ERROR: Live payment mode requires a valid RAZORPAY_WEBHOOK_SECRET."
+                )
+
+    def validate_production_config(self) -> None:
+        """Fail fast on startup when mandatory production secrets or databases are missing."""
+        if not self.is_production:
+            return
+        if self.DEMO_MODE:
+            raise RuntimeError(
+                "CRITICAL SECURITY CONFIGURATION ERROR: DEMO_MODE must be 'false' in production."
+            )
+        self.validate_gateway_for_production()
+        if (
+            not self._raw_jwt_secret
+            or len(self._raw_jwt_secret) < 32
+            or "replace_with" in self._raw_jwt_secret.lower()
+            or self._raw_jwt_secret == _DEV_FALLBACK_JWT_SECRET
+        ):
+            raise RuntimeError(
+                "CRITICAL SECURITY CONFIGURATION ERROR: Production requires a strong JWT_SECRET (>= 32 chars)."
+            )
+        if not self.is_postgres:
+            raise RuntimeError(
+                "CRITICAL DATABASE CONFIGURATION ERROR: Production requires PostgreSQL via DATABASE_URL."
             )
 
 

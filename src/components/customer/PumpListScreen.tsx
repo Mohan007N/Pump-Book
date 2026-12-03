@@ -6,7 +6,7 @@ import { api } from '../../services/api';
 import { Button } from '../common/Button';
 import { PumpRadarMap } from './PumpRadarMap';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
-import { calculateDistance, Coordinates, DEFAULT_COORDS } from '../../services/geolocation';
+import { calculateDistance, Coordinates } from '../../services/geolocation';
 
 interface PumpListScreenProps {
   onBack: () => void;
@@ -21,7 +21,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   onBack,
   onSelectPump,
   initialViewMode = 'list',
-  currentLocation = 'Anna Nagar, Chennai',
+  currentLocation = 'Set Location',
   userCoords,
   onLocationChange,
 }) => {
@@ -37,7 +37,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [onlyOpen, setOnlyOpen] = React.useState(false);
   const [sortBy, setSortBy] = React.useState<'distance' | 'rating' | 'slots'>('distance');
 
-  const activeCoords = userCoords || DEFAULT_COORDS;
+  const activeCoords = userCoords;
 
   const [prevInitialViewMode, setPrevInitialViewMode] = React.useState(initialViewMode);
   if (prevInitialViewMode !== initialViewMode) {
@@ -47,19 +47,35 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
 
   React.useEffect(() => {
     let isMounted = true;
-    api.getNearbyPumpsWithPrices()
-      .then((data) => {
-        if (isMounted && Array.isArray(data)) {
-          const map: Record<string, FuelPriceItem[]> = {};
-          data.forEach((p: any) => {
-            if (p.fuelPrices && Array.isArray(p.fuelPrices)) {
-              map[p.id] = p.fuelPrices;
-            }
+    const loadStations = async () => {
+      try {
+        if (activeCoords) {
+          const nearby = await api.getNearbyPumps({
+            lat: activeCoords.latitude,
+            lng: activeCoords.longitude,
+            radiusKm: radiusFilter === '2km' ? 2 : radiusFilter === '3km' ? 3 : radiusFilter === '5km' ? 5 : 15,
           });
-          setStationPrices(map);
+          if (isMounted && Array.isArray(nearby)) {
+            setPumps(nearby.filter(p => p.approvalStatus === 'APPROVED' || p.isPartner === false || p.approvalStatus === 'EXTERNAL'));
+            const priceMap: Record<string, FuelPriceItem[]> = {};
+            nearby.forEach((p: any) => {
+              if (Array.isArray(p.fuelPrices) && p.fuelPrices.length > 0) {
+                priceMap[p.id] = p.fuelPrices;
+              }
+            });
+            setStationPrices(priceMap);
+          }
+        } else {
+          const partnerOnly = await api.getPumps();
+          if (isMounted && Array.isArray(partnerOnly)) {
+            setPumps(partnerOnly.filter(p => p.approvalStatus === 'APPROVED'));
+          }
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Retain current pumps if transient fetch error occurs
+      }
+    };
+    loadStations();
 
     const unsub = storageService.subscribe(() => {
       setPumps(storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED'));
@@ -68,7 +84,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
       isMounted = false;
       unsub();
     };
-  }, []);
+  }, [activeCoords, radiusFilter]);
 
   // Compute dynamic real-time distance from user coordinates
   const pumpsWithDistance = React.useMemo(() => {
@@ -101,21 +117,22 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
         p.brand.toLowerCase().includes(search.toLowerCase());
       const matchBrand = selectedBrand === 'ALL' || p.brand === selectedBrand;
       const matchFuel = selectedFuel === 'ALL' || p.fuels.includes(selectedFuel as FuelType);
-      const matchOpen = !onlyOpen || p.isOpen;
+      const matchOpen = !onlyOpen || p.isOpen === true;
+      const dist = p.distanceKm ?? 9999;
       const matchRadius =
-        radiusFilter === 'all'
+        radiusFilter === 'all' || !activeCoords
           ? true
           : radiusFilter === '2km'
-          ? p.distanceKm <= 2.0
+          ? dist <= 2.0
           : radiusFilter === '3km'
-          ? p.distanceKm <= 3.0
-          : p.distanceKm <= 5.0;
+          ? dist <= 3.0
+          : dist <= 5.0;
       return matchSearch && matchBrand && matchFuel && matchOpen && matchRadius;
     })
     .sort((a, b) => {
-      if (sortBy === 'distance') return a.distanceKm - b.distanceKm;
-      if (sortBy === 'rating') return b.rating - a.rating;
-      return b.availableSlotsCount - a.availableSlotsCount;
+      if (sortBy === 'distance') return (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999);
+      if (sortBy === 'rating') return (b.rating ?? 0) - (a.rating ?? 0);
+      return (b.availableSlotsCount ?? 0) - (a.availableSlotsCount ?? 0);
     });
 
   return (
@@ -329,11 +346,17 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredPumps.map((pump) => (
+              {filteredPumps.map((pump) => {
+                const isExternal = pump.isPartner === false || pump.bookingAvailable === false || pump.approvalStatus === 'EXTERNAL';
+                return (
                 <div
                   key={pump.id}
-                  onClick={() => onSelectPump(pump.id)}
-                  className="surface-card surface-card-hover p-5 cursor-pointer flex flex-col justify-between group transition-all"
+                  onClick={() => {
+                    if (!isExternal) onSelectPump(pump.id);
+                  }}
+                  className={`surface-card p-5 flex flex-col justify-between group transition-all ${
+                    isExternal ? 'bg-slate-50/80 border-slate-200' : 'surface-card-hover cursor-pointer'
+                  }`}
                 >
                   <div>
                     {/* Header */}
@@ -353,62 +376,95 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
                           )}
                         </div>
                         <div className="min-w-0">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                            {pump.brand}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              {pump.brand}
+                            </span>
+                            {isExternal ? (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-slate-200 text-slate-700">
+                                External
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                Partner
+                              </span>
+                            )}
+                          </div>
                           <h3 className="text-sm font-bold text-slate-900 group-hover:text-blue-600 transition-colors truncate">
                             {pump.name}
                           </h3>
                           <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5 font-mono-nums">
-                            <span className="flex items-center gap-1 text-amber-600 font-semibold">
-                              <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                              {pump.rating} ({pump.totalReviews})
-                            </span>
-                            <span>·</span>
-                            <span>{pump.distanceKm} km</span>
+                            {pump.rating != null && (
+                              <>
+                                <span className="flex items-center gap-1 text-amber-600 font-semibold">
+                                  <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                                  {pump.rating} {pump.totalReviews ? `(${pump.totalReviews})` : ''}
+                                </span>
+                                <span>·</span>
+                              </>
+                            )}
+                            <span>{pump.distanceKm != null ? `${pump.distanceKm} km` : 'Distance N/A'}</span>
                           </div>
                         </div>
                       </div>
 
                       <span
                         className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                          pump.isOpen
+                          pump.isOpen === true
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-red-50 text-red-700 border-red-200'
+                            : pump.isOpen === false
+                            ? 'bg-red-50 text-red-700 border-red-200'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
                         }`}
                       >
-                        {pump.isOpen ? 'Open' : 'Closed'}
+                        {pump.isOpen === true ? 'Open' : pump.isOpen === false ? 'Closed' : 'Hours N/A'}
                       </span>
                     </div>
 
                     <p className="text-xs text-slate-500 mt-3 flex items-center gap-1 line-clamp-1">
                       <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{pump.address}</span>
+                      <span>{pump.address || pump.area}</span>
                     </p>
 
                     {/* Slot Availability Row */}
-                    <div className="mt-3.5 flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100 text-xs">
-                      <div className="flex items-center gap-2 text-slate-700">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                        <span className="font-bold text-slate-900 font-mono-nums">{pump.availableSlotsCount} slots</span>
-                        <span className="text-slate-500">today</span>
+                    {isExternal ? (
+                      <div className="mt-3.5 bg-amber-50/70 px-3.5 py-2.5 rounded-xl border border-amber-200 text-[11px] text-amber-900 font-medium">
+                        FuelSlot booking unavailable — external map station
                       </div>
-                      <span className="text-slate-500 text-[11px]">~{pump.approxServiceTime}</span>
-                    </div>
+                    ) : (
+                      <div className="mt-3.5 flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100 text-xs">
+                        <div className="flex items-center gap-2 text-slate-700">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                          <span className="font-bold text-slate-900 font-mono-nums">{pump.availableSlotsCount} slots</span>
+                          <span className="text-slate-500">today</span>
+                        </div>
+                        <span className="text-slate-500 text-[11px]">~{pump.approxServiceTime}</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Prices & Action Button */}
                   <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between">
-                    <FuelPriceDisplay
-                      prices={pump.fuelPrices || (stationPrices[pump.id] || [])}
-                      variant="compact"
-                    />
-                    <Button size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
-                      Select Slots
-                    </Button>
+                    {isExternal ? (
+                      <>
+                        <span className="text-[11px] text-slate-500">Live prices unavailable</span>
+                        <span className="text-[11px] font-semibold text-slate-400">Discovery Only</span>
+                      </>
+                    ) : (
+                      <>
+                        <FuelPriceDisplay
+                          prices={pump.fuelPrices || (stationPrices[pump.id] || [])}
+                          variant="compact"
+                        />
+                        <Button size="sm" rightIcon={<ArrowRight className="w-3.5 h-3.5" />}>
+                          Select Slots
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

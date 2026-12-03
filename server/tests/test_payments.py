@@ -149,6 +149,9 @@ class TestPaymentsAndLoadBalancing(unittest.TestCase):
         import uuid
         test_date = "2026-10-15"
         test_slot = "14:00 – 14:15"
+        db = get_db()
+        db.execute("DELETE FROM bookings WHERE customerId = 'user-customer-demo' AND date = ? AND timeSlot = ?", (test_date, test_slot))
+        db.commit()
         slot_repository.generate_slots("pump-hp-annanagar", test_date)
         slot_repository.release_slot("pump-hp-annanagar", test_date, test_slot)
 
@@ -165,6 +168,7 @@ class TestPaymentsAndLoadBalancing(unittest.TestCase):
             "timeSlot": test_slot,
             "fuelType": "petrol",
             "estimatedAmount": 1000.0,
+            "customerId": "user-customer-demo",
             "customerName": "Test Customer",
             "customerPhone": "+91 99999 88888",
             "vehicleNumber": "TN 01 AB 1234",

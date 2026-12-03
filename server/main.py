@@ -64,15 +64,22 @@ start_time = time.time()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # ─── Production Configuration Validation ───────────────────
+    config.validate_production_config()
+
     # ─── Database Initialization & Migrations ───────────────────
     db = get_db()
     run_all_migrations(db)
 
-    # Seed demo data if pumps table is empty or fuel_products table is empty
+    # Seed reference fuel_products catalog always if missing; seed demo data ONLY when demo mode is allowed
     cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
     row = cursor.fetchone()
     if not row or row["count"] == 0:
-        seed_database(db)
+        if config.demo_mode_allowed:
+            seed_database(db)
+        else:
+            from server.database.seed import seed_fuel_products_catalog
+            seed_fuel_products_catalog(db)
 
     # ─── Event Handlers ─────────────────────────────────────────
     register_booking_created_handler()
@@ -97,7 +104,7 @@ async def lifespan(app: FastAPI):
     log.info(f"API endpoints ready at http://localhost:{config.PORT}/api/")
     log.info(f"Prometheus metrics ready at http://localhost:{config.PORT}/metrics")
     log.info(f"WebSocket cluster ready at ws://localhost:{config.PORT}/ws")
-    log.info(f"Demo mode: {'ENABLED' if config.DEMO_MODE else 'DISABLED'}")
+    log.info(f"Demo mode: {'ENABLED' if config.demo_mode_allowed else 'DISABLED'}")
 
     yield
 
@@ -145,11 +152,11 @@ register_error_handlers(app)
 # ─── API Routes (v1, default, and Observability) ─────────────
 app.include_router(metrics_router)
 app.include_router(health_router, prefix="/api")
-app.include_router(fuel_price_router, prefix="/api/v1")
-app.include_router(fuel_price_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
-app.include_router(pump_router, prefix="/api/v1")
+app.include_router(fuel_price_router, prefix="/api/v1")
 app.include_router(pump_router, prefix="/api")
+app.include_router(pump_router, prefix="/api/v1")
+app.include_router(fuel_price_router, prefix="/api")
 app.include_router(booking_router, prefix="/api/v1")
 app.include_router(booking_router, prefix="/api")
 app.include_router(payment_router, prefix="/api/v1")

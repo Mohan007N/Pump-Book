@@ -22,13 +22,13 @@ import { api } from '../../services/api';
 import { wsClient, WsConnectionState } from '../../services/websocket';
 
 interface ForecourtBayDispatcherProps {
-  pumpId?: string;
+  pumpId: string;
   pumpName?: string;
 }
 
 export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
-  pumpId = 'pump-hp-annanagar',
-  pumpName = 'HP Fuel Station — Anna Nagar West',
+  pumpId,
+  pumpName = 'Partner Forecourt Station',
 }) => {
   const [bays, setBays] = React.useState<ForecourtBay[]>([]);
   const [kpis, setKpis] = React.useState<ForecourtKPIs | null>(null);

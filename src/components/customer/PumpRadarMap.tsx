@@ -27,7 +27,7 @@ import {
   calculateDistance,
   Coordinates,
   CHENNAI_HUBS,
-  DEFAULT_COORDS,
+  MAP_DEFAULT_CENTER,
 } from '../../services/geolocation';
 
 declare const google: any;
@@ -105,7 +105,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   selectedPumpId,
   onSelectPump,
   onProceedToBooking,
-  currentLocation: initialLocation = 'Chennai Central, Tamil Nadu',
+  currentLocation: initialLocation = 'Current Location',
   userCoords: propUserCoords,
   onLocationChange,
 }) => {
@@ -157,8 +157,8 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const activeLayerRef = useRef(activeLayer);
   const showTrafficRef = useRef(showTraffic);
   const initialCenterRef = useRef({
-    latitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.latitude || (propUserCoords?.latitude || DEFAULT_COORDS.latitude)) : (propUserCoords?.latitude || DEFAULT_COORDS.latitude),
-    longitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.longitude || (propUserCoords?.longitude || DEFAULT_COORDS.longitude)) : (propUserCoords?.longitude || DEFAULT_COORDS.longitude),
+    latitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.latitude || (propUserCoords?.latitude || MAP_DEFAULT_CENTER.latitude)) : (propUserCoords?.latitude || MAP_DEFAULT_CENTER.latitude),
+    longitude: selectedPumpId ? (pumps.find(p => p.id === selectedPumpId)?.longitude || (propUserCoords?.longitude || MAP_DEFAULT_CENTER.longitude)) : (propUserCoords?.longitude || MAP_DEFAULT_CENTER.longitude),
   });
 
   useEffect(() => {
@@ -170,14 +170,15 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   }, [showTraffic]);
 
   // Real-Time GPS & Navigation State
-  const [userCoords, setUserCoords] = useState<Coordinates>(propUserCoords || DEFAULT_COORDS);
+  const [userCoords, setUserCoords] = useState<Coordinates | undefined>(propUserCoords);
+  const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | undefined>(propUserCoords?.accuracy ? Math.round(propUserCoords.accuracy) : undefined);
   const [isLocating, setIsLocating] = useState(false);
-  const [isRealtimeTracking, setIsRealtimeTracking] = useState(false);
+  const [isRealtimeTracking, setIsRealtimeTracking] = useState(!!propUserCoords);
   const [followUser, setFollowUser] = useState(false);
   const [locationName, setLocationName] = useState(initialLocation);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isSimulatingDrive, setIsSimulatingDrive] = useState(false);
-  const [selectedHub, setSelectedHub] = useState<string>('Royapuram / Central, Chennai');
+  const [selectedHub, setSelectedHub] = useState<string>('');
 
   useEffect(() => {
     if (propUserCoords) {
@@ -678,20 +679,25 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
           setActivePumpId(pump.id);
           onSelectPump(pump.id);
 
+          const isExternal = pump.isPartner === false || pump.bookingAvailable === false || pump.approvalStatus === 'EXTERNAL';
+          const statusLabel = pump.isOpen === true ? 'Open Now' : pump.isOpen === false ? 'Closed' : 'Hours N/A';
+          const badgeHtml = isExternal
+            ? '<span style="background: #F1F5F9; color: #475569; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid #CBD5E1;">External Station</span>'
+            : (isNear5km ? '<span style="background: #ECFDF5; color: #059669; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid #A7F3D0;">Partner · ≤5km</span>' : '<span style="background: #EFF6FF; color: #1D4ED8; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px;">FuelSlot Partner</span>');
+          const detailsHtml = isExternal
+            ? `<div style="background: #FEF3C7; color: #92400E; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;">FuelSlot booking unavailable · ${statusLabel}</div>`
+            : `<div style="background: #F1F5F9; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;"><b style="color: #059669;">⚡ ${pump.availableSlotsCount} Express Bays</b> · ${statusLabel}</div>
+               <button onclick="window.dispatchEvent(new CustomEvent('fs-reserve-pump', { detail: '${pump.id}' }))" style="width: 100%; background: #2563EB; color: #FFF; font-weight: 700; font-size: 11px; padding: 7px; border-radius: 6px; border: none; cursor: pointer;">Reserve Express Bay →</button>`;
+
           const popupContent = `
             <div style="width: 240px; font-family: sans-serif; padding: 4px;">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
                 <span style="font-size: 10px; font-weight: 800; color: #2563EB;">${pump.brand}</span>
-                ${isNear5km ? '<span style="background: #ECFDF5; color: #059669; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid #A7F3D0;">≤ 5km Radius</span>' : ''}
+                ${badgeHtml}
               </div>
               <h4 style="margin: 0; font-size: 13px; font-weight: 800; color: #0F172A;">${pump.name}</h4>
               <p style="margin: 2px 0 8px 0; font-size: 11px; color: #64748B;">${pump.area} · <b>${pump.distanceKm} km away</b></p>
-              <div style="background: #F1F5F9; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;">
-                <b style="color: #059669;">⚡ ${pump.availableSlotsCount} Express Bays</b> · ★ ${pump.rating}
-              </div>
-              <button onclick="window.dispatchEvent(new CustomEvent('fs-reserve-pump', { detail: '${pump.id}' }))" style="width: 100%; background: #2563EB; color: #FFF; font-weight: 700; font-size: 11px; padding: 7px; border-radius: 6px; border: none; cursor: pointer;">
-                Reserve Express Bay →
-              </button>
+              ${detailsHtml}
             </div>
           `;
 
@@ -829,6 +835,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
     try {
       const res = await fetchLiveLocation();
       setUserCoords(res.coords);
+      setGpsAccuracyMeters(res.accuracyMeters);
       setIsRealtimeTracking(true);
       setFollowUser(true);
       if (res.areaName) {
@@ -845,9 +852,8 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
         });
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not fetch live location';
+      const msg = err instanceof Error ? err.message : 'Unable to fetch GPS location. Please enable permission or search manually.';
       setLocationError(msg);
-      setUserCoords(DEFAULT_COORDS);
     } finally {
       setIsLocating(false);
     }
@@ -995,7 +1001,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
           >
             <Navigation className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : isRealtimeTracking ? 'text-white' : 'text-blue-600'}`} />
             <span className="hidden sm:inline">
-              {isLocating ? 'Acquiring GPS...' : isRealtimeTracking ? 'GPS Active' : 'Locate Me'}
+              {isLocating ? 'Acquiring GPS...' : isRealtimeTracking ? (gpsAccuracyMeters ? `GPS ±${gpsAccuracyMeters}m` : 'GPS Active') : 'Locate Me'}
             </span>
           </button>
 
@@ -1244,8 +1250,8 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-2 space-y-1">
               {sidebarPumps.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500 space-y-2">
-                  <p className="font-semibold text-slate-700">No forecourts within {radiusFilter} of this hub.</p>
-                  <p className="text-[11px] text-slate-400">All forecourts in Chennai are shown as pins on the map.</p>
+                  <p className="font-semibold text-slate-700">No stations found within {radiusFilter} of this location.</p>
+                  <p className="text-[11px] text-slate-400">Try expanding the search radius or changing your GPS/manual location.</p>
                   <button
                     onClick={() => setRadiusFilter('all')}
                     className="px-3 py-1.5 bg-blue-600 text-white font-bold rounded-xl hover:bg-blue-700 cursor-pointer text-xs"
@@ -1304,12 +1310,18 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
                       </div>
 
                       <div className="mt-2 flex items-center justify-between text-[11px]">
-                        <span className="text-emerald-700 font-semibold flex items-center gap-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                          {pump.availableSlotsCount} slots open
-                        </span>
+                        {pump.isPartner === false || pump.bookingAvailable === false || pump.approvalStatus === 'EXTERNAL' ? (
+                          <span className="text-amber-700 font-semibold">
+                            External · Booking unavailable
+                          </span>
+                        ) : (
+                          <span className="text-emerald-700 font-semibold flex items-center gap-1">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                            {pump.availableSlotsCount} slots open
+                          </span>
+                        )}
                         <span className="text-blue-700 font-bold hover:underline">
-                          Select →
+                          Inspect →
                         </span>
                       </div>
                     </div>
@@ -1405,16 +1417,22 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
               </div>
             )}
 
-            {/* Action Buttons: Reserve Slot + Google Maps Directions */}
+            {/* Action Buttons: Reserve Slot (Partner only) + Google Maps Directions */}
             <div className="mt-3.5 flex items-center gap-2">
-              <Button
-                size="md"
-                className="flex-1 font-bold text-xs shadow-md"
-                onClick={() => onProceedToBooking ? onProceedToBooking(selectedPump) : onSelectPump(selectedPump.id)}
-                rightIcon={<ChevronRight className="w-4 h-4" />}
-              >
-                Reserve Express Bay
-              </Button>
+              {selectedPump.isPartner === false || selectedPump.bookingAvailable === false || selectedPump.approvalStatus === 'EXTERNAL' ? (
+                <div className="flex-1 px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold text-center">
+                  FuelSlot booking unavailable (External station)
+                </div>
+              ) : (
+                <Button
+                  size="md"
+                  className="flex-1 font-bold text-xs shadow-md"
+                  onClick={() => onProceedToBooking ? onProceedToBooking(selectedPump) : onSelectPump(selectedPump.id)}
+                  rightIcon={<ChevronRight className="w-4 h-4" />}
+                >
+                  Reserve Express Bay
+                </Button>
+              )}
 
               <button
                 onClick={handleStartTurnByTurn}

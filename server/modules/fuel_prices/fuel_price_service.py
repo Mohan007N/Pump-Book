@@ -166,14 +166,13 @@ class FuelPriceService:
         currency: str = "INR",
         source_reference: Optional[str] = None
     ) -> dict[str, Any]:
-        # Authorization check
-        user_role = user.get("role", "customer")
-        if user_role not in ("owner", "manager", "admin"):
-            raise ForbiddenError("Only station owners, managers, or platform administrators can update fuel prices")
-
-        # If owner, verify they own this pump
-        if user_role == "owner" and user.get("pumpId") and user["pumpId"] != pump_id:
-            raise ForbiddenError("You are not authorized to update fuel prices for this station")
+        # Authorization check (owner of this pump or platform_operator)
+        from server.middleware.authorization import assert_pump_access, get_normalized_role
+        user_role = get_normalized_role(user)
+        if user_role not in ("owner", "admin", "platform_operator"):
+            raise ForbiddenError("Only station owners or platform operators can update fuel prices")
+        if user_role == "owner":
+            assert_pump_access(user, pump_id, allow_operator=False)
 
         # Validate input
         clean_price = FuelPriceService.validate_price_input(price, currency, source, product_id, pump_id)
@@ -281,45 +280,54 @@ class FuelPriceService:
         radius_km: float = 10.0,
         city: Optional[str] = None
     ) -> list[dict[str, Any]]:
-        """Returns single optimized roundtrip response containing pumps and their verified fuel prices."""
-        all_pumps = pump_repository.find_all()
+        """Returns approved partner pumps with verified fuel prices, optionally filtered by real coordinates."""
+        approved_pumps = pump_repository.find_all("APPROVED")
 
         results = []
-        user_lat = lat if lat is not None else 13.0827  # Default to Chennai center
-        user_lng = lng if lng is not None else 80.2707
+        has_user_coords = lat is not None and lng is not None
 
-        for p in all_pumps:
-            if city and city.lower() not in p.get("city", "").lower():
+        for p in approved_pumps:
+            if city and city.lower() not in (p.get("city") or "").lower():
                 continue
 
-            pump_lat = p.get("latitude") or 13.0827
-            pump_lng = p.get("longitude") or 80.2707
-            dist = _haversine_distance(user_lat, user_lng, pump_lat, pump_lng)
+            pump_lat = p.get("latitude")
+            pump_lng = p.get("longitude")
+            if has_user_coords:
+                if pump_lat is None or pump_lng is None:
+                    continue
+                dist = _haversine_distance(float(lat), float(lng), float(pump_lat), float(pump_lng))
+                if dist > radius_km:
+                    continue
+            else:
+                dist = None
 
-            if dist <= radius_km:
-                # Fetch fuel prices
-                price_data = FuelPriceService.get_pump_prices(p["id"])
-                
-                results.append({
-                    "id": p["id"],
-                    "name": p["name"],
-                    "brand": p["brand"],
-                    "area": p["area"],
-                    "address": p["address"],
-                    "city": p.get("city", "Chennai"),
-                    "state": p.get("state", "Tamil Nadu"),
-                    "distanceKm": dist,
-                    "rating": p.get("rating", 5.0),
-                    "isOpen": bool(p.get("isOpen", True)),
-                    "availableSlotsCount": p.get("availableSlotsCount", 12),
-                    "approxServiceTime": p.get("approxServiceTime", "6-8 mins"),
-                    "imageUrl": p.get("imageUrl"),
-                    "fuelPrices": price_data.get("prices", []),
-                    "pricesAvailable": price_data.get("available", False)
-                })
+            price_data = FuelPriceService.get_pump_prices(p["id"])
+            results.append({
+                "id": p["id"],
+                "name": p["name"],
+                "brand": p["brand"],
+                "area": p.get("area", ""),
+                "address": p.get("address", ""),
+                "city": p.get("city", ""),
+                "state": p.get("state", ""),
+                "latitude": pump_lat,
+                "longitude": pump_lng,
+                "distanceKm": dist,
+                "rating": p.get("rating"),
+                "isOpen": bool(p.get("isOpen", True)),
+                "isPartner": True,
+                "bookingAvailable": True,
+                "availableSlotsCount": p.get("availableSlotsCount", 0),
+                "approxServiceTime": p.get("approxServiceTime", "6-8 mins"),
+                "imageUrl": p.get("imageUrl"),
+                "fuelPrices": price_data.get("prices", []),
+                "pricesAvailable": price_data.get("available", False)
+            })
 
-        # Sort by distance
-        results.sort(key=lambda x: x["distanceKm"])
+        if has_user_coords:
+            results.sort(key=lambda x: x["distanceKm"] if x["distanceKm"] is not None else 9999.0)
+        else:
+            results.sort(key=lambda x: x["name"])
         return results
 
 

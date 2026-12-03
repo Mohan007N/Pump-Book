@@ -4,6 +4,14 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel
 from server.modules.bookings.booking_service import booking_service
 from server.middleware.auth import get_current_user, require_roles
+from server.middleware.authorization import (
+    assert_booking_access,
+    assert_pump_access,
+    get_normalized_role,
+    get_owner_pump_ids,
+    is_platform_operator,
+)
+from server.utils.errors import ForbiddenError
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -42,31 +50,37 @@ async def list_bookings(
     pumpId: Optional[str] = None,
     user: dict[str, Any] = Depends(get_current_user)
 ) -> list[dict[str, Any]]:
-    from server.utils.errors import ForbiddenError
-    role = (user.get("role") or "").lower()
+    role = get_normalized_role(user)
 
-    if role == "owner":
-        owner_pump = user.get("pumpId")
-        if owner_pump:
-            if pumpId and pumpId != owner_pump:
-                raise ForbiddenError("Access denied: You cannot view bookings of another petrol station.")
-            return booking_service.list_bookings(pump_id=owner_pump)
-        return booking_service.list_bookings(pump_id=pumpId)
-
-    elif role in ("admin", "platform_operator"):
+    if is_platform_operator(user):
         return booking_service.list_bookings(customer_id=customerId, pump_id=pumpId)
 
-    elif role == "attendant":
-        attendant_pump = user.get("pumpId")
-        if attendant_pump:
-            if pumpId and pumpId != attendant_pump:
+    if role == "owner":
+        owned_pumps = get_owner_pump_ids(user)
+        if not owned_pumps:
+            return []
+        if pumpId:
+            if pumpId not in owned_pumps:
                 raise ForbiddenError("Access denied: You cannot view bookings of another petrol station.")
-            return booking_service.list_bookings(pump_id=attendant_pump)
-        return booking_service.list_bookings(pump_id=pumpId)
+            return booking_service.list_bookings(pump_id=pumpId)
+        results: list[dict[str, Any]] = []
+        for pid in owned_pumps:
+            results.extend(booking_service.list_bookings(pump_id=pid))
+        results.sort(key=lambda b: b.get("createdAt") or "", reverse=True)
+        return results
 
-    # Default: customer only sees their own bookings
-    target_cust = customerId or user.get("userId")
-    return booking_service.list_bookings(customer_id=target_cust)
+    if role == "attendant":
+        attendant_pump = user.get("pumpId")
+        if not attendant_pump:
+            raise ForbiddenError("Access denied: Attendant is not assigned to any petrol station.")
+        if pumpId and pumpId != attendant_pump:
+            raise ForbiddenError("Access denied: You cannot view bookings of another petrol station.")
+        return booking_service.list_bookings(pump_id=attendant_pump)
+
+    # Customer must NEVER read another customer's bookings via query parameter
+    if customerId and customerId != user.get("userId"):
+        raise ForbiddenError("Access denied: You can only view your own bookings.")
+    return booking_service.list_bookings(customer_id=user.get("userId"))
 
 
 @router.get("/queue/{pump_id}")
@@ -74,16 +88,7 @@ async def get_queue(
     pump_id: str,
     user: Any = Depends(require_roles("attendant", "owner", "admin", "platform_operator"))
 ) -> list[dict[str, Any]]:
-    from server.utils.errors import ForbiddenError
-    role = (user.get("role") or "").lower()
-
-    if role == "attendant":
-        if user.get("pumpId") and user.get("pumpId") != pump_id:
-            raise ForbiddenError("Access denied: You are only authorized to operate at your assigned station.")
-    elif role == "owner":
-        if user.get("pumpId") and user.get("pumpId") != pump_id:
-            raise ForbiddenError("Access denied: You cannot access queue data for another station.")
-
+    assert_pump_access(user, pump_id)
     return booking_service.get_queue_for_pump(pump_id)
 
 
@@ -101,9 +106,11 @@ async def get_my_bookings(
 @router.get("/{booking_id}")
 async def get_booking(
     booking_id: str,
-    _user: Any = Depends(get_current_user)
+    user: dict[str, Any] = Depends(get_current_user)
 ) -> dict[str, Any]:
-    return booking_service.get_booking_by_id(booking_id)
+    booking = booking_service.get_booking_by_id(booking_id)
+    assert_booking_access(user, booking, allow_station_staff=True)
+    return booking
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -123,17 +130,40 @@ async def create_booking(
 @router.post("/verify")
 async def verify_qr(
     req: VerifyQRRequest,
-    _user: Any = Depends(require_roles("attendant", "owner", "admin"))
+    user: dict[str, Any] = Depends(require_roles("attendant", "owner", "admin", "platform_operator"))
 ) -> dict[str, Any]:
-    return booking_service.verify_qr(req.qrText, req.currentStationId)
+    role = get_normalized_role(user)
+    station_id = req.currentStationId
+    if role == "attendant":
+        assigned_pump = user.get("pumpId")
+        if not assigned_pump:
+            raise ForbiddenError("Attendant is not assigned to any petrol station.")
+        if station_id and station_id != assigned_pump:
+            raise ForbiddenError("Access denied: You cannot verify passes for another petrol station.")
+        station_id = assigned_pump
+    elif role == "owner":
+        owned = get_owner_pump_ids(user)
+        if not owned:
+            raise ForbiddenError("No petrol station found for this owner account.")
+        if station_id:
+            if station_id not in owned:
+                raise ForbiddenError("Access denied: You do not own this petrol station.")
+        elif len(owned) == 1:
+            station_id = owned[0]
+        else:
+            raise ForbiddenError("Station identifier is required when managing multiple stations.")
+
+    return booking_service.verify_qr(req.qrText, station_id, verifier_user=user)
 
 
 @router.patch("/{booking_id}/status")
 async def update_status(
     booking_id: str,
     req: UpdateStatusRequest,
-    _user: Any = Depends(require_roles("attendant", "owner", "admin"))
+    user: dict[str, Any] = Depends(require_roles("attendant", "owner", "admin", "platform_operator"))
 ) -> dict[str, Any]:
+    existing = booking_service.get_booking_by_id(booking_id)
+    assert_booking_access(user, existing, allow_station_staff=True)
     return booking_service.update_status(booking_id, req.status)
 
 
@@ -141,14 +171,19 @@ async def update_status(
 async def complete_fueling(
     booking_id: str,
     req: CompleteFuelingRequest,
-    _user: Any = Depends(require_roles("attendant", "owner", "admin"))
+    user: dict[str, Any] = Depends(require_roles("attendant", "owner", "admin", "platform_operator"))
 ) -> dict[str, Any]:
-    return booking_service.complete_fueling(booking_id, req.actualAmount, req.attendantName)
+    existing = booking_service.get_booking_by_id(booking_id)
+    assert_booking_access(user, existing, allow_station_staff=True)
+    attendant_name = user.get("name") or req.attendantName or "Forecourt Attendant"
+    return booking_service.complete_fueling(booking_id, req.actualAmount, attendant_name)
 
 
 @router.post("/{booking_id}/cancel")
 async def cancel_booking(
     booking_id: str,
-    _user: Any = Depends(get_current_user)
+    user: dict[str, Any] = Depends(get_current_user)
 ) -> dict[str, Any]:
+    existing = booking_service.get_booking_by_id(booking_id)
+    assert_booking_access(user, existing, allow_station_staff=True)
     return booking_service.cancel_booking(booking_id)

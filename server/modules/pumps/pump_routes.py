@@ -14,8 +14,13 @@ class RegisterPumpRequest(BaseModel):
     area: str
     address: str
     city: str
-    distanceKm: Optional[float] = 3.5
-    openHours: Optional[str] = "24 Hours Open"
+    state: Optional[str] = None
+    country: Optional[str] = "India"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    distanceKm: Optional[float] = None
+    openHours: Optional[str] = "06:00 AM - 11:00 PM"
+    slotCapacity: Optional[int] = 4
     availableSlotsCount: Optional[int] = 16
     approxServiceTime: Optional[str] = "6-8 mins"
     fuels: Optional[list[str]] = ["petrol", "diesel"]
@@ -23,18 +28,33 @@ class RegisterPumpRequest(BaseModel):
     amenities: Optional[list[str]] = []
     imageUrl: Optional[str] = ""
     phone: Optional[str] = ""
+    businessName: Optional[str] = None
+    gstin: Optional[str] = None
+    licenseNumber: Optional[str] = None
+    documents: Optional[list[str]] = None
 
 
 class UpdateStatusRequest(BaseModel):
     status: str
+    reason: Optional[str] = None
 
 
 @router.get("")
 async def list_pumps(
     status: Optional[str] = None,
-    _user: Any = Depends(get_optional_user)
+    user: Any = Depends(get_optional_user)
 ) -> list[dict[str, Any]]:
-    return pump_service.list_pumps(status)
+    return pump_service.list_pumps(status, user=user)
+
+
+@router.get("/mine")
+async def list_my_pumps(
+    user: Any = Depends(require_roles("owner", "admin", "platform_operator"))
+) -> list[dict[str, Any]]:
+    uid = user.get("userId") or user.get("id")
+    if not uid:
+        return []
+    return pump_service.list_owner_pumps(uid)
 
 
 @router.get("/search")
@@ -59,11 +79,12 @@ async def search_pumps(
 
 @router.get("/nearby")
 async def get_nearby_pumps(
-    lat: float = Query(..., description="Latitude"),
-    lng: float = Query(..., description="Longitude"),
-    radiusKm: float = Query(5.0, description="Radius in kilometers"),
+    lat: float = Query(..., ge=-90, le=90, description="Latitude"),
+    lng: float = Query(..., ge=-180, le=180, description="Longitude"),
+    radiusKm: float = Query(5.0, ge=0.5, le=25.0, description="Radius in kilometers"),
     fuelType: Optional[str] = Query(None, description="petrol, diesel, cng, ev"),
     isOpen: Optional[str] = Query(None, description="true/false"),
+    includeExternal: bool = Query(True, description="Include external stations (discovery only)"),
     limit: Optional[int] = Query(None, description="Max results to return"),
     _user: Any = Depends(get_optional_user)
 ) -> list[dict[str, Any]]:
@@ -77,16 +98,17 @@ async def get_nearby_pumps(
         radius_km=radiusKm,
         fuel_type=fuelType,
         is_open=is_open_bool,
-        limit=limit
+        limit=limit,
+        include_external=includeExternal,
     )
 
 
 @router.get("/{pump_id}")
 async def get_pump(
     pump_id: str,
-    _user: Any = Depends(get_optional_user)
+    user: Any = Depends(get_optional_user)
 ) -> dict[str, Any]:
-    return pump_service.get_pump_by_id(pump_id)
+    return pump_service.get_pump_by_id(pump_id, user=user)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -108,6 +130,11 @@ async def register_pump(
 async def update_status(
     pump_id: str,
     req: UpdateStatusRequest,
-    _user: Any = Depends(require_roles("platform_operator", "admin"))
+    user: Any = Depends(require_roles("platform_operator", "admin"))
 ) -> dict[str, Any]:
-    return pump_service.update_status(pump_id, req.status)
+    return pump_service.update_status(
+        pump_id,
+        req.status,
+        reason=req.reason,
+        reviewer_id=user.get("userId"),
+    )

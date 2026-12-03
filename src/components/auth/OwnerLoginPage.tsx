@@ -33,6 +33,7 @@ export const OwnerLoginPage: React.FC<OwnerLoginPageProps> = ({
   const [resendTimer, setResendTimer] = React.useState(30);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [devOtpHint, setDevOtpHint] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let interval: any = null;
@@ -53,8 +54,12 @@ export const OwnerLoginPage: React.FC<OwnerLoginPageProps> = ({
     }
     setLoading(true);
     setError(null);
+    setDevOtpHint(null);
     try {
-      await api.sendOtp(clean);
+      const res = await api.sendOtp(clean);
+      if (res.smsConfigured === false && res.demoOtp) {
+        setDevOtpHint(res.demoOtp);
+      }
       setOtpStep('code');
       setResendTimer(30);
     } catch (err: any) {
@@ -171,7 +176,7 @@ export const OwnerLoginPage: React.FC<OwnerLoginPageProps> = ({
                 </div>
                 <div>
                   <div className="text-sm font-bold text-white">Live OMC Rate Broadcasting</div>
-                  <div className="text-xs text-slate-400 mt-0.5">Real-time sync to all surrounding motorists across Chennai & beyond</div>
+                  <div className="text-xs text-slate-400 mt-0.5">Update and publish verified station fuel rates for your forecourt customers</div>
                 </div>
               </div>
             </div>
@@ -225,7 +230,7 @@ export const OwnerLoginPage: React.FC<OwnerLoginPageProps> = ({
                       />
                     </div>
                     <p className="text-[12px] text-slate-400 mt-2">
-                      Sign in to your station manager dashboard or register a new fuel outlet.
+                      Sign in as a registered owner or submit a petrol pump ownership application for approval.
                     </p>
                   </div>
 
@@ -278,6 +283,20 @@ export const OwnerLoginPage: React.FC<OwnerLoginPageProps> = ({
                     <label className="text-xs font-bold text-slate-200 block mb-2 text-center">
                       Enter 6-Digit Verification Code
                     </label>
+                    {devOtpHint && (
+                      <div className="mb-3 p-2.5 bg-amber-950/60 border border-amber-500/40 rounded-xl flex items-center justify-between text-xs">
+                        <span className="text-amber-200 font-medium">
+                          Local Dev OTP (SMS not configured): <span className="font-mono font-extrabold text-white">{devOtpHint}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEnteredOtp(devOtpHint)}
+                          className="px-2 py-0.5 bg-amber-500 text-slate-950 rounded text-[10px] font-bold cursor-pointer"
+                        >
+                          Fill
+                        </button>
+                      </div>
+                    )}
                     <input
                       type="tel"
                       inputMode="numeric"

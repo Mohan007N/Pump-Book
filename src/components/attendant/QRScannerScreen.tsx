@@ -1,7 +1,6 @@
 import React from 'react';
 import { ArrowLeft, Flashlight, CheckCircle2, XCircle, Loader2, Keyboard, ShieldCheck } from 'lucide-react';
 import { Booking } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
 
@@ -17,8 +16,8 @@ type ScanStatus = 'scanning' | 'verifying' | 'valid' | 'wrong_pump' | 'already_u
 export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
   onBack,
   onBookingVerified,
-  currentStationId = 'pump-hp-annanagar',
-  currentStationName = 'HP Fuel Station — Anna Nagar',
+  currentStationId = '',
+  currentStationName = 'Assigned Station',
 }) => {
   const [torchOn, setTorchOn] = React.useState(false);
   const [scanStatus, setScanStatus] = React.useState<ScanStatus>('scanning');
@@ -128,42 +127,17 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
       } else if (reason === 'ALREADY_USED' || reason === 'ALREADY_SERVED') {
         setScanStatus('already_used');
         setStatusMessage(res?.message || 'Security Alert: This 1-time pass has already been fulfilled.');
-      } else if (reason === 'EXPIRED_DAY' || reason === 'FUTURE_DATE' || reason === 'INACTIVE') {
+      } else if (reason === 'EXPIRED_DAY' || reason === 'EXPIRED_WINDOW' || reason === 'FUTURE_DATE' || reason === 'INACTIVE' || reason === 'PAYMENT_PENDING') {
         setScanStatus('expired');
-        setStatusMessage(res?.message || 'This booking pass is not valid for today.');
+        setStatusMessage(res?.message || 'This booking pass is not valid for redemption.');
       } else {
         setScanStatus('not_found');
         setStatusMessage(res?.message || 'No active booking found matching this code.');
       }
     } catch (err: unknown) {
-      console.warn('[QRScanner] Backend verification note, using local cache fallback:', err);
-      // Fallback: check local storage cache
-      const bookings = storageService.getBookings();
-      const match = bookings.find(b =>
-        b.id.toLowerCase() === clean.toLowerCase() ||
-        (b.qrPayload && b.qrPayload.includes(clean))
-      );
-
-      if (match) {
-        if (currentStationId && match.pumpId !== currentStationId) {
-          setScannedBooking(match);
-          setScanStatus('wrong_pump');
-          setStatusMessage(`Pass is reserved for ${match.pumpName}, not this station.`);
-        } else if (match.bookingStatus === 'COMPLETED') {
-          setScanStatus('already_used');
-          setStatusMessage('This booking pass has already been dispensed.');
-        } else if (match.bookingStatus === 'CANCELLED' || match.bookingStatus === 'EXPIRED') {
-          setScanStatus('expired');
-          setStatusMessage(`This booking is marked as ${match.bookingStatus}.`);
-        } else {
-          setScannedBooking(match);
-          setScanStatus('valid');
-          setStatusMessage('Pass verified successfully from local cache.');
-        }
-      } else {
-        setScanStatus('not_found');
-        setStatusMessage('No booking pass found with this reference.');
-      }
+      const msg = err instanceof Error ? err.message : 'Unable to verify QR token with server.';
+      setScanStatus('not_found');
+      setStatusMessage(msg);
     }
   };
 
@@ -171,43 +145,14 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
     if (!scannedBooking) return;
     setIsStartingFueling(true);
     try {
-      // Transition booking to ARRIVING on backend
-      await api.updateBookingStatus(scannedBooking.id, 'ARRIVING');
-    } catch {}
-    try {
-      storageService.updateBookingStatus(scannedBooking.id, 'ARRIVING');
-    } catch {}
-    setIsStartingFueling(false);
-    onBookingVerified(scannedBooking);
-  };
-
-  // Simulators for testing
-  const simulateScan = async (type: 'valid' | 'wrong_pump' | 'already_used') => {
-    setScanStatus('verifying');
-
-    if (type === 'wrong_pump') {
-      await handleVerifyCode(`FUELSLOT-PASS:FS-2026-DEMO:pump-bp-adyar:2026-10-31:10:00 - 10:15:TN 07 BZ 1234`);
-      return;
-    }
-
-    if (type === 'already_used') {
-      const completedList = storageService.getBookings().filter(b => b.bookingStatus === 'COMPLETED');
-      if (completedList.length > 0) {
-        await handleVerifyCode(completedList[0].id);
-      } else {
-        setScanStatus('already_used');
-        setStatusMessage('This booking pass has already been dispensed.');
-      }
-      return;
-    }
-
-    // Valid: find confirmed/arriving booking
-    const active = storageService.getBookings().find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING');
-    if (active) {
-      await handleVerifyCode(active.id);
-    } else {
-      // Fallback to sample booking ID
-      await handleVerifyCode('FS-20260913-4821');
+      const updated = await api.updateBookingStatus(scannedBooking.id, 'FUELING');
+      onBookingVerified(updated || scannedBooking);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to start fueling on server.';
+      setStatusMessage(msg);
+      setScanStatus('expired');
+    } finally {
+      setIsStartingFueling(false);
     }
   };
 
@@ -400,31 +345,11 @@ export const QRScannerScreen: React.FC<QRScannerScreenProps> = ({
         )}
       </div>
 
-      {/* Quick Testing & Simulator Bar */}
-      <div className="p-4 bg-slate-900/95 border-t border-slate-800 space-y-2 z-20 text-center backdrop-blur-md">
-        <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-          Quick Verification Simulation
+      {/* Attendant Terminal Status Bar */}
+      <div className="p-4 bg-slate-900/95 border-t border-slate-800 z-20 text-center backdrop-blur-md">
+        <span className="text-[11px] text-slate-400 font-medium">
+          Scan the customer&apos;s cryptographic QR pass or use manual token input above.
         </span>
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <button
-            onClick={() => simulateScan('valid')}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold cursor-pointer border border-slate-700 transition-all text-[11px]"
-          >
-            ✓ Test Valid
-          </button>
-          <button
-            onClick={() => simulateScan('wrong_pump')}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer border border-slate-700 transition-all text-[11px]"
-          >
-            Wrong Station
-          </button>
-          <button
-            onClick={() => simulateScan('already_used')}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer border border-slate-700 transition-all text-[11px]"
-          >
-            Already Used
-          </button>
-        </div>
       </div>
     </div>
   );

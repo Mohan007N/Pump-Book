@@ -1,7 +1,6 @@
 import React from 'react';
-import { Ticket, Clock, ChevronRight, RefreshCw, CheckCircle2, Ban, X } from 'lucide-react';
+import { Ticket, Clock, ChevronRight, RefreshCw, CheckCircle2, Ban, X, AlertTriangle, FileText } from 'lucide-react';
 import { Booking } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
@@ -19,24 +18,21 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [fetchError, setFetchError] = React.useState<string | null>(null);
   const [cancellingId, setCancellingId] = React.useState<string | null>(null);
   const [cancelToast, setCancelToast] = React.useState<string | null>(null);
 
-  // Fetch real database bookings from backend
+  // Fetch real database bookings from backend (no mock/seed fallback)
   const fetchRealBookings = React.useCallback(async (showRefreshing = false) => {
     if (showRefreshing) setIsRefreshing(true);
     try {
-      // Call secure /api/v1/bookings/me endpoint
       const res = await api.getMyBookings();
       const realData = Array.isArray(res) ? res : (res?.bookings || []);
       setBookings(realData);
-      // Also update local storage cache for offline resilience
-      try {
-        localStorage.setItem('fuelslot_bookings', JSON.stringify(realData));
-      } catch {}
+      setFetchError(null);
     } catch (err) {
-      console.warn('Backend fetch failed, falling back to local storage cache:', err);
-      setBookings(storageService.getBookings());
+      const msg = err instanceof Error ? err.message : 'Unable to load bookings from server.';
+      setFetchError(msg);
     } finally {
       setIsLoading(false);
       if (showRefreshing) {
@@ -48,43 +44,40 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
   React.useEffect(() => {
     fetchRealBookings();
 
-    // Listen to local storage service changes
-    const unsubStorage = storageService.subscribe(() => {
-      fetchRealBookings();
-    });
-
-    // Real-Time Multi-User Auto Polling (every 4 seconds) to ensure real-time synchronization
+    // Real-Time Auto Polling (every 5 seconds)
     const pollTimer = setInterval(() => {
       fetchRealBookings();
-    }, 4000);
+    }, 5000);
 
     return () => {
-      unsubStorage();
       clearInterval(pollTimer);
     };
   }, [fetchRealBookings]);
 
   // Handle Real-Time Booking Cancellation directly in Database
-  const handleCancelBooking = async (e: React.MouseEvent, bookingId: string) => {
+  const handleCancelBooking = async (e: React.MouseEvent, booking: Booking) => {
     e.stopPropagation();
-    if (!window.confirm(`Are you sure you want to cancel booking ${bookingId}? 100% refund will be processed to your account.`)) {
+    const isPaid = booking.paymentStatus === 'PAID';
+    const confirmMsg = isPaid
+      ? `Cancel booking ${booking.id}? A refund of ₹${booking.totalPaid} will be processed to your original payment method.`
+      : `Cancel unpaid reservation hold ${booking.id}?`;
+    if (!window.confirm(confirmMsg)) {
       return;
     }
 
-    setCancellingId(bookingId);
+    setCancellingId(booking.id);
     try {
-      // 1. Cancel in authoritative backend database
-      await api.cancelBooking(bookingId);
-      // 2. Also update local storage
-      storageService.cancelBooking(bookingId);
-      // 3. Show confirmation toast
-      setCancelToast(`Booking ${bookingId} successfully cancelled. Full refund issued.`);
+      await api.cancelBooking(booking.id);
+      setCancelToast(
+        isPaid
+          ? `Booking ${booking.id} cancelled. Refund initiated to original payment method.`
+          : `Reservation hold ${booking.id} cancelled.`
+      );
       setTimeout(() => setCancelToast(null), 4000);
-      // 4. Refresh real database bookings
       await fetchRealBookings();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to cancel booking.';
-      alert(msg);
+      setFetchError(msg);
     } finally {
       setCancellingId(null);
     }
@@ -179,6 +172,18 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
         </div>
       </div>
 
+      {fetchError && (
+        <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+            <span className="font-medium">{fetchError}</span>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => fetchRealBookings(true)}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3 shadow-xs">
           <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
@@ -252,8 +257,12 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                         <span className="text-emerald-700 font-semibold text-[11px] block">
                           ₹{booking.refundAmount} refunded
                         </span>
+                      ) : booking.invoiceNumber ? (
+                        <span className="text-slate-500 text-[10px] inline-flex items-center gap-1">
+                          <FileText className="w-3 h-3" /> {booking.invoiceNumber}
+                        </span>
                       ) : (
-                        <span className="text-slate-400 text-[10px]">Prepaid Online</span>
+                        <span className="text-slate-400 text-[10px]">{booking.paymentStatus}</span>
                       )}
                     </td>
                     <td className="py-4 px-5">
@@ -261,12 +270,12 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                     </td>
                     <td className="py-4 px-5 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {(booking.bookingStatus === 'CONFIRMED' || booking.bookingStatus === 'ARRIVING') && (
+                        {(['CONFIRMED', 'ARRIVING', 'ARRIVED', 'AWAITING_PAYMENT', 'HOLDING', 'INITIATED'].includes(booking.bookingStatus)) && (
                           <button
-                            onClick={(e) => handleCancelBooking(e, booking.id)}
+                            onClick={(e) => handleCancelBooking(e, booking)}
                             disabled={cancellingId === booking.id}
                             className="px-2.5 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1"
-                            title="Cancel reservation with 100% refund"
+                            title="Cancel reservation"
                           >
                             <Ban className="w-3 h-3" />
                             <span>{cancellingId === booking.id ? 'Cancelling...' : 'Cancel'}</span>
@@ -326,9 +335,9 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
 
                 {/* Footer with Cancellation & View Pass */}
                 <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                  {(booking.bookingStatus === 'CONFIRMED' || booking.bookingStatus === 'ARRIVING') ? (
+                  {(['CONFIRMED', 'ARRIVING', 'ARRIVED', 'AWAITING_PAYMENT', 'HOLDING', 'INITIATED'].includes(booking.bookingStatus)) ? (
                     <button
-                      onClick={(e) => handleCancelBooking(e, booking.id)}
+                      onClick={(e) => handleCancelBooking(e, booking)}
                       disabled={cancellingId === booking.id}
                       className="text-red-600 hover:text-red-800 font-bold flex items-center gap-1 cursor-pointer py-1 text-xs"
                     >

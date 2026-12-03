@@ -28,6 +28,7 @@ export const AttendantLoginPage: React.FC<AttendantLoginPageProps> = ({
   const [resendTimer, setResendTimer] = React.useState(30);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [devOtpHint, setDevOtpHint] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let interval: any = null;
@@ -48,8 +49,12 @@ export const AttendantLoginPage: React.FC<AttendantLoginPageProps> = ({
     }
     setLoading(true);
     setError(null);
+    setDevOtpHint(null);
     try {
-      await api.sendOtp(clean);
+      const res = await api.sendOtp(clean);
+      if (res.smsConfigured === false && res.demoOtp) {
+        setDevOtpHint(res.demoOtp);
+      }
       setOtpStep('code');
       setResendTimer(30);
     } catch (err: any) {
@@ -264,6 +269,20 @@ export const AttendantLoginPage: React.FC<AttendantLoginPageProps> = ({
                     <label className="text-xs font-bold text-slate-200 block mb-2 text-center">
                       Enter 6-Digit Verification Code
                     </label>
+                    {devOtpHint && (
+                      <div className="mb-3 p-2.5 bg-emerald-950/70 border border-emerald-500/40 rounded-xl flex items-center justify-between text-xs">
+                        <span className="text-emerald-200 font-medium">
+                          Local Dev OTP (SMS not configured): <span className="font-mono font-extrabold text-white">{devOtpHint}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEnteredOtp(devOtpHint)}
+                          className="px-2 py-0.5 bg-emerald-500 text-slate-950 rounded text-[10px] font-bold cursor-pointer"
+                        >
+                          Fill
+                        </button>
+                      </div>
+                    )}
                     <input
                       type="tel"
                       inputMode="numeric"

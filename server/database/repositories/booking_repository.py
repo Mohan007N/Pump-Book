@@ -1,5 +1,5 @@
 # server/database/repositories/booking_repository.py
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 from typing import Any, Optional
 from server.database.connection import get_db
@@ -20,22 +20,24 @@ class BookingRepository:
 
     @staticmethod
     def find_by_id(booking_id: str) -> Optional[dict[str, Any]]:
-        cursor = get_db().execute("SELECT * FROM bookings WHERE id = ? COLLATE NOCASE", (booking_id,))
+        cursor = get_db().execute("SELECT * FROM bookings WHERE UPPER(id) = UPPER(?)", (booking_id,))
+        row = cursor.fetchone()
+        return deserialize_booking(row) if row else None
+
+    @staticmethod
+    def find_by_qr_token_hash(token_hash: str) -> Optional[dict[str, Any]]:
+        cursor = get_db().execute("SELECT * FROM bookings WHERE qrTokenHash = ?", (token_hash,))
         row = cursor.fetchone()
         return deserialize_booking(row) if row else None
 
     @staticmethod
     def find_by_customer_id(customer_id: str) -> list[dict[str, Any]]:
-        if customer_id in ("user-customer-demo", "cust-current", "cust-101"):
-            cursor = get_db().execute(
-                "SELECT * FROM bookings WHERE customerId IN (?, 'user-customer-demo', 'cust-current', 'cust-101') ORDER BY createdAt DESC",
-                (customer_id,)
-            )
-        else:
-            cursor = get_db().execute(
-                "SELECT * FROM bookings WHERE customerId = ? ORDER BY createdAt DESC",
-                (customer_id,)
-            )
+        if not customer_id:
+            return []
+        cursor = get_db().execute(
+            "SELECT * FROM bookings WHERE customerId = ? ORDER BY createdAt DESC",
+            (customer_id,)
+        )
         return [deserialize_booking(row) for row in cursor.fetchall()]
 
     @staticmethod
@@ -56,7 +58,6 @@ class BookingRepository:
 
     @staticmethod
     def create(booking: dict[str, Any]) -> dict[str, Any]:
-        import sqlite3
         from server.utils.helpers import generate_booking_id
         db = get_db()
         timeline = booking.get("timeline", [])
@@ -69,9 +70,9 @@ class BookingRepository:
                       id, pumpId, pumpName, pumpBrand, pumpAddress, customerId, customerName,
                       customerPhone, vehicleNumber, date, timeSlot, fuelType, fuelRate,
                       estimatedAmount, estimatedLitres, convenienceFee, totalPaid, paymentMethod,
-                      paymentStatus, bookingStatus, qrPayload, createdAt, actualAmount, actualLitres,
-                      refundAmount, completedAt, attendantName, timeline
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      paymentStatus, bookingStatus, qrPayload, qrTokenHash, expiresAt, createdAt,
+                      actualAmount, actualLitres, refundAmount, completedAt, attendantName, timeline
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     booking["id"], booking["pumpId"], booking["pumpName"], booking["pumpBrand"],
                     booking["pumpAddress"], booking.get("customerId"), booking["customerName"],
@@ -79,16 +80,19 @@ class BookingRepository:
                     booking["timeSlot"], booking["fuelType"], booking["fuelRate"],
                     booking["estimatedAmount"], booking["estimatedLitres"], booking["convenienceFee"],
                     booking["totalPaid"], booking.get("paymentMethod", "UPI"),
-                    booking.get("paymentStatus", "PAID"), booking.get("bookingStatus", "CONFIRMED"),
-                    booking["qrPayload"], booking["createdAt"],
+                    booking.get("paymentStatus", "PENDING"), booking.get("bookingStatus", "AWAITING_PAYMENT"),
+                    booking.get("qrPayload", ""), booking.get("qrTokenHash"),
+                    booking.get("expiresAt"), booking["createdAt"],
                     booking.get("actualAmount"), booking.get("actualLitres"),
                     booking.get("refundAmount"), booking.get("completedAt"),
                     booking.get("attendantName"), timeline_json
                 ))
                 db.commit()
                 return booking
-            except sqlite3.IntegrityError as err:
-                if "bookings.id" in str(err) and attempt < 4:
+            except Exception as err:
+                err_lower = str(err).lower()
+                is_pk_collision = ("bookings.id" in err_lower or "duplicate key" in err_lower or "unique constraint" in err_lower)
+                if is_pk_collision and attempt < 4:
                     new_id = generate_booking_id()
                     booking["id"] = new_id
                     continue
@@ -130,13 +134,18 @@ class BookingRepository:
         values: list[Any] = [status, json.dumps(updated_timeline)]
 
         if additional:
-            for key in ("actualAmount", "actualLitres", "refundAmount", "completedAt", "attendantName", "paymentStatus", "paymentMethod", "razorpayOrderId"):
+            for key in (
+                "actualAmount", "actualLitres", "refundAmount", "completedAt",
+                "attendantName", "paymentStatus", "paymentMethod", "razorpayOrderId",
+                "qrPayload", "qrTokenHash", "qrRedeemedAt", "qrRedeemedBy",
+                "expiresAt", "invoiceNumber",
+            ):
                 if key in additional and additional[key] is not None:
                     fields_to_update.append(f"{key} = ?")
                     values.append(additional[key])
 
         values.append(booking_id)
-        sql = f"UPDATE bookings SET {', '.join(fields_to_update)} WHERE id = ? COLLATE NOCASE"
+        sql = f"UPDATE bookings SET {', '.join(fields_to_update)} WHERE UPPER(id) = UPPER(?)"
         db = get_db()
         db.execute(sql, tuple(values))
         db.commit()
@@ -146,6 +155,33 @@ class BookingRepository:
     def find_expired_confirmed() -> list[dict[str, Any]]:
         cursor = get_db().execute("SELECT * FROM bookings WHERE bookingStatus = 'CONFIRMED'")
         return [deserialize_booking(row) for row in cursor.fetchall()]
+
+    @staticmethod
+    def find_expired_unpaid_holds(now_iso: str) -> list[dict[str, Any]]:
+        cursor = get_db().execute(
+            """
+            SELECT * FROM bookings
+            WHERE bookingStatus IN ('INITIATED', 'AWAITING_PAYMENT', 'HOLDING')
+              AND expiresAt IS NOT NULL
+              AND expiresAt <= ?
+            """,
+            (now_iso,),
+        )
+        return [deserialize_booking(row) for row in cursor.fetchall()]
+
+    @staticmethod
+    def find_duplicate_active(customer_id: str, pump_id: str, date_str: str, time_slot: str) -> Optional[dict[str, Any]]:
+        cursor = get_db().execute(
+            """
+            SELECT * FROM bookings
+            WHERE customerId = ? AND pumpId = ? AND date = ? AND timeSlot = ?
+              AND bookingStatus IN ('INITIATED', 'HOLDING', 'AWAITING_PAYMENT', 'CONFIRMED', 'ARRIVING', 'ARRIVED', 'QR_VALIDATED', 'FUELING')
+            LIMIT 1
+            """,
+            (customer_id, pump_id, date_str, time_slot),
+        )
+        row = cursor.fetchone()
+        return deserialize_booking(row) if row else None
 
     @staticmethod
     def count_by_status() -> dict[str, int]:

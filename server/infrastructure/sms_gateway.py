@@ -2,7 +2,7 @@
 import json
 import urllib.parse
 import urllib.request
-from typing import Any, Optional
+from typing import Any
 from server.config import config
 from server.utils.logger import create_logger
 
@@ -11,65 +11,109 @@ log = create_logger("SMSGateway")
 
 class SMSGateway:
     """
-    Unified SMS delivery provider supporting Fast2SMS, MSG91, Twilio,
-    with automatic provider selection, resilient fallback, and zero-crash dev mode.
+    Unified SMS delivery provider supporting Fast2SMS, MSG91, and Twilio.
+    Never exposes OTP secrets in logs and never fabricates delivery success
+    when external credentials are missing.
     """
+
+    @classmethod
+    def get_configuration_status(cls) -> dict[str, Any]:
+        provider = config.SMS_PROVIDER
+        if provider == "fast2sms":
+            configured = bool(config.FAST2SMS_API_KEY)
+            active_provider = "fast2sms" if configured else "none"
+        elif provider == "msg91":
+            configured = bool(config.MSG91_AUTH_KEY)
+            active_provider = "msg91" if configured else "none"
+        elif provider == "twilio":
+            configured = bool(config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN and config.TWILIO_PHONE_NUMBER)
+            active_provider = "twilio" if configured else "none"
+        else:
+            if config.FAST2SMS_API_KEY:
+                configured, active_provider = True, "fast2sms"
+            elif config.MSG91_AUTH_KEY:
+                configured, active_provider = True, "msg91"
+            elif config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN and config.TWILIO_PHONE_NUMBER:
+                configured, active_provider = True, "twilio"
+            else:
+                configured, active_provider = False, "none"
+
+        return {
+            "configured": configured,
+            "provider": active_provider,
+            "status": "CONFIGURED" if configured else "NOT_CONFIGURED",
+        }
 
     @classmethod
     def send_otp(cls, phone_10digit: str, otp_code: str) -> dict[str, Any]:
         """
         Deliver 6-digit OTP to Indian 10-digit mobile number using configured provider.
+        Returns explicit NOT_CONFIGURED status when credentials are missing.
         """
         provider = config.SMS_PROVIDER
+        masked_phone = f"+91 {phone_10digit[:3]}****{phone_10digit[-3:]}"
 
         # 1. Fast2SMS Provider
         if (provider in ("fast2sms", "auto")) and config.FAST2SMS_API_KEY:
             try:
                 res = cls._send_fast2sms(phone_10digit, otp_code)
                 if res.get("return") is True or res.get("status_code") in (200, 201):
-                    log.info(f"OTP successfully delivered via Fast2SMS to +91 {phone_10digit[:5]}*****")
-                    return {"delivered": True, "provider": "fast2sms", "details": res}
+                    log.info(f"OTP delivered via Fast2SMS to {masked_phone}")
+                    return {"delivered": True, "configured": True, "status": "DELIVERED", "provider": "fast2sms"}
+                log.error(f"Fast2SMS rejected OTP for {masked_phone}")
+                return {"delivered": False, "configured": True, "status": "FAILED", "provider": "fast2sms", "error": "Gateway rejected request"}
             except Exception as e:
-                log.error(f"Fast2SMS delivery failure: {e}")
+                log.error(f"Fast2SMS delivery failure for {masked_phone}: {type(e).__name__}")
+                if provider == "fast2sms":
+                    return {"delivered": False, "configured": True, "status": "FAILED", "provider": "fast2sms", "error": str(e)}
 
         # 2. MSG91 Provider
         if (provider in ("msg91", "auto")) and config.MSG91_AUTH_KEY:
             try:
                 res = cls._send_msg91(phone_10digit, otp_code)
-                log.info(f"OTP successfully delivered via MSG91 to +91 {phone_10digit[:5]}*****")
-                return {"delivered": True, "provider": "msg91", "details": res}
+                if str(res.get("type", "")).lower() == "error":
+                    log.error(f"MSG91 rejected OTP for {masked_phone}")
+                    return {"delivered": False, "configured": True, "status": "FAILED", "provider": "msg91", "error": res.get("message", "MSG91 error")}
+                log.info(f"OTP delivered via MSG91 to {masked_phone}")
+                return {"delivered": True, "configured": True, "status": "DELIVERED", "provider": "msg91"}
             except Exception as e:
-                log.error(f"MSG91 delivery failure: {e}")
+                log.error(f"MSG91 delivery failure for {masked_phone}: {type(e).__name__}")
+                if provider == "msg91":
+                    return {"delivered": False, "configured": True, "status": "FAILED", "provider": "msg91", "error": str(e)}
 
         # 3. Twilio Provider
-        if (provider in ("twilio", "auto")) and config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN:
+        if (provider in ("twilio", "auto")) and config.TWILIO_ACCOUNT_SID and config.TWILIO_AUTH_TOKEN and config.TWILIO_PHONE_NUMBER:
             try:
-                res = cls._send_twilio(phone_10digit, otp_code)
-                log.info(f"OTP successfully delivered via Twilio to +91 {phone_10digit[:5]}*****")
-                return {"delivered": True, "provider": "twilio", "details": res}
+                cls._send_twilio(phone_10digit, otp_code)
+                log.info(f"OTP delivered via Twilio to {masked_phone}")
+                return {"delivered": True, "configured": True, "status": "DELIVERED", "provider": "twilio"}
             except Exception as e:
-                log.error(f"Twilio delivery failure: {e}")
+                log.error(f"Twilio delivery failure for {masked_phone}: {type(e).__name__}")
+                if provider == "twilio":
+                    return {"delivered": False, "configured": True, "status": "FAILED", "provider": "twilio", "error": str(e)}
 
-        # Fallback / Local Development (no external keys configured)
-        if config.is_development or not config.is_sms_configured:
-            log.warn(
-                f"[DEMO/DEV OTP] No external SMS provider key configured. "
-                f"Generated real-time OTP for +91 {phone_10digit}: [{otp_code}] (Valid for 5 mins)"
-            )
+        # No provider configured or all configured providers failed
+        cfg_status = cls.get_configuration_status()
+        if not cfg_status["configured"]:
+            log.warn(f"SMS gateway NOT CONFIGURED; cannot send live SMS OTP to {masked_phone}")
             return {
                 "delivered": False,
-                "provider": "console_mock",
-                "message": "Provider keys not configured; running in dev console log mode",
+                "configured": False,
+                "status": "NOT_CONFIGURED",
+                "provider": "none",
+                "message": "SMS gateway is NOT CONFIGURED (missing Fast2SMS, MSG91, or Twilio credentials).",
             }
 
-        log.error(f"Failed to deliver OTP to {phone_10digit}: No viable SMS gateway available.")
-        return {"delivered": False, "provider": "none", "error": "No viable SMS gateway"}
+        return {
+            "delivered": False,
+            "configured": True,
+            "status": "FAILED",
+            "provider": cfg_status["provider"],
+            "message": "Configured SMS gateway failed to deliver OTP.",
+        }
 
     @staticmethod
     def _send_fast2sms(phone: str, otp: str) -> dict[str, Any]:
-        """
-        Fast2SMS Quick OTP Route (https://www.fast2sms.com)
-        """
         url = "https://www.fast2sms.com/dev/bulkV2"
         payload = {
             "variables_values": otp,
@@ -91,19 +135,19 @@ class SMSGateway:
 
     @staticmethod
     def _send_msg91(phone: str, otp: str) -> dict[str, Any]:
-        """
-        MSG91 OTP Route (https://msg91.com)
-        """
-        url = f"https://control.msg91.com/api/v5/otp?template_id={config.MSG91_TEMPLATE_ID or 'default'}&mobile=91{phone}&authkey={config.MSG91_AUTH_KEY}&otp={otp}"
+        params = urllib.parse.urlencode({
+            "template_id": config.MSG91_TEMPLATE_ID or "default",
+            "mobile": f"91{phone}",
+            "authkey": config.MSG91_AUTH_KEY,
+            "otp": otp,
+        })
+        url = f"https://control.msg91.com/api/v5/otp?{params}"
         req = urllib.request.Request(url, method="POST", headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as response:
             return json.loads(response.read().decode("utf-8"))
 
     @staticmethod
     def _send_twilio(phone: str, otp: str) -> dict[str, Any]:
-        """
-        Twilio SMS API
-        """
         import base64
 
         account_sid = config.TWILIO_ACCOUNT_SID

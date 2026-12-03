@@ -1,7 +1,7 @@
 import React from 'react';
 import { UserRole, PumpStation, Booking, FuelType, VehicleCategory } from './types';
 import { storageService } from './services/storage';
-import { Coordinates, DEFAULT_COORDS, fetchLiveLocation, getSavedLocation } from './services/geolocation';
+import { Coordinates, fetchLiveLocation, getSavedLocation } from './services/geolocation';
 import { api } from './services/api';
 import { RefreshCw, AlertCircle, Clock } from 'lucide-react';
 
@@ -95,21 +95,36 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Synchronize stored user state on storage events (e.g., login/logout)
+  // Synchronize stored user state on storage / session termination events
   React.useEffect(() => {
     const handleStorage = () => {
       setCurrentUser(api.getStoredUser());
     };
+    const handleSessionTerminated = () => {
+      setCurrentUser(null);
+      navigate('/login', true);
+    };
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+    window.addEventListener('fuelslot:session_terminated', handleSessionTerminated);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('fuelslot:session_terminated', handleSessionTerminated);
+    };
+  }, [navigate]);
 
-  // Real-time Route Guards for Attendant and Owner Portals
+  // Real-time Route Guards for Customer, Attendant and Owner Portals
   React.useEffect(() => {
+    const isCustomerRoute = currentRoute === '/customer' || currentRoute.startsWith('/customer/');
     const isAttendantRoute = currentRoute === '/attendant' || currentRoute.startsWith('/attendant/');
     const isOwnerRoute = currentRoute === '/owner' || currentRoute.startsWith('/owner/');
 
-    if (isAttendantRoute) {
+    if (isCustomerRoute) {
+      const stored = api.getStoredUser();
+      const isAuth = api.isAuthenticated();
+      if (!isAuth || !stored || stored.role !== 'customer') {
+        navigate('/login/customer', true);
+      }
+    } else if (isAttendantRoute) {
       const stored = api.getStoredUser();
       const isAuth = api.isAuthenticated();
       if (!isAuth || !stored || stored.role !== 'attendant') {
@@ -124,23 +139,23 @@ export const App: React.FC = () => {
     }
   }, [currentRoute, navigate]);
 
-  // Location state (initialized from persistent cache, then auto-updated via GPS / IP)
+  // Location state (initialized from persistent cache; never silently defaults to Chennai)
   const initialCached = React.useMemo(() => getSavedLocation(), []);
   const [currentLocation, setCurrentLocation] = React.useState<string>(
-    initialCached?.areaName || 'Detecting Location...'
+    initialCached?.areaName || 'Set Location'
   );
-  const [userCoords, setUserCoords] = React.useState<Coordinates>(
-    initialCached?.coords || DEFAULT_COORDS
+  const [userCoords, setUserCoords] = React.useState<Coordinates | undefined>(
+    initialCached?.coords
   );
   const [_locationSource, setLocationSource] = React.useState<string>(
-    initialCached?.source || 'detecting'
+    initialCached?.source || 'unset'
   );
   const [_locationAccuracy, setLocationAccuracy] = React.useState<number | undefined>(
     initialCached?.accuracyMeters
   );
   const [isLocationModalOpen, setIsLocationModalOpen] = React.useState(false);
 
-  // Auto-detect user live location on startup (GPS with resilient IP fallback)
+  // Auto-detect user live location on startup (browser GPS first)
   React.useEffect(() => {
     fetchLiveLocation()
       .then((res) => {
@@ -152,7 +167,8 @@ export const App: React.FC = () => {
         setLocationAccuracy(res.accuracyMeters);
       })
       .catch((err) => {
-        console.warn('[Geolocation] Startup location detection note:', err?.message || err);
+        console.warn('[Geolocation] Startup location unavailable:', err?.message || err);
+        setCurrentLocation((prev) => (prev === 'Set Location' ? 'Select Location Manually' : prev));
       });
   }, []);
 
@@ -160,7 +176,7 @@ export const App: React.FC = () => {
   const [isRegisterModalOpen, setIsRegisterModalOpen] = React.useState(false);
 
   // Customer booking flow temporary states
-  const [selectedPumpId, setSelectedPumpId] = React.useState<string | null>('pump-hp-annanagar');
+  const [selectedPumpId, setSelectedPumpId] = React.useState<string | null>(null);
   const [bookingSlotParams, setBookingSlotParams] = React.useState<{
     pump: PumpStation;
     selectedDate: string;
@@ -172,7 +188,7 @@ export const App: React.FC = () => {
     allocatedBay?: string;
   } | null>(null);
   const [lastCreatedBooking, setLastCreatedBooking] = React.useState<Booking | null>(null);
-  const [viewBookingId, setViewBookingId] = React.useState<string>('FS-20260913-4821');
+  const [viewBookingId, setViewBookingId] = React.useState<string>('');
 
   // Attendant temporary states
   const [isScannerOpen, setIsScannerOpen] = React.useState(false);
@@ -521,12 +537,6 @@ export const App: React.FC = () => {
               <BookingDetailScreen
                 bookingId={viewBookingId}
                 onBack={() => navigate('/customer/bookings')}
-                onSwitchToAttendant={() => {
-                  const b = storageService.getBookingById(viewBookingId);
-                  if (b) setAttendantActiveBooking(b);
-                  setCurrentRole('attendant');
-                  navigate('/attendant');
-                }}
               />
             )}
 
@@ -566,8 +576,8 @@ export const App: React.FC = () => {
                   setIsScannerOpen(false);
                   setAttendantActiveBooking(booking);
                 }}
-                currentStationId={selectedPump?.id || 'pump-hp-annanagar'}
-                currentStationName={selectedPump?.name || 'HP Fuel Station — Anna Nagar'}
+                currentStationId={_currentUser?.pumpId || ''}
+                currentStationName={selectedPump?.name || 'Assigned Station'}
               />
             ) : attendantActiveBooking ? (
               <CompleteFuelingScreen

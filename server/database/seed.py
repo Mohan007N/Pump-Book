@@ -14,6 +14,25 @@ def hash_password(password: str) -> str:
     return f"{salt}:{key}"
 
 
+def seed_fuel_products_catalog(db: sqlite3.Connection) -> None:
+    """Seed reference fuel products catalog only (safe for production)."""
+    fuel_products = [
+        ("prod-petrol", "Petrol (MS)", "Standard", "PETROL", "L", 1),
+        ("prod-diesel", "Diesel (HSD)", "Standard", "DIESEL", "L", 1),
+        ("prod-hp-power", "Power Petrol", "HP", "PREMIUM_PETROL", "L", 1),
+        ("prod-iocl-xp95", "XP95 Premium", "IndianOil", "PREMIUM_PETROL", "L", 1),
+        ("prod-bpcl-speed", "Speed Petrol", "Bharat Petroleum", "PREMIUM_PETROL", "L", 1),
+        ("prod-shell-vpower", "V-Power", "Shell", "PREMIUM_PETROL", "L", 1),
+        ("prod-cng", "CNG EcoFuel", "City Gas", "CNG", "kg", 1),
+        ("prod-ev", "CCS2 DC Fast Charge", "Bharat EV", "EV_CHARGING", "kWh", 1),
+    ]
+    db.executemany("""
+        INSERT OR IGNORE INTO fuel_products (id, name, brand, category, unit, isActive)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, fuel_products)
+    db.commit()
+
+
 def seed_database(db: sqlite3.Connection) -> None:
     log.info("Seeding initial data into SQLite...")
 

@@ -1,40 +1,113 @@
-# server/modules/auth/otp_service.py — Production-Grade Real-Time Phone OTP, SMS Gateway & Single-Device Enforcement
+# server/modules/auth/otp_service.py — Production-Grade Real-Time Phone OTP, Redis/DB Hashed Storage & Strict RBAC
 from datetime import datetime, timezone
+import hashlib
+import hmac
 import secrets
 import time
 from typing import Any, Optional
+
 from server.config import config
+from server.database.connection import get_db
 from server.database.repositories.user_repository import user_repository
+from server.database.repositories.staff_repository import staff_repository
+from server.database.repositories.pump_repository import pump_repository
+from server.infrastructure.redis_client import redis_client
+from server.infrastructure.sms_gateway import sms_gateway
 from server.modules.auth.auth_service import (
     generate_access_token,
     generate_refresh_token,
     hash_password,
     create_active_session,
 )
-from server.infrastructure.sms_gateway import sms_gateway
-from server.database.repositories.staff_repository import staff_repository
-from server.database.repositories.pump_repository import pump_repository
-from server.utils.errors import ValidationError, UnauthorizedError, ForbiddenError
+from server.utils.errors import AppError, ValidationError, UnauthorizedError, ForbiddenError, RateLimitError
 from server.utils.helpers import generate_id
 from server.utils.logger import create_logger
 
 log = create_logger("OtpService")
 
-# In-memory stores
-# phone -> {"otp": str, "expiry": float, "attempts": int}
-_otp_store: dict[str, dict[str, Any]] = {}
-
-# Rate limit store: phone -> list[timestamp]
-_rate_limit_store: dict[str, list[float]] = {}
+PUBLIC_PORTALS = {"customer", "owner", "attendant"}
 
 
 def clean_phone(phone: str) -> str:
-    cleaned = phone.strip().replace(" ", "").replace("-", "")
-    if cleaned.startswith("+91"):
-        cleaned = cleaned[3:]
-    elif cleaned.startswith("0"):
+    cleaned = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(cleaned) == 12 and cleaned.startswith("91"):
+        cleaned = cleaned[2:]
+    elif len(cleaned) == 11 and cleaned.startswith("0"):
         cleaned = cleaned[1:]
     return cleaned
+
+
+def _hash_otp(cleaned_phone: str, otp: str) -> str:
+    msg = f"{cleaned_phone}:{otp}".encode("utf-8")
+    return hmac.new(config.JWT_SECRET.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def _redis_otp_key(cleaned_phone: str) -> str:
+    return f"otp:challenge:{cleaned_phone}"
+
+
+def _store_otp_challenge(cleaned_phone: str, otp_hash: str, expires_at: float, resend_after: float) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    record = {
+        "phone": cleaned_phone,
+        "otp_hash": otp_hash,
+        "expires_at": expires_at,
+        "attempts": 0,
+        "resend_after": resend_after,
+        "created_at": now_iso,
+    }
+    ttl = max(1, int(expires_at - time.time()))
+    redis_client.set_json(_redis_otp_key(cleaned_phone), record, ex=ttl)
+
+    # Also persist to DB so multi-worker deployments stay synchronized even if Redis is offline
+    try:
+        db = get_db()
+        db.execute("DELETE FROM otp_challenges WHERE phone = ?", (cleaned_phone,))
+        db.execute(
+            """
+            INSERT INTO otp_challenges (phone, otp_hash, expires_at, attempts, resend_after, created_at)
+            VALUES (?, ?, ?, 0, ?, ?)
+            """,
+            (cleaned_phone, otp_hash, expires_at, resend_after, now_iso),
+        )
+        db.commit()
+    except Exception as exc:
+        log.warn(f"DB OTP persistence fallback note: {type(exc).__name__}")
+
+
+def _load_otp_challenge(cleaned_phone: str) -> Optional[dict[str, Any]]:
+    cached = redis_client.get_json(_redis_otp_key(cleaned_phone))
+    if cached:
+        return cached
+    try:
+        row = get_db().execute("SELECT * FROM otp_challenges WHERE phone = ?", (cleaned_phone,)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _increment_otp_attempts(cleaned_phone: str, current: dict[str, Any]) -> int:
+    new_attempts = int(current.get("attempts", 0)) + 1
+    current["attempts"] = new_attempts
+    ttl = max(1, int(float(current["expires_at"]) - time.time()))
+    redis_client.set_json(_redis_otp_key(cleaned_phone), current, ex=ttl)
+    try:
+        db = get_db()
+        db.execute("UPDATE otp_challenges SET attempts = ? WHERE phone = ?", (new_attempts, cleaned_phone))
+        db.commit()
+    except Exception:
+        pass
+    return new_attempts
+
+
+def _consume_otp_challenge(cleaned_phone: str) -> None:
+    redis_client.delete(_redis_otp_key(cleaned_phone))
+    try:
+        db = get_db()
+        db.execute("DELETE FROM otp_challenges WHERE phone = ?", (cleaned_phone,))
+        db.commit()
+    except Exception:
+        pass
 
 
 class OtpService:
@@ -45,45 +118,81 @@ class OtpService:
             raise ValidationError("Please enter a valid 10-digit mobile number")
 
         full_phone = f"+91 {cleaned[:5]} {cleaned[5:]}"
+        masked_phone = f"+91 {cleaned[:3]}****{cleaned[-3:]}"
         now = time.time()
 
-        # ─── Rate Limiting (max 3 sends per 5 minutes) ───────────────
-        recent_sends = [t for t in _rate_limit_store.get(cleaned, []) if now - t < 300]
-        if len(recent_sends) >= 3:
-            wait_seconds = int(300 - (now - recent_sends[0]))
-            raise ValidationError(
-                f"Too many OTP requests. For security, please wait {wait_seconds} seconds before retrying."
+        # 1. Resend cooldown check
+        existing = _load_otp_challenge(cleaned)
+        if existing and float(existing.get("resend_after", 0)) > now:
+            wait_sec = max(1, int(float(existing["resend_after"]) - now))
+            raise RateLimitError(wait_sec)
+
+        # 2. Distributed rate limiting (Redis sorted set / fallback)
+        if not config.is_testing:
+            limited, retry_after = redis_client.rate_limit(
+                f"otp_send:{cleaned}",
+                config.OTP_RATE_LIMIT_MAX,
+                config.OTP_RATE_LIMIT_WINDOW_SECONDS,
             )
-        recent_sends.append(now)
-        _rate_limit_store[cleaned] = recent_sends
+            if limited:
+                raise RateLimitError(max(1, int(retry_after)))
 
-        # ─── Generate Cryptographically Secure 6-Digit OTP ───────────
-        # In strict demo mode without SMS provider, allow fixed 123456 only for local test numbers
-        if config.DEMO_MODE and not config.is_sms_configured and cleaned in ("9840012345", "9840012001", "9840011111"):
-            otp = "123456"
-        else:
-            otp = f"{secrets.randbelow(900000) + 100000}"
+        # 3. Generate cryptographically secure 6-digit OTP and store HMAC hash
+        otp = f"{secrets.randbelow(900000) + 100000}"
+        otp_hash = _hash_otp(cleaned, otp)
+        expires_at = now + config.OTP_EXPIRY_SECONDS
+        resend_after = now + config.OTP_RESEND_COOLDOWN_SECONDS
 
-        expiry = now + 300  # 5 minutes TTL
-        _otp_store[cleaned] = {
-            "otp": otp,
-            "expiry": expiry,
-            "attempts": 0,
-        }
-
-        # ─── Dispatch via Real SMS Gateway ───────────────────────────
+        # 4. Dispatch via real SMS gateway before claiming delivery
         delivery_result = sms_gateway.send_otp(cleaned, otp)
-        log.info(f"Real-time OTP generated for {full_phone}", {"provider": delivery_result.get("provider")})
+
+        if not delivery_result.get("configured", False):
+            # In production: never pretend an OTP was delivered
+            if config.is_production:
+                raise AppError(
+                    "SMS gateway is NOT CONFIGURED. Configure Fast2SMS, MSG91, or Twilio credentials.",
+                    status_code=503,
+                    code="SMS_NOT_CONFIGURED",
+                )
+            # In local dev/test mode: store challenge only if demo_mode_allowed so tests can exercise OTP flow
+            if not config.demo_mode_allowed and not config.is_testing:
+                raise AppError(
+                    "SMS gateway is NOT CONFIGURED.",
+                    status_code=503,
+                    code="SMS_NOT_CONFIGURED",
+                )
+
+        if delivery_result.get("configured") and not delivery_result.get("delivered"):
+            raise AppError(
+                "Unable to deliver SMS verification code. Please try again shortly.",
+                status_code=502,
+                code="SMS_DELIVERY_FAILED",
+            )
+
+        _store_otp_challenge(cleaned, otp_hash, expires_at, resend_after)
+        log.info(
+            f"OTP challenge created for {masked_phone}",
+            {"provider": delivery_result.get("provider"), "status": delivery_result.get("status")},
+        )
 
         response: dict[str, Any] = {
-            "success": True,
-            "message": f"Verification code sent to {full_phone}",
+            "success": bool(delivery_result.get("delivered")),
+            "delivered": bool(delivery_result.get("delivered")),
+            "smsConfigured": bool(delivery_result.get("configured")),
+            "deliveryStatus": delivery_result.get("status", "UNKNOWN"),
+            "provider": delivery_result.get("provider", "none"),
+            "message": (
+                f"Verification code sent to {full_phone}"
+                if delivery_result.get("delivered")
+                else "SMS gateway NOT CONFIGURED (local development/test mode)"
+            ),
             "phone": full_phone,
-            "expiresIn": 300,
+            "expiresIn": config.OTP_EXPIRY_SECONDS,
+            "resendCooldown": config.OTP_RESEND_COOLDOWN_SECONDS,
         }
 
-        # Return demoOtp ONLY in non-production dev environments when external SMS provider is not active
-        if config.is_development and config.DEMO_MODE and not config.is_sms_configured:
+        # Never expose demoOtp in production or when real SMS is active
+        if not config.is_production and (config.demo_mode_allowed or config.is_testing) and not delivery_result.get("delivered"):
             response["demoOtp"] = otp
 
         return response
@@ -96,116 +205,93 @@ class OtpService:
         portal: Optional[str] = None,
         device_info: Optional[str] = None,
         ip_address: Optional[str] = None,
+        is_registration: bool = False,
     ) -> dict[str, Any]:
         cleaned = clean_phone(phone)
+        if len(cleaned) != 10 or not cleaned.isdigit():
+            raise ValidationError("Please enter a valid 10-digit mobile number")
+
         full_phone = f"+91 {cleaned[:5]} {cleaned[5:]}"
-        entered_otp = otp.strip()
+        entered_otp = (otp or "").strip()
         portal_norm = (portal or "customer").lower().strip()
 
-        stored_data = _otp_store.get(cleaned)
+        if portal_norm not in PUBLIC_PORTALS:
+            raise ForbiddenError("Invalid login portal. Allowed portals: customer, owner, attendant.")
 
-        # Allow 123456 strictly in dev/demo mode for test fixtures
-        is_valid = False
-        if config.DEMO_MODE and entered_otp == "123456" and not config.is_production:
-            is_valid = True
-        elif stored_data:
-            if time.time() > stored_data["expiry"]:
-                _otp_store.pop(cleaned, None)
-                raise UnauthorizedError("OTP has expired. Please request a new code.")
+        stored_data = _load_otp_challenge(cleaned)
+        if not stored_data:
+            raise UnauthorizedError("No active verification code found. Please request a new OTP.")
 
-            # Brute force defense: Max 5 attempts
-            stored_data["attempts"] += 1
-            if stored_data["attempts"] > 5:
-                _otp_store.pop(cleaned, None)
-                raise UnauthorizedError("Too many failed attempts. This OTP has been invalidated.")
+        if time.time() > float(stored_data["expires_at"]):
+            _consume_otp_challenge(cleaned)
+            raise UnauthorizedError("OTP has expired. Please request a new code.")
 
-            if stored_data["otp"] == entered_otp:
-                is_valid = True
+        attempts = _increment_otp_attempts(cleaned, stored_data)
+        if attempts > config.OTP_MAX_ATTEMPTS:
+            _consume_otp_challenge(cleaned)
+            raise UnauthorizedError("Too many failed attempts. This OTP has been invalidated.")
 
-        if not is_valid:
+        expected_hash = stored_data["otp_hash"]
+        entered_hash = _hash_otp(cleaned, entered_otp)
+        if not hmac.compare_digest(expected_hash, entered_hash):
             raise UnauthorizedError("Invalid verification code. Please check the 6-digit code.")
 
-        # Invalidate OTP on successful verification (single-use)
-        _otp_store.pop(cleaned, None)
+        # Single-use: consume OTP immediately before role checks
+        _consume_otp_challenge(cleaned)
 
-        # ─── ATTENDANT PORTAL VERIFICATION ──────────────────────────
-        assigned_staff_record = None
-        if portal_norm == "attendant":
-            assigned_staff_record = staff_repository.find_by_phone(full_phone)
-            # Support seeded demo attendant phone in dev
-            if not assigned_staff_record and config.DEMO_MODE and cleaned in ("9840012345", "9840012001"):
-                assigned_staff_record = staff_repository.find_by_id("staff-001") or {
-                    "id": "staff-001",
-                    "name": "Ramesh Babu",
-                    "phone": full_phone,
-                    "pumpId": "pump-hp-annanagar",
-                    "role": "Senior Attendant",
-                }
-
-            if not assigned_staff_record:
-                existing_user = user_repository.find_by_phone(full_phone)
-                if not (existing_user and existing_user.get("role") == "attendant" and existing_user.get("pumpId")):
-                    raise ForbiddenError(
-                        "Mobile number is not registered as an attendant. "
-                        "Please ask your petrol pump station manager to add you to staff."
-                    )
-
-        # Look up existing user
+        # Look up existing user by normalized phone
         user = user_repository.find_by_phone(full_phone)
-        is_new = False
-
         if not user:
             for u in user_repository.find_all():
                 if clean_phone(u.get("phone", "")) == cleaned:
                     user = u
                     break
 
-        # Auto-provision or link
-        if not user:
-            is_new = True
-            user_id = generate_id("user")
+        # ─── ATTENDANT PORTAL VERIFICATION ──────────────────────────
+        assigned_staff_record = None
+        if portal_norm == "attendant":
+            assigned_staff_record = staff_repository.find_by_phone(full_phone)
+            if not assigned_staff_record or str(assigned_staff_record.get("status", "")).upper() != "ACTIVE":
+                raise ForbiddenError(
+                    "Mobile number is not registered as an attendant. "
+                    "Please ask your petrol pump station manager to invite you."
+                )
 
-            if portal_norm == "attendant":
-                role = "attendant"
-                pump_id = assigned_staff_record.get("pumpId", "pump-hp-annanagar") if assigned_staff_record else "pump-hp-annanagar"
-                display_name = (assigned_staff_record.get("name") if assigned_staff_record else None) or name or f"Attendant ({cleaned[-4:]})"
-                email = f"attendant_{cleaned[-4:]}@fuelslot.in"
-            elif portal_norm == "owner":
-                role = "owner"
-                pump_id = None
-                display_name = name.strip() if name and name.strip() else f"Station Owner ({cleaned[-4:]})"
-                email = f"owner_{cleaned[-4:]}@fuelslot.in"
-            else:
-                role = "customer"
-                pump_id = None
-                display_name = name.strip() if name and name.strip() else f"Motorist ({cleaned[-4:]})"
-                email = f"motorist_{cleaned[-4:]}@fuelslot.in"
+            if user and (user.get("role") or "").lower() not in ("attendant",):
+                raise ForbiddenError(
+                    "This phone number belongs to a non-attendant account and cannot access the attendant terminal."
+                )
 
-            user = user_repository.create({
-                "id": user_id,
-                "name": display_name,
-                "email": email,
-                "phone": full_phone,
-                "passwordHash": hash_password(secrets.token_urlsafe(16)),
-                "role": role,
-                "pumpId": pump_id,
-                "avatarUrl": None,
-            })
-            log.info(f"New user registered via OTP for portal '{portal_norm}'", {"userId": user["id"], "role": role})
-        else:
+        # ─── STRICT PORTAL ROLE BOUNDARY ENFORCEMENT ────────────────
+        if user:
+            existing_role = (user.get("role") or "customer").lower()
+
+            if existing_role in ("admin", "platform_operator", "operator"):
+                raise ForbiddenError("Platform operator accounts cannot log in through public portals.")
+
+            if portal_norm == "owner" and existing_role != "owner":
+                # CRITICAL SECURITY RULE: Never allow a customer (or attendant) to become an owner
+                # by selecting the owner login portal.
+                raise ForbiddenError(
+                    "This mobile number is already registered with a non-owner account. "
+                    "Customers cannot escalate to pump owner via the owner portal."
+                )
+
+            if portal_norm == "customer" and existing_role != "customer":
+                raise ForbiddenError(
+                    f"This account is registered as a {existing_role}. Please use your dedicated {existing_role} portal."
+                )
+
+            if not user.get("isActive", 1):
+                raise UnauthorizedError("Account is deactivated")
+
             updates: dict[str, Any] = {}
-            if portal_norm == "attendant":
-                pump_id = assigned_staff_record.get("pumpId") if assigned_staff_record else user.get("pumpId")
-                if user.get("role") != "attendant":
-                    updates["role"] = "attendant"
-                    user["role"] = "attendant"
+            if portal_norm == "attendant" and assigned_staff_record:
+                pump_id = assigned_staff_record.get("pumpId")
                 if pump_id and user.get("pumpId") != pump_id:
                     updates["pumpId"] = pump_id
                     user["pumpId"] = pump_id
             elif portal_norm == "owner":
-                if user.get("role") not in ("owner", "admin", "platform_operator"):
-                    updates["role"] = "owner"
-                    user["role"] = "owner"
                 owner_pumps = pump_repository.find_by_owner_id(user["id"])
                 if owner_pumps and not user.get("pumpId"):
                     updates["pumpId"] = owner_pumps[0]["id"]
@@ -219,7 +305,50 @@ class OtpService:
                 user_repository.update(user["id"], updates)
 
             user_repository.update_last_login(user["id"])
-            log.info(f"User logged in via OTP into portal '{portal_norm}'", {"userId": user["id"], "role": user.get("role")})
+            is_new = False
+            log.info(f"User logged in via OTP into portal '{portal_norm}'", {"userId": user["id"], "role": existing_role})
+        else:
+            # Auto-provision new account strictly for the verified public portal
+            is_new = True
+            user_id = generate_id("user")
+
+            if portal_norm == "attendant":
+                role = "attendant"
+                pump_id = assigned_staff_record["pumpId"] if assigned_staff_record else None
+                display_name = (assigned_staff_record.get("name") if assigned_staff_record else None) or (name.strip() if name else None) or f"Attendant ({cleaned[-4:]})"
+                email = f"attendant_{cleaned}@fuelslot.local"
+            elif portal_norm == "owner":
+                role = "owner"
+                pump_id = None
+                display_name = name.strip() if name and name.strip() else f"Station Owner ({cleaned[-4:]})"
+                email = f"owner_{cleaned}@fuelslot.local"
+            else:
+                role = "customer"
+                pump_id = None
+                display_name = name.strip() if name and name.strip() else f"Motorist ({cleaned[-4:]})"
+                email = f"customer_{cleaned}@fuelslot.local"
+
+            user = user_repository.create({
+                "id": user_id,
+                "name": display_name,
+                "email": email,
+                "phone": full_phone,
+                "passwordHash": hash_password(secrets.token_urlsafe(24)),
+                "role": role,
+                "pumpId": pump_id,
+                "avatarUrl": None,
+            })
+
+            # Link staff invitation to newly created attendant userId
+            if role == "attendant" and assigned_staff_record:
+                try:
+                    db = get_db()
+                    db.execute("UPDATE staff SET userId = ? WHERE id = ?", (user["id"], assigned_staff_record["id"]))
+                    db.commit()
+                except Exception:
+                    pass
+
+            log.info(f"New user registered via OTP for portal '{portal_norm}'", {"userId": user["id"], "role": role})
 
         # ─── Single Active Device Session Enforcement ───────────────
         session_id = create_active_session(user["id"], device_info, ip_address)

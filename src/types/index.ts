@@ -1,4 +1,4 @@
-export type UserRole = 'customer' | 'attendant' | 'owner' | 'admin';
+export type UserRole = 'customer' | 'attendant' | 'owner';
 
 export type FuelType = 'petrol' | 'diesel' | 'premium' | 'cng';
 
@@ -72,14 +72,14 @@ export interface FuelInfo {
 export interface PumpStation {
   id: string;
   name: string;
-  brand: 'HP' | 'IndianOil' | 'Bharat Petroleum' | 'Shell';
+  brand: 'HP' | 'IndianOil' | 'Bharat Petroleum' | 'Shell' | string;
   area: string;
   address: string;
   city: string;
   distanceKm: number;
-  rating: number;
-  totalReviews: number;
-  isOpen: boolean;
+  rating?: number | null;
+  totalReviews?: number | null;
+  isOpen: boolean | null;
   openHours: string;
   availableSlotsCount: number;
   approxServiceTime: string;
@@ -95,7 +95,19 @@ export interface PumpStation {
   amenities: string[];
   imageUrl: string;
   phone: string;
-  approvalStatus: 'APPROVED' | 'PENDING' | 'REJECTED';
+  approvalStatus: 'APPROVED' | 'PENDING' | 'REJECTED' | 'SUSPENDED' | 'EXTERNAL';
+  isPartner?: boolean;
+  bookingAvailable?: boolean;
+  sourceType?: 'PARTNER' | 'GOOGLE_PLACES' | 'OPENSTREETMAP' | 'EXTERNAL';
+  availabilityNote?: string;
+  rejectionReason?: string;
+  slotCapacity?: number;
+  businessDetails?: {
+    businessName?: string;
+    gstin?: string;
+    licenseNumber?: string;
+    documents?: string[];
+  };
 }
 
 export type SlotGroup = 'morning' | 'afternoon' | 'evening';
@@ -112,7 +124,7 @@ export interface TimeSlot {
   durationMin: number;
 }
 
-export type BookingStatus = 'CONFIRMED' | 'ARRIVING' | 'FUELING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED' | 'AWAITING_PAYMENT' | 'INITIATED';
+export type BookingStatus = 'INITIATED' | 'AWAITING_PAYMENT' | 'CONFIRMED' | 'ARRIVING' | 'ARRIVED' | 'QR_VALIDATED' | 'FUELING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED' | 'REFUND_PENDING' | 'REFUNDED' | 'NO_SHOW';
 
 export interface Booking {
   id: string;
@@ -133,10 +145,12 @@ export interface Booking {
   convenienceFee: number;
   totalPaid: number;
   paymentMethod: 'UPI' | 'CARD' | 'WALLET' | 'RAZORPAY';
-  paymentStatus: 'PAID' | 'REFUNDED' | 'FAILED' | 'AWAITING_PAYMENT' | 'CREATED';
+  paymentStatus: 'PAID' | 'REFUNDED' | 'FAILED' | 'AWAITING_PAYMENT' | 'CREATED' | 'EXPIRED' | 'CANCELLED';
   bookingStatus: BookingStatus;
   razorpayOrderId?: string;
   qrPayload: string;
+  qrRedeemedAt?: string;
+  invoiceNumber?: string;
   createdAt: string;
   slotBay?: string;
   vehicleType?: VehicleCategory;

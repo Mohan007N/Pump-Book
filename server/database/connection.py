@@ -1,5 +1,6 @@
 # server/database/connection.py — Dual SQLite & PostgreSQL Database Engine
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import os
 import re
 import sqlite3
@@ -14,8 +15,56 @@ log = create_logger("Database")
 _local = threading.local()
 _all_connections: list[Any] = []
 _conns_lock = threading.Lock()
-_pg_engine = None
 _wal_initialized = False
+
+# Canonical camelCase column registry so PostgreSQL lowercase dict_row keys match SQLite rows.
+_CANONICAL_COLUMNS = [
+    "pumpId", "pumpName", "pumpBrand", "pumpAddress", "customerId", "customerName",
+    "customerPhone", "vehicleNumber", "timeSlot", "fuelType", "fuelRate",
+    "estimatedAmount", "estimatedLitres", "convenienceFee", "totalPaid",
+    "paymentMethod", "paymentStatus", "bookingStatus", "qrPayload", "qrTokenHash",
+    "qrRedeemedAt", "qrRedeemedBy", "createdAt", "updatedAt", "expiresAt",
+    "actualAmount", "actualLitres", "refundAmount", "completedAt", "attendantName",
+    "invoiceNumber", "razorpayOrderId", "razorpayPaymentId", "razorpaySignature",
+    "refundId", "refundStatus", "errorCode", "errorDescription", "webhookVerified",
+    "bookingId", "userId", "passwordHash", "avatarUrl", "isActive", "lastLoginAt",
+    "current_session_id", "last_login_at", "login_device", "deviceInfo", "ipAddress",
+    "expiresAt", "distanceKm", "totalReviews", "isOpen", "openHours",
+    "availableSlotsCount", "approxServiceTime", "imageUrl", "approvalStatus",
+    "ownerId", "businessDetails", "submittedAt", "reviewedAt", "rejectionReason",
+    "slotCapacity", "timeWindow", "slotGroup", "bookedCount", "assignedDispenser",
+    "invitedBy", "totalOrders", "grossAmount", "platformFee", "netPayout",
+    "payoutUtr", "fuelProductId", "productName", "productBrand", "fuelCategory",
+    "priceId", "pricePerUnit", "sourceReference", "effectiveFrom", "effectiveUntil",
+    "verifiedAt", "isIndicative", "oldPrice", "newPrice", "changedBy", "changedAt",
+    "capturedAt", "oldValue", "newValue", "transactionId", "entryType",
+    "accountFrom", "accountTo", "amountPaise", "event_type", "aggregate_type",
+    "aggregate_id", "processedAt", "requestPath", "requestHash", "statusCode",
+    "responseBody", "phoneDigits", "otpHash", "expiresAtEpoch", "attempts",
+    "maxAttempts", "resendAvailableAt", "consumedAt", "eventId", "eventType",
+    "orderId", "paymentId", "receivedAt", "businessName", "gstin", "licenseNumber",
+    "documentsJson", "submittedBy", "reviewedBy", "reviewNotes", "createdAtIso",
+]
+_LOWER_TO_CANONICAL = {col.lower(): col for col in _CANONICAL_COLUMNS}
+
+
+def _canonicalize_row(data: dict[str, Any]) -> dict[str, Any]:
+    return {_LOWER_TO_CANONICAL.get(k.lower(), k): v for k, v in data.items()}
+
+
+def _translate_sql_for_postgres(sql: str) -> str:
+    """Translates compatible SQLite syntax idioms into PostgreSQL syntax."""
+    translated = sql
+    translated = re.sub(r"datetime\s*\(\s*'now'\s*\)", "CURRENT_TIMESTAMP", translated, flags=re.IGNORECASE)
+    translated = re.sub(r"\s+COLLATE\s+NOCASE\b", "", translated, flags=re.IGNORECASE)
+
+    # Translate `INSERT OR IGNORE INTO table ... VALUES (...)` -> `INSERT INTO table ... VALUES (...) ON CONFLICT DO NOTHING`
+    if re.search(r"INSERT\s+OR\s+IGNORE\s+INTO", translated, flags=re.IGNORECASE):
+        translated = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", translated, flags=re.IGNORECASE)
+        if "ON CONFLICT" not in translated.upper():
+            translated = translated.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+
+    return translated
 
 
 def get_db_path() -> str:
@@ -26,17 +75,28 @@ def get_db_path() -> str:
 
 
 class PostgresRow:
-    """Wrapper providing dict-like access matching sqlite3.Row."""
+    """Wrapper providing case-insensitive, sqlite3.Row-compatible dict/index access."""
     def __init__(self, data: dict[str, Any]):
-        self._data = data
+        self._data = _canonicalize_row(data)
+        self._lower_map = {k.lower(): k for k in self._data}
 
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, int):
             return list(self._data.values())[key]
-        return self._data[key]
+        if key in self._data:
+            return self._data[key]
+        canonical = self._lower_map.get(str(key).lower())
+        if canonical is not None:
+            return self._data[canonical]
+        raise KeyError(key)
 
     def get(self, key: str, default: Any = None) -> Any:
-        return self._data.get(key, default)
+        if key in self._data:
+            return self._data[key]
+        canonical = self._lower_map.get(str(key).lower())
+        if canonical is not None:
+            return self._data[canonical]
+        return default
 
     def keys(self):
         return self._data.keys()
@@ -53,16 +113,25 @@ class PostgresRow:
     def __len__(self):
         return len(self._data)
 
-    def __contains__(self, key: str) -> bool:
-        return key in self._data
+    def __contains__(self, key: Any) -> bool:
+        return key in self._data or str(key).lower() in self._lower_map
 
 
 class PostgresCursorWrapper:
     """Wraps cursor results to produce dict-compatible rows."""
-    def __init__(self, raw_cursor: Any):
+    def __init__(self, raw_cursor: Any, synthetic_rows: Optional[list[dict[str, Any]]] = None):
         self._raw = raw_cursor
+        self._synthetic_rows = [PostgresRow(r) for r in synthetic_rows] if synthetic_rows is not None else None
+        self._synthetic_idx = 0
 
     def fetchone(self) -> Optional[PostgresRow]:
+        if self._synthetic_rows is not None:
+            if self._synthetic_idx >= len(self._synthetic_rows):
+                return None
+            row = self._synthetic_rows[self._synthetic_idx]
+            self._synthetic_idx += 1
+            return row
+
         row = self._raw.fetchone()
         if row is None:
             return None
@@ -73,6 +142,11 @@ class PostgresCursorWrapper:
         return row
 
     def fetchall(self) -> list[PostgresRow]:
+        if self._synthetic_rows is not None:
+            rows = self._synthetic_rows[self._synthetic_idx:]
+            self._synthetic_idx = len(self._synthetic_rows)
+            return rows
+
         rows = self._raw.fetchall()
         result = []
         for r in rows:
@@ -86,6 +160,8 @@ class PostgresCursorWrapper:
 
     @property
     def rowcount(self) -> int:
+        if self._synthetic_rows is not None:
+            return len(self._synthetic_rows)
         return getattr(self._raw, "rowcount", -1)
 
 
@@ -94,17 +170,43 @@ class PostgresConnectionWrapper:
     def __init__(self, raw_conn: Any):
         self._conn = raw_conn
 
-    def execute(self, sql: str, params: Any = None) -> PostgresCursorWrapper:
-        # Convert SQLite '?' placeholders to PostgreSQL '%s' if necessary
-        formatted_sql = sql
-        if params is not None and "?" in sql:
-            formatted_sql = re.sub(r"\?", "%s", sql)
+    def _prepare_sql(self, sql: str, params: Any = None) -> str:
+        formatted_sql = _translate_sql_for_postgres(sql)
+        if params is not None and "?" in formatted_sql:
+            formatted_sql = re.sub(r"\?", "%s", formatted_sql)
+        return formatted_sql
 
+    def execute(self, sql: str, params: Any = None) -> PostgresCursorWrapper:
+        pragma_match = re.match(r"^\s*PRAGMA\s+table_info\s*\(\s*([A-Za-z0-9_]+)\s*\)\s*;?\s*$", sql, flags=re.IGNORECASE)
+        if pragma_match:
+            table_name = pragma_match.group(1).lower()
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                SELECT ordinal_position - 1 AS cid, column_name AS name, data_type AS type
+                FROM information_schema.columns
+                WHERE table_schema = current_schema() AND table_name = %s
+                ORDER BY ordinal_position ASC
+                """,
+                (table_name,),
+            )
+            raw_rows = cur.fetchall()
+            synthetic = []
+            for r in raw_rows:
+                row_dict = dict(r._mapping) if hasattr(r, "_mapping") else dict(r)
+                col_name = row_dict.get("name", "")
+                canonical_name = _LOWER_TO_CANONICAL.get(str(col_name).lower(), col_name)
+                synthetic.append({
+                    "cid": row_dict.get("cid", 0),
+                    "name": canonical_name,
+                    "type": row_dict.get("type", "text"),
+                })
+            return PostgresCursorWrapper(cur, synthetic_rows=synthetic)
+
+        formatted_sql = self._prepare_sql(sql, params)
         cur = self._conn.cursor()
         if params is not None:
-            if isinstance(params, (list, tuple)):
-                cur.execute(formatted_sql, params)
-            elif isinstance(params, dict):
+            if isinstance(params, (list, tuple, dict)):
                 cur.execute(formatted_sql, params)
             else:
                 cur.execute(formatted_sql, (params,))
@@ -112,9 +214,18 @@ class PostgresConnectionWrapper:
             cur.execute(formatted_sql)
         return PostgresCursorWrapper(cur)
 
-    def executescript(self, sql_script: str) -> None:
+    def executemany(self, sql: str, seq_of_params: list[Any]) -> PostgresCursorWrapper:
+        formatted_sql = self._prepare_sql(sql, seq_of_params[0] if seq_of_params else None)
         cur = self._conn.cursor()
-        cur.execute(sql_script)
+        cur.executemany(formatted_sql, seq_of_params)
+        return PostgresCursorWrapper(cur)
+
+    def executescript(self, sql_script: str) -> None:
+        translated = _translate_sql_for_postgres(sql_script)
+        statements = [stmt.strip() for stmt in translated.split(";") if stmt.strip()]
+        cur = self._conn.cursor()
+        for stmt in statements:
+            cur.execute(stmt)
         self.commit()
 
     def commit(self) -> None:
@@ -187,9 +298,34 @@ def _init_sqlite_connection() -> sqlite3.Connection:
     return conn
 
 
+def now_utc_iso() -> str:
+    """Returns canonical UTC ISO-8601 timestamp string."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def row_lock_clause() -> str:
+    """Returns FOR UPDATE clause on PostgreSQL for row-level locking."""
+    return " FOR UPDATE" if config.is_postgres else ""
+
+
 def get_db() -> Any:
     """Returns a thread-local database connection (SQLite or PostgreSQL)."""
-    if not hasattr(_local, "conn") or _local.conn is None:
+    conn = getattr(_local, "conn", None)
+    if conn is not None and config.is_postgres:
+        # Verify pooled PG connection is still healthy and not left in aborted txn state
+        try:
+            raw = getattr(conn, "_conn", None)
+            if raw is not None and getattr(raw, "closed", 0):
+                conn = None
+            else:
+                conn.execute("SELECT 1").fetchone()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                conn = None
+
+    if conn is None:
         if config.is_postgres:
             conn = _init_postgres_connection()
             log.info("Initialized PostgreSQL pooled connection")
@@ -233,13 +369,21 @@ def check_db_health() -> tuple[bool, float, str]:
 
 
 @contextmanager
-def transaction() -> Generator[Any, None, None]:
+def transaction(immediate: bool = False) -> Generator[Any, None, None]:
     """Context manager for atomic database transactions with rollback on error."""
     db = get_db()
+    if immediate and not config.is_postgres:
+        try:
+            db.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            pass
     try:
         yield db
         db.commit()
     except Exception as exc:
-        db.rollback()
+        try:
+            db.rollback()
+        except Exception:
+            pass
         log.error(f"Transaction rolled back due to error: {exc}")
         raise

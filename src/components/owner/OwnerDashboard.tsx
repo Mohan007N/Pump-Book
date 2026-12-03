@@ -7,42 +7,49 @@ import {
   Settings,
   Plus,
   Trash2,
-  Lock,
-  Unlock,
   Building2,
   Fuel,
   Radio,
+  AlertTriangle,
+  CheckCircle2,
+  RefreshCw,
+  ShieldAlert,
 } from 'lucide-react';
-import { Booking, PumpStation, StaffMember, SettlementRecord } from '../../types';
-import { storageService } from '../../services/storage';
+import { Booking, PumpStation, StaffMember, SettlementRecord, TimeSlot } from '../../types';
 import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 import { OwnerFuelPrices } from './OwnerFuelPrices';
 import { ForecourtBayDispatcher } from './ForecourtBayDispatcher';
+import { PumpRegistrationModal } from './PumpRegistrationModal';
+
+function buildDateTabs(): Array<{ iso: string; label: string }> {
+  const out: Array<{ iso: string; label: string }> = [];
+  for (let i = 0; i < 3; i++) {
+    const d = new Date();
+    d.setDate(d.getDate() + i);
+    const iso = d.toISOString().slice(0, 10);
+    const label = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+    out.push({ iso, label });
+  }
+  return out;
+}
 
 export const OwnerDashboard: React.FC = () => {
+  const dateTabs = React.useMemo(() => buildDateTabs(), []);
   const [activeTab, setActiveTab] = React.useState<'overview' | 'prices' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [pumps, setPumps] = React.useState<PumpStation[]>([]);
+  const [selectedPumpId, setSelectedPumpId] = React.useState<string>('');
   const [staff, setStaff] = React.useState<StaffMember[]>([]);
   const [settlements, setSettlements] = React.useState<SettlementRecord[]>([]);
+  const [slots, setSlots] = React.useState<TimeSlot[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [showRegisterModal, setShowRegisterModal] = React.useState(false);
 
   // Slot management state
-  const [selectedSlotDate, setSelectedSlotDate] = React.useState('19 Sep 2026');
-  const [slotDuration, setSlotDuration] = React.useState<10 | 15 | 20 | 30>(15);
-  const [slotCapacity, setSlotCapacity] = React.useState(4);
-  const [customSlots, setCustomSlots] = React.useState([
-    { id: 'sl-1', time: '08:00 AM – 08:15 AM', status: 'AVAILABLE', capacity: 4, booked: 1 },
-    { id: 'sl-2', time: '08:15 AM – 08:30 AM', status: 'BOOKED', capacity: 4, booked: 4 },
-    { id: 'sl-3', time: '08:30 AM – 08:45 AM', status: 'AVAILABLE', capacity: 4, booked: 2 },
-    { id: 'sl-4', time: '08:45 AM – 09:00 AM', status: 'BLOCKED', capacity: 4, booked: 0 },
-    { id: 'sl-5', time: '09:00 AM – 09:15 AM', status: 'AVAILABLE', capacity: 4, booked: 0 },
-    { id: 'sl-6', time: '09:15 AM – 09:30 AM', status: 'AVAILABLE', capacity: 4, booked: 1 },
-    { id: 'sl-7', time: '09:30 AM – 09:45 AM', status: 'AVAILABLE', capacity: 4, booked: 0 },
-    { id: 'sl-8', time: '07:30 PM – 07:45 PM', status: 'BOOKED', capacity: 4, booked: 4 },
-    { id: 'sl-9', time: '07:45 PM – 08:00 PM', status: 'AVAILABLE', capacity: 4, booked: 1 },
-  ]);
+  const [selectedSlotDate, setSelectedSlotDate] = React.useState<string>(dateTabs[0].iso);
 
   // New staff modal
   const [showAddStaff, setShowAddStaff] = React.useState(false);
@@ -50,87 +57,189 @@ export const OwnerDashboard: React.FC = () => {
   const [newStaffPhone, setNewStaffPhone] = React.useState('');
   const [newStaffRole, setNewStaffRole] = React.useState<'Senior Attendant' | 'Forecourt Cashier' | 'Dispenser Master'>('Senior Attendant');
   const [newStaffBay, setNewStaffBay] = React.useState('Bay 1 (Express)');
+  const [staffError, setStaffError] = React.useState<string | null>(null);
+  const [isSavingStaff, setIsSavingStaff] = React.useState(false);
 
-  React.useEffect(() => {
-    const load = () => {
-      setBookings(storageService.getBookings());
-      setPumps(storageService.getPumps());
-      setStaff(storageService.getStaff());
-      setSettlements(storageService.getSettlements());
+  const loadStationData = React.useCallback(async (pumpId: string, slotDate: string) => {
+    const [bRes, sRes, stRes, slRes] = await Promise.allSettled([
+      api.getBookings(),
+      api.getStaff(pumpId),
+      api.getSettlements(pumpId),
+      api.getAvailableSlots(pumpId, slotDate),
+    ]);
 
-      // Live fetch staff from backend
-      api.getStaff('pump-hp-annanagar')
-        .then(res => {
-          if (Array.isArray(res) && res.length > 0) {
-            setStaff(res);
-          }
-        })
-        .catch(() => {});
-    };
-    load();
-    return storageService.subscribe(load);
+    if (bRes.status === 'fulfilled' && Array.isArray(bRes.value)) {
+      setBookings(bRes.value.filter(b => b.pumpId === pumpId));
+    } else {
+      setBookings([]);
+    }
+    if (sRes.status === 'fulfilled' && Array.isArray(sRes.value)) {
+      setStaff(sRes.value);
+    } else {
+      setStaff([]);
+    }
+    if (stRes.status === 'fulfilled' && Array.isArray(stRes.value)) {
+      setSettlements(stRes.value);
+    } else {
+      setSettlements([]);
+    }
+    if (slRes.status === 'fulfilled' && Array.isArray(slRes.value)) {
+      setSlots(slRes.value);
+    } else {
+      setSlots([]);
+    }
   }, []);
 
-  const currentPump = pumps[0] || {
-    id: 'pump-hp-annanagar',
-    name: 'HP Fuel Station — Anna Nagar',
-    address: 'Plot 1204, 2nd Avenue, Anna Nagar West, Chennai',
-  };
-
-  const totalRevenue = bookings.reduce((sum, b) => sum + (b.actualAmount || b.estimatedAmount), 0);
-  const completedCount = bookings.filter(b => b.bookingStatus === 'COMPLETED').length;
-  const pendingCount = bookings.filter(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING').length;
-
-  const toggleSlotBlock = (id: string) => {
-    setCustomSlots(slots =>
-      slots.map(s => {
-        if (s.id === id) {
-          return {
-            ...s,
-            status: s.status === 'BLOCKED' ? 'AVAILABLE' : 'BLOCKED',
-          };
+  const loadDashboard = React.useCallback(async () => {
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      const myPumps = await api.getMyPumps();
+      const list = Array.isArray(myPumps) ? myPumps : [];
+      setPumps(list);
+      const targetPump = list.find(p => p.id === selectedPumpId) || list[0];
+      if (targetPump) {
+        if (targetPump.id !== selectedPumpId) {
+          setSelectedPumpId(targetPump.id);
         }
-        return s;
-      })
-    );
-  };
+        await loadStationData(targetPump.id, selectedSlotDate);
+      } else {
+        setBookings([]);
+        setStaff([]);
+        setSettlements([]);
+        setSlots([]);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to load owner station profile.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedPumpId, selectedSlotDate, loadStationData]);
 
-  const handleAddStaff = (e: React.FormEvent) => {
+  React.useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  const currentPump = pumps.find(p => p.id === selectedPumpId) || pumps[0];
+
+  const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newStaffName.trim()) {
-      const member = {
-        name: newStaffName,
-        phone: newStaffPhone || '+91 98400 00000',
+    if (!currentPump || !newStaffName.trim() || !newStaffPhone.trim()) return;
+    setStaffError(null);
+    setIsSavingStaff(true);
+    try {
+      await api.addStaff({
+        name: newStaffName.trim(),
+        phone: newStaffPhone.trim(),
         role: newStaffRole,
-        assignedDispenser: newStaffBay,
+        assignedDispenser: newStaffBay.trim() || 'Bay 1',
         shift: 'Morning (06:00 AM – 02:00 PM)',
-        status: 'ACTIVE' as const,
-        ratings: 4.8,
+        status: 'ACTIVE',
+        ratings: 5.0,
         pumpId: currentPump.id,
-      };
-      storageService.addStaffMember(member);
-      api.addStaff(member).catch(err => {
-        console.warn('[Staff] Backend invitation sync notice:', err?.message || err);
       });
       setNewStaffName('');
       setNewStaffPhone('');
       setShowAddStaff(false);
+      await loadStationData(currentPump.id, selectedSlotDate);
+    } catch (err) {
+      setStaffError(err instanceof Error ? err.message : 'Failed to invite attendant.');
+    } finally {
+      setIsSavingStaff(false);
     }
   };
+
+  const handleRemoveStaff = async (staffId: string) => {
+    if (!currentPump) return;
+    setStaffError(null);
+    try {
+      await api.removeStaff(staffId);
+      setStaff(prev => prev.filter(s => s.id !== staffId));
+    } catch (err) {
+      setStaffError(err instanceof Error ? err.message : 'Failed to remove staff member.');
+    }
+  };
+
+  if (isLoading && pumps.length === 0) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white p-8 rounded-2xl border border-slate-200 text-center space-y-3 shadow-xs">
+          <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-slate-700">Loading station operator workspace...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentPump) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white p-8 rounded-2xl border border-slate-200 max-w-lg w-full text-center space-y-4 shadow-xs">
+          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+            <Building2 className="w-6 h-6" />
+          </div>
+          <h1 className="text-xl font-bold text-slate-900">Register Your Petrol Station</h1>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            No petrol station ownership profile is linked to your account yet. Submit your station coordinates, business details, and PESO license for platform review.
+          </p>
+          {errorMsg && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+              {errorMsg}
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <Button size="md" onClick={() => setShowRegisterModal(true)} leftIcon={<Plus className="w-4 h-4" />}>
+              Apply to Register Petrol Pump
+            </Button>
+          </div>
+        </div>
+        <PumpRegistrationModal
+          isOpen={showRegisterModal}
+          onClose={() => setShowRegisterModal(false)}
+          onSuccess={loadDashboard}
+        />
+      </div>
+    );
+  }
+
+  const paidBookings = bookings.filter(b => b.paymentStatus === 'PAID' || b.paymentStatus === 'REFUNDED');
+  const totalRevenue = paidBookings.reduce((sum, b) => sum + (b.actualAmount || b.estimatedAmount || 0), 0);
+  const completedCount = bookings.filter(b => b.bookingStatus === 'COMPLETED').length;
+  const pendingCount = bookings.filter(b => ['CONFIRMED', 'ARRIVING', 'ARRIVED', 'QR_VALIDATED', 'FUELING'].includes(b.bookingStatus)).length;
+
+  const totalSettledVolume = settlements.filter(s => s.status === 'SETTLED').reduce((sum, s) => sum + s.grossAmount, 0);
+  const totalSettledOrders = settlements.filter(s => s.status === 'SETTLED').reduce((sum, s) => sum + s.totalOrders, 0);
+  const pendingSettlementVolume = settlements.filter(s => s.status !== 'SETTLED').reduce((sum, s) => sum + s.netPayout, 0);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-800">
       {/* Sidebar */}
       <aside className="w-full md:w-64 bg-white border-r border-slate-200 p-5 shrink-0 flex flex-col justify-between">
         <div className="space-y-6">
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold">
-              <Building2 className="w-4 h-4" />
+          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-bold shrink-0">
+                <Building2 className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Operator Portal</span>
+                <h2 className="text-xs font-bold text-slate-900 truncate">{currentPump.name}</h2>
+              </div>
             </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Operator Portal</span>
-              <h2 className="text-xs font-bold text-slate-900 truncate max-w-[150px]">{currentPump.name}</h2>
-            </div>
+            {pumps.length > 1 && (
+              <select
+                value={currentPump.id}
+                onChange={(e) => setSelectedPumpId(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-700"
+              >
+                {pumps.map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            )}
+            <Button size="sm" variant="secondary" fullWidth onClick={() => setShowRegisterModal(true)}>
+              + Register Another Pump
+            </Button>
           </div>
 
           <nav className="space-y-1">
@@ -161,17 +270,62 @@ export const OwnerDashboard: React.FC = () => {
 
         <div className="pt-4 border-t border-slate-100 text-xs text-slate-500">
           <div className="flex items-center justify-between">
-            <span>Operating State</span>
-            <span className="text-emerald-700 font-bold flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Live Online
-            </span>
+            <span>Station Status</span>
+            <StatusBadge status={currentPump.approvalStatus} size="sm" />
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Express Bay 1 & 2 Operational</div>
+          <div className="text-[11px] text-slate-400 mt-1">{currentPump.city} · {currentPump.slotCapacity || 4} bays</div>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <main className="flex-1 p-5 sm:p-8 overflow-y-auto w-full max-w-[1600px] mx-auto space-y-6 pb-12">
+        {errorMsg && (
+          <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl flex items-center justify-between text-xs">
+            <span>{errorMsg}</span>
+            <Button size="sm" variant="secondary" onClick={loadDashboard}>Retry</Button>
+          </div>
+        )}
+
+        {/* Approval Status Banner */}
+        {currentPump.approvalStatus === 'PENDING' && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl flex items-start gap-3 text-xs">
+            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block">Application Under Platform Review (PENDING)</strong>
+              <span>Your station is not publicly listed and customer bookings remain disabled until approval is granted.</span>
+            </div>
+          </div>
+        )}
+        {currentPump.approvalStatus === 'REJECTED' && (
+          <div className="bg-red-50 border border-red-200 text-red-900 px-4 py-3 rounded-xl flex items-start gap-3 text-xs">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block">Station Application Rejected</strong>
+              <span>{currentPump.rejectionReason || 'Contact platform support for review details.'}</span>
+            </div>
+          </div>
+        )}
+        {currentPump.approvalStatus === 'SUSPENDED' && (
+          <div className="bg-red-50 border border-red-200 text-red-900 px-4 py-3 rounded-xl flex items-start gap-3 text-xs">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block">Station Temporarily Suspended</strong>
+              <span>{currentPump.rejectionReason || 'Public bookings are paused for this station.'}</span>
+            </div>
+          </div>
+        )}
+        {currentPump.approvalStatus === 'APPROVED' && (
+          <div className="bg-emerald-50/70 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-xl flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span className="font-semibold">Approved FuelSlot Partner Station — visible for live customer bookings.</span>
+            </div>
+            <button onClick={loadDashboard} className="text-emerald-800 hover:underline font-semibold flex items-center gap-1 cursor-pointer">
+              <RefreshCw className="w-3 h-3" /> Refresh
+            </button>
+          </div>
+        )}
+
         {/* TAB: FUEL PRICES */}
         {activeTab === 'prices' && (
           <OwnerFuelPrices pumpId={currentPump.id} pumpName={currentPump.name} />
@@ -182,7 +336,7 @@ export const OwnerDashboard: React.FC = () => {
           <div className="space-y-6">
             <div>
               <h1 className="text-xl font-bold text-slate-900">Station Overview</h1>
-              <p className="text-xs text-slate-500">Real-time express slot reservations and forecourt revenue performance</p>
+              <p className="text-xs text-slate-500">Live reservations and forecourt performance for {currentPump.name}</p>
             </div>
 
             {/* KPI Cards */}
@@ -190,101 +344,73 @@ export const OwnerDashboard: React.FC = () => {
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
                 <span className="text-[11px] uppercase font-bold text-slate-400 block">Total Bookings</span>
                 <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">{bookings.length}</div>
-                <span className="text-xs text-blue-700 font-medium mt-1 block">12 scheduled for evening</span>
+                <span className="text-xs text-slate-500 mt-1 block">Recorded in database</span>
               </div>
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
                 <span className="text-[11px] uppercase font-bold text-slate-400 block">Completed Visits</span>
                 <div className="text-2xl font-bold text-emerald-700 font-mono-nums mt-1">{completedCount}</div>
-                <span className="text-xs text-slate-500 mt-1 block">Avg 6.2 mins turnaround</span>
+                <span className="text-xs text-slate-500 mt-1 block">Dispensed & invoiced</span>
               </div>
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-                <span className="text-[11px] uppercase font-bold text-slate-400 block">Pending / Arriving</span>
+                <span className="text-[11px] uppercase font-bold text-slate-400 block">Active Queue</span>
                 <div className="text-2xl font-bold text-amber-600 font-mono-nums mt-1">{pendingCount}</div>
-                <span className="text-xs text-slate-500 mt-1 block">Bay 1 & 2 assigned</span>
+                <span className="text-xs text-slate-500 mt-1 block">Confirmed or in forecourt</span>
               </div>
 
               <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-                <span className="text-[11px] uppercase font-bold text-slate-400 block">Gross Revenue</span>
+                <span className="text-[11px] uppercase font-bold text-slate-400 block">Paid Booking Value</span>
                 <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹{totalRevenue.toLocaleString()}</div>
-                <span className="text-xs text-emerald-700 font-medium mt-1 block">100% prepaid hold</span>
-              </div>
-            </div>
-
-            {/* Hourly Peak Demand */}
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Hourly Demand Distribution</h3>
-                  <p className="text-xs text-slate-500">Peak forecourt booking volume</p>
-                </div>
-                <span className="text-xs text-blue-800 font-semibold bg-blue-50 px-2.5 py-1 rounded border border-blue-200">
-                  Peak: 07:00 PM – 08:30 PM
-                </span>
-              </div>
-
-              <div className="grid grid-cols-8 gap-2 items-end h-32 pt-4 border-b border-slate-100">
-                {[
-                  { time: '8 AM', count: 4, height: '40%' },
-                  { time: '10 AM', count: 6, height: '55%' },
-                  { time: '12 PM', count: 5, height: '50%' },
-                  { time: '2 PM', count: 3, height: '30%' },
-                  { time: '4 PM', count: 7, height: '65%' },
-                  { time: '6 PM', count: 11, height: '90%' },
-                  { time: '8 PM', count: 12, height: '100%' },
-                  { time: '10 PM', count: 4, height: '35%' },
-                ].map(col => (
-                  <div key={col.time} className="flex flex-col items-center gap-1.5 h-full justify-end">
-                    <div
-                      style={{ height: col.height }}
-                      className="w-full bg-blue-600 rounded-t hover:bg-blue-700 transition-colors"
-                    />
-                    <span className="text-[11px] text-slate-500 font-mono-nums">{col.time}</span>
-                  </div>
-                ))}
+                <span className="text-xs text-emerald-700 font-medium mt-1 block">{paidBookings.length} paid orders</span>
               </div>
             </div>
 
             {/* Bookings Queue */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">Upcoming Forecourt Queue</h3>
+                <h3 className="text-sm font-bold text-slate-900">Station Reservations</h3>
                 <span className="text-xs text-slate-500 font-mono-nums">{bookings.length} reservations</span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
-                      <th className="pb-2.5">ID</th>
-                      <th className="pb-2.5">Customer & Vehicle</th>
-                      <th className="pb-2.5">Slot Window</th>
-                      <th className="pb-2.5">Product & Value</th>
-                      <th className="pb-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-mono-nums">
-                    {bookings.map(b => (
-                      <tr key={b.id} className="hover:bg-slate-50">
-                        <td className="py-3 font-bold text-blue-700">{b.id}</td>
-                        <td className="py-3">
-                          <div className="font-sans font-semibold text-slate-900">{b.customerName}</div>
-                          <div className="text-[11px] text-slate-500 uppercase">{b.vehicleNumber}</div>
-                        </td>
-                        <td className="py-3 text-slate-800 font-medium">{b.timeSlot}</td>
-                        <td className="py-3">
-                          <span className="capitalize font-sans text-slate-600">{b.fuelType}</span>
-                          <span className="font-bold text-slate-900 ml-2">₹{b.actualAmount || b.estimatedAmount}</span>
-                        </td>
-                        <td className="py-3">
-                          <StatusBadge status={b.bookingStatus} size="sm" />
-                        </td>
+              {bookings.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                  No reservations recorded for this station yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
+                        <th className="pb-2.5">ID</th>
+                        <th className="pb-2.5">Customer & Vehicle</th>
+                        <th className="pb-2.5">Date & Slot</th>
+                        <th className="pb-2.5">Product & Value</th>
+                        <th className="pb-2.5">Status</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono-nums">
+                      {bookings.map(b => (
+                        <tr key={b.id} className="hover:bg-slate-50">
+                          <td className="py-3 font-bold text-blue-700">{b.id}</td>
+                          <td className="py-3">
+                            <div className="font-sans font-semibold text-slate-900">{b.customerName}</div>
+                            <div className="text-[11px] text-slate-500 uppercase">{b.vehicleNumber}</div>
+                          </td>
+                          <td className="py-3 text-slate-800 font-medium">{b.date} · {b.timeSlot}</td>
+                          <td className="py-3">
+                            <span className="capitalize font-sans text-slate-600">{b.fuelType}</span>
+                            <span className="font-bold text-slate-900 ml-2">₹{b.actualAmount || b.estimatedAmount}</span>
+                          </td>
+                          <td className="py-3">
+                            <StatusBadge status={b.bookingStatus} size="sm" />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -299,77 +425,27 @@ export const OwnerDashboard: React.FC = () => {
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h1 className="text-xl font-bold text-slate-900">Forecourt Slot Capacity</h1>
-                <p className="text-xs text-slate-500">Configure duration, concurrent capacity, and block intervals</p>
+                <h1 className="text-xl font-bold text-slate-900">Forecourt Slot Schedule</h1>
+                <p className="text-xs text-slate-500">Live database slot capacity ({currentPump.slotCapacity || 4} concurrent bays per window)</p>
               </div>
 
               <div className="flex items-center gap-2">
-                {['19 Sep 2026', '20 Sep 2026', '21 Sep 2026'].map(d => (
+                {dateTabs.map(d => (
                   <button
-                    key={d}
-                    onClick={() => setSelectedSlotDate(d)}
+                    key={d.iso}
+                    onClick={() => setSelectedSlotDate(d.iso)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                      selectedSlotDate === d
+                      selectedSlotDate === d.iso
                         ? 'bg-blue-600 text-white border-blue-700 shadow-xs'
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {d}
+                    {d.label} ({d.iso})
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div>
-                <label className="text-slate-500 uppercase font-bold text-[10px] block mb-1">
-                  Slot Interval Duration
-                </label>
-                <div className="flex items-center gap-1.5">
-                  {[10, 15, 20, 30].map(mins => (
-                    <button
-                      key={mins}
-                      onClick={() => setSlotDuration(mins as any)}
-                      className={`px-2.5 py-1.5 rounded-lg font-bold border cursor-pointer ${
-                        slotDuration === mins
-                          ? 'bg-blue-600 text-white border-blue-700'
-                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {mins}m
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="text-slate-500 uppercase font-bold text-[10px] block mb-1">
-                  Vehicles per Slot
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    value={slotCapacity}
-                    onChange={(e) => setSlotCapacity(Number(e.target.value))}
-                    className="w-16 bg-slate-50 border border-slate-300 rounded px-2.5 py-1 font-bold font-mono-nums text-slate-900 text-center"
-                  />
-                  <span className="text-slate-500">concurrent bays</span>
-                </div>
-              </div>
-
-              <div>
-                <label className="text-slate-500 uppercase font-bold text-[10px] block mb-1">
-                  Hours
-                </label>
-                <span className="font-semibold text-slate-900 bg-slate-50 px-3 py-1.5 rounded border border-slate-200 inline-block">
-                  06:00 AM – 11:30 PM
-                </span>
-              </div>
-            </div>
-
-            {/* Slot Timeline Grid */}
             <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <div>
@@ -377,73 +453,68 @@ export const OwnerDashboard: React.FC = () => {
                   <p className="text-xs text-slate-500">Forecourt bay capacity and real-time reservation occupancy</p>
                 </div>
                 <span className="text-xs font-semibold text-slate-500 font-mono-nums">
-                  {customSlots.filter(s => s.status === 'AVAILABLE').length} Available Slots
+                  {slots.filter(s => s.status === 'AVAILABLE').length} Available Slots
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-                {customSlots.map(slot => {
-                  const isBlocked = slot.status === 'BLOCKED';
-                  const isBooked = slot.status === 'BOOKED';
-                  const pct = Math.round((slot.booked / slot.capacity) * 100);
+              {slots.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                  No slots generated yet for {selectedSlotDate}.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {slots.map(slot => {
+                    const isBlocked = slot.status === 'BLOCKED';
+                    const isBooked = slot.status === 'BOOKED';
+                    const pct = slot.capacity > 0 ? Math.min(100, Math.round((slot.bookedCount / slot.capacity) * 100)) : 0;
 
-                  return (
-                    <div
-                      key={slot.id}
-                      className={`p-4 rounded-xl border transition-all flex flex-col justify-between gap-3 ${
-                        isBlocked
-                          ? 'bg-red-50/50 border-red-200'
-                          : isBooked
-                          ? 'bg-slate-50 border-slate-200'
-                          : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-xs'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="font-mono-nums font-bold text-xs text-slate-900 block">{slot.time}</span>
-                          <span className="text-[11px] text-slate-500 font-mono-nums">Bay 1 & Express Dispenser</span>
-                        </div>
-                        <StatusBadge
-                          status={slot.status as any}
-                          size="sm"
-                          showIcon={false}
-                        />
-                      </div>
-
-                      {/* Capacity Meter */}
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between text-[11px] font-mono-nums">
-                          <span className="text-slate-500">Forecourt Load</span>
-                          <span className="font-bold text-slate-700">{slot.booked}/{slot.capacity} Booked</span>
-                        </div>
-                        <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${
-                              isBlocked ? 'bg-red-400' : isBooked ? 'bg-slate-400' : 'bg-blue-600'
-                            }`}
-                            style={{ width: `${isBlocked ? 0 : pct}%` }}
+                    return (
+                      <div
+                        key={slot.id}
+                        className={`p-4 rounded-xl border transition-all flex flex-col justify-between gap-3 ${
+                          isBlocked
+                            ? 'bg-red-50/50 border-red-200'
+                            : isBooked
+                            ? 'bg-slate-50 border-slate-200'
+                            : 'bg-white border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="font-mono-nums font-bold text-xs text-slate-900 block">{slot.time}</span>
+                            <span className="text-[11px] text-slate-500 capitalize">{slot.group} window</span>
+                          </div>
+                          <StatusBadge
+                            status={slot.status}
+                            size="sm"
+                            showIcon={false}
                           />
                         </div>
-                      </div>
 
-                      <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                        <span className="text-[11px] text-slate-400">{slotDuration}-min Window</span>
-                        <button
-                          onClick={() => toggleSlotBlock(slot.id)}
-                          className={`px-2.5 py-1 rounded-md text-xs border font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                            isBlocked
-                              ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50'
-                              : 'bg-white border-red-300 text-red-700 hover:bg-red-50'
-                          }`}
-                        >
-                          {isBlocked ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
-                          <span>{isBlocked ? 'Unblock Slot' : 'Block Slot'}</span>
-                        </button>
+                        <div className="space-y-1.5">
+                          <div className="flex justify-between text-[11px] font-mono-nums">
+                            <span className="text-slate-500">Forecourt Load</span>
+                            <span className="font-bold text-slate-700">{slot.bookedCount}/{slot.capacity} Booked</span>
+                          </div>
+                          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                isBlocked ? 'bg-red-400' : isBooked ? 'bg-slate-400' : 'bg-blue-600'
+                              }`}
+                              style={{ width: `${isBlocked ? 0 : pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px] text-slate-400">
+                          <span>{slot.durationMin}-min Window</span>
+                          <span className="font-mono-nums">{Math.max(0, slot.capacity - slot.bookedCount)} open</span>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -454,7 +525,7 @@ export const OwnerDashboard: React.FC = () => {
             <div className="flex items-center justify-between">
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Forecourt Staff</h1>
-                <p className="text-xs text-slate-500">Manage station staff, bay assignments, and shifts</p>
+                <p className="text-xs text-slate-500">Invite attendants by phone number to authorize their Attendant Portal login for {currentPump.name}</p>
               </div>
 
               <Button
@@ -462,13 +533,19 @@ export const OwnerDashboard: React.FC = () => {
                 onClick={() => setShowAddStaff(true)}
                 leftIcon={<Plus className="w-4 h-4" />}
               >
-                Add Attendant
+                Invite Attendant
               </Button>
             </div>
 
+            {staffError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+                {staffError}
+              </div>
+            )}
+
             {showAddStaff && (
               <form onSubmit={handleAddStaff} className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-3">
-                <h3 className="text-sm font-bold text-slate-900">Add Staff Member</h3>
+                <h3 className="text-sm font-bold text-slate-900">Invite Forecourt Attendant</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
                     <label className="text-slate-600 block mb-1">Full Name</label>
@@ -476,19 +553,20 @@ export const OwnerDashboard: React.FC = () => {
                       type="text"
                       value={newStaffName}
                       onChange={(e) => setNewStaffName(e.target.value)}
-                      placeholder="e.g. Ramesh Babu"
+                      placeholder="Enter attendant name"
                       className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
                       required
                     />
                   </div>
                   <div>
-                    <label className="text-slate-600 block mb-1">Phone Number</label>
+                    <label className="text-slate-600 block mb-1">Phone Number (used for Attendant OTP Login)</label>
                     <input
-                      type="text"
+                      type="tel"
                       value={newStaffPhone}
                       onChange={(e) => setNewStaffPhone(e.target.value)}
-                      placeholder="+91 98400 00000"
+                      placeholder="+91 9XXXXXXXXX"
                       className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 font-mono-nums"
+                      required
                     />
                   </div>
                   <div>
@@ -519,45 +597,48 @@ export const OwnerDashboard: React.FC = () => {
                   <Button size="sm" variant="ghost" type="button" onClick={() => setShowAddStaff(false)}>
                     Cancel
                   </Button>
-                  <Button size="sm" type="submit">
-                    Save Staff Member
+                  <Button size="sm" type="submit" isLoading={isSavingStaff}>
+                    Send Station Invite
                   </Button>
                 </div>
               </form>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {staff.map(s => (
-                <div key={s.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-100 shrink-0">
-                      {s.name.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-bold text-slate-900">{s.name}</h4>
-                        <span className="text-[10px] font-semibold px-2 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          {s.status}
-                        </span>
+            {staff.length === 0 ? (
+              <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-xs text-slate-500">
+                No attendants assigned to this station yet. Click "Invite Attendant" to authorize staff for QR verification.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {staff.map(s => (
+                  <div key={s.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-100 shrink-0">
+                        {s.name.slice(0, 2).toUpperCase()}
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">{s.role} · {s.assignedDispenser}</p>
-                      <p className="text-[11px] text-slate-400 font-mono-nums">{s.phone}</p>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-bold text-slate-900">{s.name}</h4>
+                          <span className="text-[10px] font-semibold px-2 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            {s.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">{s.role} · {s.assignedDispenser}</p>
+                        <p className="text-[11px] text-slate-400 font-mono-nums">{s.phone}</p>
+                      </div>
                     </div>
-                  </div>
 
-                  <button
-                    onClick={() => {
-                      storageService.removeStaffMember(s.id);
-                      api.deleteStaff(s.id).catch(() => {});
-                    }}
-                    className="p-2 text-slate-400 hover:text-red-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                    title="Remove staff"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <button
+                      onClick={() => handleRemoveStaff(s.id)}
+                      className="p-2 text-slate-400 hover:text-red-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                      title="Remove staff"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -566,24 +647,26 @@ export const OwnerDashboard: React.FC = () => {
           <div className="space-y-6">
             <div>
               <h1 className="text-xl font-bold text-slate-900">Daily Settlements</h1>
-              <p className="text-xs text-slate-500">Automated T+1 bank payouts and revenue reconciliation</p>
+              <p className="text-xs text-slate-500">Settlement batches recorded for {currentPump.name}</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                <span className="text-[10px] uppercase font-bold text-slate-400">Total Billed Volume</span>
-                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹1,69,500</div>
-                <span className="text-xs text-emerald-700 font-medium mt-1 block">151 orders settled</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400">Settled Gross Volume</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹{totalSettledVolume.toLocaleString()}</div>
+                <span className="text-xs text-emerald-700 font-medium mt-1 block">{totalSettledOrders} orders settled</span>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Pending Settlement</span>
-                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹47,530</div>
-                <span className="text-xs text-slate-500 mt-1 block">Processing by 11:59 PM</span>
+                <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1">₹{pendingSettlementVolume.toLocaleString()}</div>
+                <span className="text-xs text-slate-500 mt-1 block">Queued in settlement ledger</span>
               </div>
               <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
-                <span className="text-[10px] uppercase font-bold text-slate-400">Registered Account</span>
-                <div className="text-sm font-bold text-slate-900 mt-1">HDFC Bank Ltd.</div>
-                <span className="text-xs text-slate-500 font-mono-nums mt-1 block">A/C: •••• 9821 · IFSC: HDFC0000124</span>
+                <span className="text-[10px] uppercase font-bold text-slate-400">Business / GSTIN</span>
+                <div className="text-sm font-bold text-slate-900 mt-1">{currentPump.businessDetails?.businessName || currentPump.name}</div>
+                <span className="text-xs text-slate-500 font-mono-nums mt-1 block">
+                  {currentPump.businessDetails?.gstin || 'GSTIN not provided'}
+                </span>
               </div>
             </div>
 
@@ -591,45 +674,51 @@ export const OwnerDashboard: React.FC = () => {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Settlement Ledger</h3>
-                  <p className="text-xs text-slate-500">Automated daily bank transfer receipts</p>
+                  <p className="text-xs text-slate-500">Authoritative payout records</p>
                 </div>
                 <span className="text-xs font-mono-nums text-slate-400">{settlements.length} settlement batches</span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs font-mono-nums">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
-                      <th className="pb-3">Payout Date</th>
-                      <th className="pb-3">Orders</th>
-                      <th className="pb-3">Gross Amount</th>
-                      <th className="pb-3">Platform Fee</th>
-                      <th className="pb-3">Net Payout</th>
-                      <th className="pb-3">Status & UTR Reference</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {settlements.map(s => (
-                      <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3.5 font-semibold text-slate-900">{s.date}</td>
-                        <td className="py-3.5 text-slate-600">{s.totalOrders} visits</td>
-                        <td className="py-3.5 font-bold text-slate-900">₹{s.grossAmount}</td>
-                        <td className="py-3.5 text-slate-500">-₹{s.platformFee}</td>
-                        <td className="py-3.5 font-bold text-emerald-700 text-sm">₹{s.netPayout}</td>
-                        <td className="py-3.5 font-sans">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            s.status === 'SETTLED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}>
-                            {s.status}
-                          </span>
-                          {s.payoutUtr && (
-                            <span className="text-[11px] text-slate-500 font-mono-nums block mt-1 font-medium">{s.payoutUtr}</span>
-                          )}
-                        </td>
+              {settlements.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">
+                  No settlement batches generated yet for this station.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs font-mono-nums">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-400 uppercase text-[10px]">
+                        <th className="pb-3">Payout Date</th>
+                        <th className="pb-3">Orders</th>
+                        <th className="pb-3">Gross Amount</th>
+                        <th className="pb-3">Platform Fee</th>
+                        <th className="pb-3">Net Payout</th>
+                        <th className="pb-3">Status & UTR Reference</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {settlements.map(s => (
+                        <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-3.5 font-semibold text-slate-900">{s.date}</td>
+                          <td className="py-3.5 text-slate-600">{s.totalOrders} visits</td>
+                          <td className="py-3.5 font-bold text-slate-900">₹{s.grossAmount}</td>
+                          <td className="py-3.5 text-slate-500">-₹{s.platformFee}</td>
+                          <td className="py-3.5 font-bold text-emerald-700 text-sm">₹{s.netPayout}</td>
+                          <td className="py-3.5 font-sans">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              s.status === 'SETTLED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}>
+                              {s.status}
+                            </span>
+                            {s.payoutUtr && (
+                              <span className="text-[11px] text-slate-500 font-mono-nums block mt-1 font-medium">{s.payoutUtr}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -638,75 +727,78 @@ export const OwnerDashboard: React.FC = () => {
         {activeTab === 'settings' && (
           <div className="bg-white p-6 sm:p-8 rounded-xl border border-slate-200 shadow-xs space-y-6 max-w-3xl">
             <div>
-              <h1 className="text-lg font-bold text-slate-900">Station Configuration</h1>
-              <p className="text-xs text-slate-500">Forecourt parameters, operating hours, and merchant details</p>
+              <h1 className="text-lg font-bold text-slate-900">Station Registration Profile</h1>
+              <p className="text-xs text-slate-500">Authoritative station metadata stored on FuelSlot</p>
             </div>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div className="sm:col-span-2">
                 <label className="text-slate-600 font-medium block mb-1">Station Name</label>
-                <input
-                  type="text"
-                  defaultValue={currentPump.name}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900 font-medium"
-                />
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-medium">
+                  {currentPump.name}
+                </div>
               </div>
 
               <div className="sm:col-span-2">
                 <label className="text-slate-600 font-medium block mb-1">Address</label>
-                <input
-                  type="text"
-                  defaultValue={currentPump.address}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900"
-                />
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900">
+                  {currentPump.address} ({currentPump.city})
+                </div>
               </div>
 
               <div>
                 <label className="text-slate-600 font-medium block mb-1">Contact Phone</label>
-                <input
-                  type="text"
-                  defaultValue="+91 98401 23456"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums"
-                />
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
+                  {currentPump.phone || 'Not provided'}
+                </div>
               </div>
 
               <div>
                 <label className="text-slate-600 font-medium block mb-1">Operating Hours</label>
-                <input
-                  type="text"
-                  defaultValue="06:00 AM – 11:30 PM"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums"
-                />
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
+                  {currentPump.openHours || 'Not specified'}
+                </div>
               </div>
 
               <div>
-                <label className="text-slate-600 font-medium block mb-1">Express Bay Allocation</label>
-                <input
-                  type="text"
-                  defaultValue="Bay 1 & Bay 2 (Express Only)"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900"
-                />
+                <label className="text-slate-600 font-medium block mb-1">Coordinates</label>
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
+                  {currentPump.latitude != null && currentPump.longitude != null
+                    ? `${currentPump.latitude}, ${currentPump.longitude}`
+                    : 'Not set'}
+                </div>
               </div>
 
               <div>
-                <label className="text-slate-600 font-medium block mb-1">Buffer Interval Between Slots</label>
-                <input
-                  type="text"
-                  defaultValue="5 Minutes"
-                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900"
-                />
+                <label className="text-slate-600 font-medium block mb-1">Concurrent Bay Capacity</label>
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
+                  {currentPump.slotCapacity || 4} bays / window
+                </div>
               </div>
-            </div>
 
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-              <span className="text-xs text-slate-500">Changes apply to future booking slots immediately.</span>
-              <Button size="md" onClick={() => alert('Settings saved successfully!')}>
-                Save Profile
-              </Button>
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">GSTIN</label>
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
+                  {currentPump.businessDetails?.gstin || 'Not provided'}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-600 font-medium block mb-1">PESO License Number</label>
+                <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
+                  {currentPump.businessDetails?.licenseNumber || 'Not provided'}
+                </div>
+              </div>
             </div>
           </div>
         )}
       </main>
+
+      <PumpRegistrationModal
+        isOpen={showRegisterModal}
+        onClose={() => setShowRegisterModal(false)}
+        onSuccess={loadDashboard}
+      />
     </div>
   );
 };

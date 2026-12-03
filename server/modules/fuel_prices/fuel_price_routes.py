@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from server.middleware.auth import get_current_user, require_roles
+from server.middleware.authorization import assert_pump_access, is_platform_operator
 from server.modules.fuel_prices.fuel_price_service import fuel_price_service
 from server.database.repositories.fuel_price_repository import fuel_price_repository
 
@@ -74,12 +75,11 @@ def get_nearby_pumps_with_prices(
 def create_pump_fuel_price(
     pump_id: str,
     req: CreateFuelPriceRequest,
-    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "manager", "platform_operator"]))
+    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "platform_operator"]))
 ):
-    """Owner / Admin: Submit or update fuel price for station."""
-    from server.utils.errors import ForbiddenError
-    if user.get("role") == "owner" and user.get("pumpId") and user.get("pumpId") != pump_id:
-        raise ForbiddenError("Access denied: You cannot modify fuel prices for another petrol station.")
+    """Owner / Platform Operator: Submit or update fuel price for station."""
+    if not is_platform_operator(user):
+        assert_pump_access(user, pump_id, allow_operator=False)
 
     return fuel_price_service.update_pump_price(
         pump_id=pump_id,
@@ -97,12 +97,12 @@ def update_pump_fuel_price(
     pump_id: str,
     price_id: str,
     req: UpdateFuelPriceRequest,
-    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "manager", "platform_operator"]))
+    user: dict[str, Any] = Depends(require_roles(["owner", "admin", "platform_operator"]))
 ):
-    """Owner / Admin: Update an existing fuel price."""
-    from server.utils.errors import ForbiddenError, NotFoundError
-    if user.get("role") == "owner" and user.get("pumpId") and user.get("pumpId") != pump_id:
-        raise ForbiddenError("Access denied: You cannot modify fuel prices for another petrol station.")
+    """Owner / Platform Operator: Update an existing fuel price."""
+    from server.utils.errors import NotFoundError
+    if not is_platform_operator(user):
+        assert_pump_access(user, pump_id, allow_operator=False)
 
     price_record = fuel_price_repository.get_price_by_id(price_id)
     if not price_record:
@@ -128,7 +128,7 @@ def admin_list_fuel_prices(
     brand: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
-    user: dict[str, Any] = Depends(require_roles(["admin"]))
+    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
 ):
     """Admin: Filter and inspect all fuel prices across stations."""
     return fuel_price_repository.admin_get_fuel_prices(
@@ -143,7 +143,7 @@ def admin_list_fuel_prices(
 @router.post("/admin/fuel-prices/{price_id}/verify")
 def admin_verify_fuel_price(
     price_id: str,
-    user: dict[str, Any] = Depends(require_roles(["admin"]))
+    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
 ):
     """Admin: Mark a price as verified."""
     return fuel_price_service.admin_verify_price(price_id, user, approve=True)
@@ -152,7 +152,7 @@ def admin_verify_fuel_price(
 @router.post("/admin/fuel-prices/{price_id}/reject")
 def admin_reject_fuel_price(
     price_id: str,
-    user: dict[str, Any] = Depends(require_roles(["admin"]))
+    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
 ):
     """Admin: Reject / flag price change."""
     return fuel_price_service.admin_verify_price(price_id, user, approve=False)
@@ -162,7 +162,7 @@ def admin_reject_fuel_price(
 def admin_override_fuel_price(
     price_id: str,
     req: AdminOverrideRequest,
-    user: dict[str, Any] = Depends(require_roles(["admin"]))
+    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
 ):
     """Admin: Force override price value with audit log."""
     price_record = fuel_price_repository.get_price_by_id(price_id)
@@ -185,7 +185,7 @@ def admin_override_fuel_price(
 def admin_get_price_audit_logs(
     pumpId: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
-    user: dict[str, Any] = Depends(require_roles(["admin"]))
+    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
 ):
     """Admin: Fetch complete audit log of price modifications."""
     return fuel_price_repository.get_audit_logs(pump_id=pumpId, limit=limit)

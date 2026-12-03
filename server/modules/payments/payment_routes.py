@@ -1,11 +1,20 @@
 # server/modules/payments/payment_routes.py — Razorpay payment API endpoints
+import hashlib
+import json
 from typing import Any, Optional
 from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
 from server.config import config
+from server.database.connection import get_db, now_utc_iso
+from server.database.repositories.booking_repository import booking_repository
+from server.database.repositories.payment_repository import payment_repository
 from server.middleware.auth import get_current_user
+from server.middleware.authorization import assert_booking_access
 from server.modules.payments.payment_service import payment_service
 from server.modules.payments.razorpay_client import razorpay_client
+from server.utils.errors import NotFoundError
 from server.utils.logger import create_logger
 
 log = create_logger("PaymentRoutes")
@@ -38,12 +47,21 @@ class RefundRequest(BaseModel):
     reason: Optional[str] = "Fueling variance or cancellation"
 
 
+def _require_owned_booking(booking_id: str, user: dict[str, Any], allow_station_staff: bool = False) -> dict[str, Any]:
+    booking = booking_repository.find_by_id(booking_id)
+    if not booking:
+        raise NotFoundError("Booking", booking_id)
+    assert_booking_access(user, booking, allow_station_staff=allow_station_staff)
+    return booking
+
+
 @router.post("/refund")
 async def refund_payment(
     req: RefundRequest,
-    _user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Process a thread-safe refund for a booking with duplicate prevention and financial validation."""
+    """Process a thread-safe refund for an owned booking with duplicate prevention and financial validation."""
+    _require_owned_booking(req.bookingId, user, allow_station_staff=True)
     return payment_service.refund_booking(
         booking_id=req.bookingId,
         refund_amount=req.refundAmount,
@@ -56,7 +74,8 @@ async def create_payment_order(
     req: CreateOrderRequest,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Create a new Razorpay payment order for an awaiting-payment booking."""
+    """Create a new Razorpay payment order for an owned awaiting-payment booking."""
+    _require_owned_booking(req.bookingId, user, allow_station_staff=False)
     return payment_service.create_order(
         booking_id=req.bookingId,
         customer_id=user.get("userId"),
@@ -66,9 +85,10 @@ async def create_payment_order(
 @router.post("/verify")
 async def verify_payment(
     req: VerifyPaymentRequest,
-    _user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Verify Razorpay payment signature and mark booking as confirmed."""
+    """Verify Razorpay payment signature and mark owned booking as confirmed."""
+    _require_owned_booking(req.bookingId, user, allow_station_staff=False)
     return payment_service.verify_payment(
         booking_id=req.bookingId,
         razorpay_order_id=req.razorpayOrderId,
@@ -81,9 +101,10 @@ async def verify_payment(
 @router.post("/fail")
 async def record_payment_failure(
     req: PaymentFailRequest,
-    _user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Record customer cancellation or gateway failure for audit and real-time updates."""
+    """Record customer cancellation or gateway failure for owned booking."""
+    _require_owned_booking(req.bookingId, user, allow_station_staff=False)
     return payment_service.record_failure(
         booking_id=req.bookingId,
         razorpay_order_id=req.razorpayOrderId,
@@ -95,75 +116,129 @@ async def record_payment_failure(
 @router.get("/booking/{booking_id}")
 async def get_booking_payment(
     booking_id: str,
-    _user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> Optional[dict[str, Any]]:
-    """Retrieve transaction audit log for a given booking."""
+    """Retrieve transaction audit log for a given owned booking."""
+    _require_owned_booking(booking_id, user, allow_station_staff=True)
     return payment_service.get_payment_status(booking_id)
+
+
+@router.get("/booking/{booking_id}/history")
+async def get_booking_payment_history(
+    booking_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """Retrieve full transaction history for an owned booking."""
+    _require_owned_booking(booking_id, user, allow_station_staff=True)
+    return payment_service.get_payment_history(booking_id)
 
 
 @router.post("/webhook")
 async def razorpay_webhook(
     request: Request,
     x_razorpay_signature: Optional[str] = Header(None, alias="X-Razorpay-Signature"),
-) -> dict[str, Any]:
-    """Receive asynchronous webhook events from Razorpay."""
+    x_razorpay_event_id: Optional[str] = Header(None, alias="X-Razorpay-Event-Id"),
+) -> Any:
+    """Receive asynchronous webhook events from Razorpay with raw-body verification & durable event deduplication."""
     body_bytes = await request.body()
     body_str = body_bytes.decode("utf-8")
 
-    # In production or strict mode, missing signature header must be rejected
+    # 1. Signature presence check
     if not x_razorpay_signature:
-        if config.is_production or not config.demo_mode_allowed:
-            log.warn("Missing X-Razorpay-Signature header on webhook call")
-            from fastapi.responses import JSONResponse
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={"status": "error", "message": "Missing X-Razorpay-Signature header"},
-            )
+        log.warn("Missing X-Razorpay-Signature header on webhook call")
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"status": "error", "message": "Missing X-Razorpay-Signature header"},
+        )
 
-    # Cryptographic HMAC verification
-    verified = razorpay_client.verify_webhook_signature(body_str, x_razorpay_signature or "")
+    # 2. Cryptographic HMAC verification against exact raw request body
+    verified = razorpay_client.verify_webhook_signature(body_str, x_razorpay_signature)
     if not verified:
         log.warn("Invalid Razorpay webhook signature received; rejecting with 400")
-        from fastapi.responses import JSONResponse
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"status": "error", "message": "Invalid webhook signature"},
         )
 
     try:
-        event_data = await request.json()
-        event_type = event_data.get("event")
-        log.info(f"Received verified Razorpay webhook event: {event_type}")
+        event_data = json.loads(body_str)
+        event_type = event_data.get("event") or "unknown"
+        payload = event_data.get("payload", {})
+        payment_entity = payload.get("payment", {}).get("entity", {})
+        refund_entity = payload.get("refund", {}).get("entity", {})
+        order_entity = payload.get("order", {}).get("entity", {})
 
-        if event_type == "payment.captured":
-            payment_entity = event_data.get("payload", {}).get("payment", {}).get("entity", {})
-            notes = payment_entity.get("notes", {})
-            booking_id = notes.get("bookingId")
-            order_id = payment_entity.get("order_id")
-            payment_id = payment_entity.get("id")
+        order_id = payment_entity.get("order_id") or order_entity.get("id")
+        payment_id = payment_entity.get("id") or refund_entity.get("payment_id")
+        notes = payment_entity.get("notes") or order_entity.get("notes") or refund_entity.get("notes") or {}
+        booking_id = notes.get("bookingId")
+        if not booking_id and order_id:
+            tx_lookup = payment_repository.find_by_order_id(order_id)
+            if tx_lookup:
+                booking_id = tx_lookup.get("bookingId")
 
-            if booking_id and order_id and payment_id:
-                # Idempotency check: If this payment transaction has already been captured, do not re-process
-                from server.database.repositories.payment_repository import payment_repository
-                existing_tx = payment_repository.find_by_payment_id(payment_id)
-                if existing_tx and existing_tx.get("status") == "CAPTURED":
-                    log.info(f"Webhook payment {payment_id} already captured; returning idempotent success")
-                    return {"status": "processed", "idempotent": True}
+        # 3. Durable idempotent deduplication using x-razorpay-event-id (or deterministic body hash fallback)
+        dedup_event_id = (x_razorpay_event_id or "").strip() or (
+            f"sha256:{hashlib.sha256(body_bytes).hexdigest()}"
+        )
 
-                # Synchronize payment status with webhook_verified flag
-                payment_service.verify_payment(
-                    booking_id=booking_id,
-                    razorpay_order_id=order_id,
-                    razorpay_payment_id=payment_id,
-                    razorpay_signature=x_razorpay_signature or "webhook_verified",
-                    method=payment_entity.get("method", "RAZORPAY"),
-                    webhook_verified=True,
-                )
+        db = get_db()
+        existing_evt = db.execute(
+            "SELECT event_id, status FROM razorpay_webhook_events WHERE event_id = ?",
+            (dedup_event_id,),
+        ).fetchone()
+        if existing_evt:
+            log.info(f"Duplicate Razorpay webhook event {dedup_event_id} ({event_type}); returning idempotent 200")
+            return {"status": "processed", "idempotent": True, "eventId": dedup_event_id}
 
-        return {"status": "processed", "idempotent": False}
+        now_iso = now_utc_iso()
+        db.execute(
+            """
+            INSERT INTO razorpay_webhook_events (
+                event_id, event_type, payload, status, created_at
+            ) VALUES (?, ?, ?, 'RECEIVED', ?)
+            """,
+            (dedup_event_id, event_type, body_str, now_iso),
+        )
+        db.commit()
+
+        log.info(f"Processing verified Razorpay webhook event: {event_type} (eventId: {dedup_event_id})")
+
+        if event_type in ("payment.captured", "order.paid") and booking_id and order_id and payment_id:
+            payment_service.verify_payment(
+                booking_id=booking_id,
+                razorpay_order_id=order_id,
+                razorpay_payment_id=payment_id,
+                razorpay_signature=x_razorpay_signature,
+                method=payment_entity.get("method", "RAZORPAY"),
+                webhook_verified=True,
+                captured_amount_paise=payment_entity.get("amount"),
+            )
+        elif event_type == "payment.failed" and booking_id:
+            payment_service.record_failure(
+                booking_id=booking_id,
+                razorpay_order_id=order_id,
+                error_code=payment_entity.get("error_code") or "GATEWAY_FAILED",
+                error_description=payment_entity.get("error_description") or "Payment failed at gateway",
+            )
+        elif event_type in ("refund.processed", "refund.created") and payment_id:
+            refund_id = refund_entity.get("id") or f"rfnd_{dedup_event_id}"
+            payment_service.reconcile_webhook_refund(
+                payment_id=payment_id,
+                refund_id=refund_id,
+                refund_amount_paise=refund_entity.get("amount"),
+                refund_status=refund_entity.get("status", "processed"),
+            )
+
+        db.execute(
+            "UPDATE razorpay_webhook_events SET status = 'PROCESSED', processed_at = ? WHERE event_id = ?",
+            (now_utc_iso(), dedup_event_id),
+        )
+        db.commit()
+
+        return {"status": "processed", "idempotent": False, "eventId": dedup_event_id}
     except Exception as exc:
         log.error(f"Error handling webhook: {exc}")
-        from fastapi.responses import JSONResponse
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={"status": "error", "message": str(exc)},

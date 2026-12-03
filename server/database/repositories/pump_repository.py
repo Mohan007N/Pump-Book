@@ -2,7 +2,7 @@
 import json
 import time
 from typing import Any, Optional
-from server.database.connection import get_db
+from server.database.connection import get_db, now_utc_iso
 
 
 def deserialize_pump(row: Any) -> dict[str, Any]:
@@ -14,6 +14,16 @@ def deserialize_pump(row: Any) -> dict[str, Any]:
     data["prices"] = json.loads(prices) if isinstance(prices, str) else (prices or {})
     amenities = data.get("amenities")
     data["amenities"] = json.loads(amenities) if isinstance(amenities, str) else (amenities or [])
+    bd = data.get("businessDetails")
+    if isinstance(bd, str):
+        try:
+            data["businessDetails"] = json.loads(bd)
+        except Exception:
+            pass
+    status = (data.get("approvalStatus") or "PENDING").upper()
+    data["isPartner"] = True
+    data["bookingAvailable"] = status == "APPROVED"
+    data["sourceType"] = "PARTNER"
     return data
 
 
@@ -132,75 +142,74 @@ class PumpRepository:
         fuels = p.get("fuels", ["petrol", "diesel"])
         prices = p.get("prices", {})
         amenities = p.get("amenities", [])
+        business_details = p.get("businessDetails")
+        now = now_utc_iso()
 
-        # Check if ownerId column exists
         cursor = db.execute("PRAGMA table_info(pumps)")
-        columns = [row["name"] if isinstance(row, dict) else row[1] for row in cursor.fetchall()]
-        has_owner_col = "ownerId" in columns
+        columns = {row["name"] if isinstance(row, dict) else row[1] for row in cursor.fetchall()}
 
-        if has_owner_col:
-            db.execute("""
-                INSERT INTO pumps (
-                  id, name, brand, area, address, city, distanceKm, rating, totalReviews,
-                  isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
-                  amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone, ownerId
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                pump_id, p.get("name", "New Station"), p.get("brand", "HP"),
-                p.get("area", "City Center"), p.get("address", ""),
-                p.get("city", "Chennai"), p.get("distanceKm", 3.5),
-                p.get("rating", 5.0), p.get("totalReviews", 0),
-                1 if p.get("isOpen") is not False else 0,
-                p.get("openHours", "24 Hours Open"),
-                p.get("availableSlotsCount", 16),
-                p.get("approxServiceTime", "6-8 mins"),
-                json.dumps(fuels) if not isinstance(fuels, str) else fuels,
-                json.dumps(prices) if not isinstance(prices, str) else prices,
-                json.dumps(amenities) if not isinstance(amenities, str) else amenities,
-                p.get("imageUrl", ""), p.get("phone", ""),
-                p.get("approvalStatus", "PENDING"),
-                p.get("latitude"), p.get("longitude"),
-                p.get("state", "Tamil Nadu"), p.get("country", "India"),
-                p.get("timezone", "Asia/Kolkata"),
-                p.get("ownerId")
-            ))
-        else:
-            db.execute("""
-                INSERT INTO pumps (
-                  id, name, brand, area, address, city, distanceKm, rating, totalReviews,
-                  isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
-                  amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                pump_id, p.get("name", "New Station"), p.get("brand", "HP"),
-                p.get("area", "City Center"), p.get("address", ""),
-                p.get("city", "Chennai"), p.get("distanceKm", 3.5),
-                p.get("rating", 5.0), p.get("totalReviews", 0),
-                1 if p.get("isOpen") is not False else 0,
-                p.get("openHours", "24 Hours Open"),
-                p.get("availableSlotsCount", 16),
-                p.get("approxServiceTime", "6-8 mins"),
-                json.dumps(fuels) if not isinstance(fuels, str) else fuels,
-                json.dumps(prices) if not isinstance(prices, str) else prices,
-                json.dumps(amenities) if not isinstance(amenities, str) else amenities,
-                p.get("imageUrl", ""), p.get("phone", ""),
-                p.get("approvalStatus", "PENDING"),
-                p.get("latitude"), p.get("longitude"),
-                p.get("state", "Tamil Nadu"), p.get("country", "India"),
-                p.get("timezone", "Asia/Kolkata")
-            ))
+        col_values: list[tuple[str, Any]] = [
+            ("id", pump_id),
+            ("name", p.get("name", "New Station")),
+            ("brand", p.get("brand", "HP")),
+            ("area", p.get("area", "")),
+            ("address", p.get("address", "")),
+            ("city", p.get("city", "")),
+            ("distanceKm", p.get("distanceKm")),
+            ("rating", p.get("rating", 0.0)),
+            ("totalReviews", p.get("totalReviews", 0)),
+            ("isOpen", 1 if p.get("isOpen") is not False else 0),
+            ("openHours", p.get("openHours", "06:00 AM - 11:00 PM")),
+            ("availableSlotsCount", p.get("availableSlotsCount", p.get("slotCapacity", 4))),
+            ("approxServiceTime", p.get("approxServiceTime", "6-8 mins")),
+            ("fuels", json.dumps(fuels) if not isinstance(fuels, str) else fuels),
+            ("prices", json.dumps(prices) if not isinstance(prices, str) else prices),
+            ("amenities", json.dumps(amenities) if not isinstance(amenities, str) else amenities),
+            ("imageUrl", p.get("imageUrl", "")),
+            ("phone", p.get("phone", "")),
+            ("approvalStatus", p.get("approvalStatus", "PENDING")),
+            ("latitude", p.get("latitude")),
+            ("longitude", p.get("longitude")),
+            ("state", p.get("state", "")),
+            ("country", p.get("country", "India")),
+            ("timezone", p.get("timezone", "Asia/Kolkata")),
+        ]
+        if "ownerId" in columns:
+            col_values.append(("ownerId", p.get("ownerId")))
+        if "businessDetails" in columns and business_details is not None:
+            col_values.append(("businessDetails", json.dumps(business_details) if not isinstance(business_details, str) else business_details))
+        if "submittedAt" in columns:
+            col_values.append(("submittedAt", now))
+        if "slotCapacity" in columns:
+            col_values.append(("slotCapacity", int(p.get("slotCapacity") or 4)))
+
+        cols_sql = ", ".join(c for c, _ in col_values)
+        placeholders = ", ".join("?" for _ in col_values)
+        vals = tuple(v for _, v in col_values)
+        db.execute(f"INSERT INTO pumps ({cols_sql}) VALUES ({placeholders})", vals)
         db.commit()
         return PumpRepository.find_by_id(pump_id)  # type: ignore
 
     @staticmethod
-    def update_status(pump_id: str, status: str) -> bool:
+    def update_status(pump_id: str, status: str, reason: Optional[str] = None) -> bool:
         db = get_db()
-        cursor = db.execute(
-            "UPDATE pumps SET approvalStatus = ?, updatedAt = datetime('now') WHERE id = ?",
-            (status, pump_id)
-        )
+        now = now_utc_iso()
+        cursor = db.execute("PRAGMA table_info(pumps)")
+        columns = {row["name"] if isinstance(row, dict) else row[1] for row in cursor.fetchall()}
+
+        set_parts = ["approvalStatus = ?", "updatedAt = ?"]
+        params: list[Any] = [status, now]
+        if "reviewedAt" in columns:
+            set_parts.append("reviewedAt = ?")
+            params.append(now)
+        if "rejectionReason" in columns and reason is not None:
+            set_parts.append("rejectionReason = ?")
+            params.append(reason)
+        params.append(pump_id)
+
+        cur = db.execute(f"UPDATE pumps SET {', '.join(set_parts)} WHERE id = ?", tuple(params))
         db.commit()
-        return cursor.rowcount > 0
+        return cur.rowcount > 0
 
     @staticmethod
     def search(filters: dict[str, Any]) -> list[dict[str, Any]]:

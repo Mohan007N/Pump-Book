@@ -1,6 +1,7 @@
-# server/jobs/job_queue.py — Async background job queue runner
+# server/jobs/job_queue.py — Async background job queue runner with Redis leader locks
 import asyncio
 from typing import Callable, Optional
+from server.infrastructure.redis_client import redis_client
 from server.utils.logger import create_logger
 
 log = create_logger("JobQueue")
@@ -23,15 +24,34 @@ def register_job(name: str, handler: Callable, interval_seconds: int) -> None:
     log.info(f"Job registered: {name}", {"interval": f"{interval_seconds}s"})
 
 
+async def run_with_leader_lock(job_name: str, handler: Callable, lock_ttl: float = 30.0) -> bool:
+    """
+    Execute a scheduled handler only if this worker acquires the distributed Redis lock.
+    Prevents duplicate job execution across multi-worker Gunicorn/Kubernetes replicas.
+    """
+    lock_key = f"leader:{job_name}"
+    token = redis_client.acquire_lock(lock_key, timeout_seconds=max(5.0, lock_ttl))
+    if not token:
+        log.debug(f"Skipping job '{job_name}'; leader lock held by another worker")
+        return False
+
+    try:
+        if asyncio.iscoroutinefunction(handler):
+            await handler()
+        else:
+            handler()
+        return True
+    finally:
+        redis_client.release_lock(lock_key, token)
+
+
 async def _run_job_loop(job: Job) -> None:
     # Run once after a brief startup delay (3 seconds)
     await asyncio.sleep(3)
+    lock_ttl = min(300.0, max(10.0, float(job.interval_seconds) * 0.9))
     while job.running:
         try:
-            if asyncio.iscoroutinefunction(job.handler):
-                await job.handler()
-            else:
-                job.handler()
+            await run_with_leader_lock(job.name, job.handler, lock_ttl=lock_ttl)
         except Exception as err:
             log.error(f"Job '{job.name}' failed", {"error": str(err)})
 

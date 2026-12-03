@@ -1,10 +1,10 @@
 # server/modules/bookings/booking_service.py
 from datetime import datetime, timezone, timedelta
-import hashlib
-import hmac
 from typing import Any, Optional
 from server.config import config
+from server.database.connection import get_db, now_utc_iso
 from server.database.repositories.booking_repository import booking_repository
+from server.database.repositories.pump_repository import pump_repository
 from server.database.repositories.slot_repository import slot_repository
 from server.utils.currency import rupees_to_paise, paise_to_rupees, calculate_refund_paise
 from server.utils.errors import NotFoundError, ConflictError, ValidationError
@@ -59,8 +59,15 @@ class BookingService:
         page: int = 1,
         limit: int = 50,
     ) -> dict[str, Any]:
-        target_user = user_id or "user-customer-demo"
-        all_user_bookings = booking_repository.find_by_customer_id(target_user)
+        if not user_id:
+            return {
+                "bookings": [],
+                "total": 0,
+                "page": page,
+                "limit": limit,
+                "stats": {"all": 0, "upcoming": 0, "completed": 0, "cancelled": 0},
+            }
+        all_user_bookings = booking_repository.find_by_customer_id(user_id)
 
         upcoming_statuses = {"CONFIRMED", "ARRIVING", "ARRIVED", "FUELING", "AWAITING_PAYMENT", "HOLDING", "INITIATED", "QR_VALIDATED"}
         completed_statuses = {"COMPLETED"}
@@ -121,138 +128,170 @@ class BookingService:
 
     @staticmethod
     def create_booking(params: dict[str, Any]) -> dict[str, Any]:
-        pump = params.get("pump") or {}
-        date_str = params.get("date")
-        time_slot = params.get("timeSlot")
-        fuel_type = params.get("fuelType")
-        estimated_amount = params.get("estimatedAmount")
+        pump_input = params.get("pump") or {}
+        pump_id = pump_input.get("id") or params.get("pumpId")
+        date_str = (params.get("date") or "").strip()
+        time_slot = (params.get("timeSlot") or "").strip()
+        fuel_type = (params.get("fuelType") or "").strip()
+        estimated_amount_raw = params.get("estimatedAmount")
+        customer_id = params.get("customerId")
 
-        if not pump or not date_str or not time_slot or not fuel_type or not estimated_amount:
-            raise ValidationError("Missing required booking fields")
+        if not pump_id or not date_str or not time_slot or not fuel_type or estimated_amount_raw is None:
+            raise ValidationError("Missing required booking fields (station, date, slot, fuel type, amount)")
 
-        from server.database.connection import get_db
+        try:
+            estimated_amount = round(float(estimated_amount_raw), 2)
+        except (TypeError, ValueError):
+            raise ValidationError("Invalid fuel amount")
+
+        if estimated_amount < 50.0 or estimated_amount > 100000.0:
+            raise ValidationError("Booking amount must be between ₹50 and ₹1,00,000.")
+
+        # 1. Authoritative Station & Approval Validation from DB (never trust frontend pump object)
+        db_pump = pump_repository.find_by_id(pump_id)
+        if not db_pump:
+            raise NotFoundError("Petrol pump station", pump_id)
+
+        if (db_pump.get("approvalStatus") or "").upper() != "APPROVED":
+            raise ValidationError("This station is not approved for FuelSlot bookings.")
+
+        if not db_pump.get("isOpen", True):
+            raise ValidationError("This petrol station is currently closed.")
+
+        station_fuels = [str(f).strip().lower() for f in (db_pump.get("fuels") or [])]
+        fuel_type_clean = fuel_type.lower()
+        if station_fuels and not any(
+            fuel_type_clean == sf or fuel_type_clean in sf or sf in fuel_type_clean
+            for sf in station_fuels
+        ):
+            raise ValidationError(f"Fuel type '{fuel_type}' is not dispensed at {db_pump['name']}.")
+
+        # 2. Prevent duplicate active booking by same customer for same pump/date/window
+        if customer_id:
+            dup = booking_repository.find_duplicate_active(str(customer_id), pump_id, date_str, time_slot)
+            if dup:
+                raise ConflictError(
+                    f"You already have an active reservation ({dup['id']}) for {db_pump['name']} at {time_slot} on {date_str}."
+                )
+
+        # 3. Authoritative Station-Specific Fuel Price Lookup (never trust frontend price or fabricate)
+        from server.database.repositories.fuel_price_repository import fuel_price_repository
+        pump_prices = fuel_price_repository.get_prices_for_pump(pump_id)
+
+        fuel_rate: Optional[float] = None
+        chosen_product_id = f"prod-{fuel_type_clean}"
+        price_source = "PUMP_VERIFIED"
+
+        for p in pump_prices:
+            cat = (p.get("fuelCategory") or "").lower()
+            prod_id = (p.get("fuelProductId") or "").lower()
+            prod_name = (p.get("productName") or "").lower()
+            if (
+                fuel_type_clean == cat
+                or fuel_type_clean in cat
+                or fuel_type_clean in prod_id
+                or prod_id in fuel_type_clean
+                or fuel_type_clean in prod_name
+            ):
+                fuel_rate = float(p["pricePerUnit"])
+                chosen_product_id = p["fuelProductId"]
+                price_source = p["source"]
+                break
+
+        if fuel_rate is None:
+            authoritative_prices = db_pump.get("prices") or {}
+            for k, v in authoritative_prices.items():
+                if str(k).strip().lower() == fuel_type_clean and float(v) > 0:
+                    fuel_rate = float(v)
+                    price_source = "PUMP_VERIFIED"
+                    break
+
+        if fuel_rate is None or fuel_rate <= 0:
+            raise ValidationError(
+                f"Authoritative live price for '{fuel_type}' is not available at {db_pump['name']}. "
+                "Please ask the station owner to update fuel prices."
+            )
+
+        # 4. Strict Atomic Concurrency Slot Locking
         db = get_db()
-        pump_id = pump.get("id")
-
-        # ─── Strict Atomic Concurrency Slot Locking ─────────────
+        slot_capacity = int(db_pump.get("slotCapacity") or 4)
         slot = slot_repository.find_slot(pump_id, date_str, time_slot)
         if not slot:
-            slot_repository.generate_slots(pump_id, date_str)
+            slot_repository.generate_slots(pump_id, date_str, capacity=slot_capacity)
             slot = slot_repository.find_slot(pump_id, date_str, time_slot)
 
         if not slot:
-            from server.database.connection import get_db
             from server.utils.helpers import generate_id, get_slot_group
-            db = get_db()
             db.execute("""
-                INSERT OR IGNORE INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)
-                VALUES (?, ?, ?, ?, ?, 4, 0, 'AVAILABLE', 0)
-            """, (generate_id("slot"), pump_id, date_str, time_slot, get_slot_group(time_slot)))
+                INSERT INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)
+                VALUES (?, ?, ?, ?, ?, ?, 0, 'AVAILABLE', 0)
+                ON CONFLICT(pumpId, date, timeWindow) DO NOTHING
+            """, (generate_id("slot"), pump_id, date_str, time_slot, get_slot_group(time_slot), slot_capacity))
             db.commit()
+            slot = slot_repository.find_slot(pump_id, date_str, time_slot)
 
         locked = slot_repository.lock_slot(pump_id, date_str, time_slot)
         if not locked:
             raise ConflictError("This slot is no longer available. Please choose another time.")
 
-
         try:
-            # ─── Fuel Price Snapshot & Verification ─────────────
-            from server.database.repositories.fuel_price_repository import fuel_price_repository
-            pump_prices = fuel_price_repository.get_prices_for_pump(pump_id)
-            
-            fuel_rate = None
-            chosen_product_id = f"prod-{fuel_type}"
-            price_source = "PUMP_VERIFIED"
-
-            fuel_type_clean = fuel_type.strip().lower()
-            for p in pump_prices:
-                cat = (p.get("fuelCategory") or "").lower()
-                prod_id = (p.get("fuelProductId") or "").lower()
-                if fuel_type_clean in cat or fuel_type_clean in prod_id or prod_id in fuel_type_clean:
-                    fuel_rate = float(p["pricePerUnit"])
-                    chosen_product_id = p["fuelProductId"]
-                    price_source = p["source"]
-                    break
-
-            # Fallback to pump.prices or market rates
-            if fuel_rate is None:
-                prices = pump.get("prices", {})
-                for k, v in prices.items():
-                    if str(k).strip().lower() == fuel_type_clean and float(v) > 0:
-                        fuel_rate = float(v)
-                        price_source = "AREA_INDICATIVE"
-                        break
-
-            if fuel_rate is None or fuel_rate <= 0:
-                defaults = {
-                    "petrol": 102.63,
-                    "diesel": 94.24,
-                    "cng": 86.50,
-                    "power": 110.50,
-                    "speed": 110.50,
-                    "premium": 112.00,
-                    "xp95": 111.00,
-                }
-                fuel_rate = defaults.get(fuel_type_clean, 102.63)
-                price_source = "INDICATIVE_MARKET_DEFAULT"
-
-            # Financial correctness: exact integer paise arithmetic (0 reservation fee for customer)
+            # Server-side authoritative financial calculation in integer paise
             estimated_paise = rupees_to_paise(estimated_amount)
-            convenience_fee_paise = rupees_to_paise(0.0)
+            convenience_fee_paise = rupees_to_paise(float(getattr(config, "BOOKING_FEE_RUPEES", 0.0) or 0.0))
             total_paid_paise = estimated_paise + convenience_fee_paise
             total_paid = paise_to_rupees(total_paid_paise)
-            estimated_litres = round(float(estimated_amount) / fuel_rate, 2)
+            estimated_litres = round(estimated_amount / fuel_rate, 2)
             convenience_fee = paise_to_rupees(convenience_fee_paise)
 
             date_time_str = format_date_time()
             booking_id = generate_booking_id()
-            vehicle_number = (params.get("vehicleNumber") or "TN 09 BX 4589").upper()
+            vehicle_number = (params.get("vehicleNumber") or "").strip().upper() or "UNSPECIFIED"
 
-            # Security: Never trust frontend payment status.
-            # Any booking created via RAZORPAY, or in production mode, starts in AWAITING_PAYMENT.
+            # Unpaid reservations expire after 15 minutes unless confirmed via Razorpay webhook/verification
             is_razorpay = (params.get("paymentMethod") or "").upper() == "RAZORPAY" or config.is_production
             payment_status = "AWAITING_PAYMENT" if is_razorpay else "PAID"
             booking_status = "AWAITING_PAYMENT" if is_razorpay else "CONFIRMED"
+            expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ") if is_razorpay else None
 
             timeline = [
                 {
                     "status": "Booked",
                     "time": date_time_str,
                     "completed": True,
-                    "description": "Slot window reserved — awaiting payment" if is_razorpay else "Slot window reserved & prepaid",
+                    "description": "Slot hold created — awaiting payment" if is_razorpay else "Slot window reserved & prepaid",
                 },
                 {
                     "status": "Payment Confirmed",
                     "time": "—" if is_razorpay else date_time_str,
                     "completed": not is_razorpay,
-                    "description": f"Prepaid Rs.{total_paid} via {params.get('paymentMethod', 'RAZORPAY')}",
+                    "description": f"Amount ₹{total_paid:.2f} via {params.get('paymentMethod', 'RAZORPAY')}",
                 },
                 {
                     "status": "QR Pass Generated",
                     "time": "—" if is_razorpay else date_time_str,
                     "completed": not is_razorpay,
-                    "description": "Boarding pass ready for forecourt scan",
+                    "description": "Issued upon payment confirmation" if is_razorpay else "Single-use cryptographic pass issued",
                 },
-                {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Estimated arrival in 15 mins"},
-                {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser Bay 1 active"},
-                {"status": "Completed", "time": "—", "completed": False, "description": "Meter reconciled & receipt issued"},
+                {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Proceed to forecourt during window"},
+                {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser fueling in progress"},
+                {"status": "Completed", "time": "—", "completed": False, "description": "Meter reconciled & invoice issued"},
             ]
 
             new_booking = {
                 "id": booking_id,
                 "pumpId": pump_id,
-                "pumpName": pump.get("name", "HP Station"),
-                "pumpBrand": pump.get("brand", "HP"),
-                "pumpAddress": pump.get("address", "Chennai"),
-                "customerId": params.get("customerId") or "cust-current",
-                "customerName": params.get("customerName") or "Mohan K.",
-                "customerPhone": params.get("customerPhone") or "+91 98765 43210",
+                "pumpName": db_pump["name"],
+                "pumpBrand": db_pump.get("brand", ""),
+                "pumpAddress": db_pump.get("address", ""),
+                "customerId": customer_id,
+                "customerName": (params.get("customerName") or "").strip() or "Customer",
+                "customerPhone": (params.get("customerPhone") or "").strip() or "",
                 "vehicleNumber": vehicle_number,
                 "date": date_str,
                 "timeSlot": time_slot,
                 "fuelType": fuel_type,
                 "fuelRate": fuel_rate,
-                "estimatedAmount": float(estimated_amount),
+                "estimatedAmount": estimated_amount,
                 "estimatedLitres": estimated_litres,
                 "convenienceFee": convenience_fee,
                 "totalPaid": total_paid,
@@ -261,30 +300,35 @@ class BookingService:
                 "bookingStatus": booking_status,
                 "slotBay": params.get("slotBay") or "Bay 1",
                 "vehicleType": params.get("vehicleType") or "four_wheeler",
-                "qrPayload": f"FUELSLOT-PASS:{booking_id}:{pump_id}:{date_str}:{time_slot}:{vehicle_number}:{hmac.new(config.JWT_SECRET.encode(), f'{booking_id}:{date_str}'.encode(), hashlib.sha256).hexdigest()[:10]}",
+                "qrPayload": "",
+                "expiresAt": expires_at,
                 "createdAt": date_time_str,
                 "timeline": timeline,
             }
 
+            if not is_razorpay:
+                qr_payload, qr_hash = BookingService.issue_opaque_qr_token()
+                new_booking["qrPayload"] = qr_payload
+                new_booking["qrTokenHash"] = qr_hash
+
             saved = booking_repository.create(new_booking)
 
-            # Capture price snapshot for auditability
+            # Capture immutable price snapshot for auditability
             fuel_price_repository.create_price_snapshot(
                 booking_id=booking_id,
                 fuel_product_id=chosen_product_id,
                 price_per_unit=fuel_rate,
                 currency="INR",
-                source=price_source
+                source=price_source,
             )
 
-            # Record Outbox Event for zero message loss
             from server.infrastructure.outbox_service import outbox_service
             outbox_service.record_event(
                 db=db,
                 event_type="booking.created",
                 aggregate_type="booking",
                 aggregate_id=booking_id,
-                payload={"booking": saved, "pumpId": pump_id}
+                payload={"booking": saved, "pumpId": pump_id},
             )
 
             event_bus.emit("booking.created", {"booking": saved, "pumpId": pump_id})
@@ -292,59 +336,79 @@ class BookingService:
                 "pumpId": pump_id,
                 "date": date_str,
                 "timeWindow": time_slot,
-                "slotsAvailable": max(0, (slot.get("capacity", 8) if slot else 8) - ((slot.get("bookedCount", 0) if slot else 0) + 1)),
+                "slotsAvailable": max(0, (slot.get("capacity", slot_capacity) if slot else slot_capacity) - ((slot.get("bookedCount", 0) if slot else 0) + 1)),
             })
             log.info("Booking created", {"bookingId": booking_id, "pumpId": pump_id, "amount": total_paid})
             return saved
         except Exception:
-            # Compensating rollback on any failure
             slot_repository.release_slot(pump_id, date_str, time_slot)
             raise
 
     @staticmethod
-    def verify_qr(qr_text: str, current_station_id: Optional[str] = None) -> dict[str, Any]:
-        clean = qr_text.strip()
-        booking = None
+    def issue_opaque_qr_token() -> tuple[str, str]:
+        """Generates a cryptographically random single-use token and its SHA-256 hash."""
+        import hashlib
+        import secrets
+        token = f"FSP_{secrets.token_urlsafe(32)}"
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return token, token_hash
 
-        if clean.startswith("FUELSLOT-PASS:"):
+    @staticmethod
+    def verify_qr(
+        qr_text: str,
+        current_station_id: Optional[str] = None,
+        verifier_user: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        import hashlib
+        from server.utils.helpers import is_slot_expired
+
+        clean = (qr_text or "").strip()
+        if not clean:
+            return {"verified": False, "reason": "NOT_FOUND", "message": "QR pass code is required."}
+
+        booking = None
+        if clean.startswith("FSP_"):
+            token_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+            booking = booking_repository.find_by_qr_token_hash(token_hash)
+        elif clean.startswith("FUELSLOT-PASS:"):
             parts = clean.split(":")
             if len(parts) > 1:
-                booking = booking_repository.find_by_id(parts[1])
+                candidate = booking_repository.find_by_id(parts[1])
+                # Reject spoofed legacy format if booking expects an opaque cryptographic token
+                if candidate and not candidate.get("qrTokenHash"):
+                    booking = candidate
         else:
-            booking = booking_repository.find_by_id(clean)
+            candidate = booking_repository.find_by_id(clean)
+            if candidate and not candidate.get("qrTokenHash"):
+                booking = candidate
 
         if not booking:
-            return {"verified": False, "reason": "NOT_FOUND", "message": "Invalid QR pass. No booking found in system."}
+            return {"verified": False, "reason": "NOT_FOUND", "message": "Invalid QR pass. Token not recognized."}
 
         booking_id = booking["id"]
         pump_id = booking.get("pumpId")
         booking_date = booking.get("date")
 
-        # 1. Day Validity Check (Must be valid for that particular day only)
-        # Calculate current date in Indian Standard Time (UTC+5:30)
-        now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        today_ist_str = now_ist.strftime("%Y-%m-%d")
+        # 1. Payment Confirmation Check
+        if (booking.get("paymentStatus") or "").upper() != "PAID":
+            return {
+                "verified": False,
+                "reason": "PAYMENT_PENDING",
+                "message": "QR Pass cannot be redeemed because payment is not confirmed.",
+                "booking": booking,
+            }
 
-        if booking_date:
-            b_date = booking_date.strip()
-            # If the booking date is strictly in the past
-            if b_date < today_ist_str:
+        # 2. Attendant & Station Authorization Check
+        if verifier_user:
+            role = (verifier_user.get("role") or "").lower()
+            assigned_pump = verifier_user.get("pumpId")
+            if role == "attendant" and assigned_pump != pump_id:
                 return {
                     "verified": False,
-                    "reason": "EXPIRED_DAY",
-                    "message": f"QR Pass has expired. It was valid only on {b_date} and cannot be redeemed today.",
+                    "reason": "UNAUTHORIZED_ATTENDANT",
+                    "message": "You are not authorized to redeem passes for this petrol station.",
                     "booking": booking,
                 }
-            # If booking is scheduled for a future date
-            elif b_date > today_ist_str:
-                return {
-                    "verified": False,
-                    "reason": "FUTURE_DATE",
-                    "message": f"QR Pass is reserved for an upcoming date ({b_date}). Cannot be redeemed today.",
-                    "booking": booking,
-                }
-
-        # 2. Station Match Check
         if current_station_id and pump_id != current_station_id:
             return {
                 "verified": False,
@@ -353,37 +417,94 @@ class BookingService:
                 "booking": booking,
             }
 
-        # 3. Status & Single-Use Lifecycle Check (One-time only)
+        # 3. Single-Use Status & Lifecycle Check
         status = (booking.get("bookingStatus") or "").upper()
-        if status == "AWAITING_PAYMENT":
-            return {
-                "verified": False,
-                "reason": "PAYMENT_PENDING",
-                "message": "Pass cannot be redeemed. Payment is pending.",
-                "booking": booking,
-            }
-
-        if status == "COMPLETED":
+        if booking.get("qrRedeemedAt") or status in ("QR_VALIDATED", "FUELING", "COMPLETED"):
             return {
                 "verified": False,
                 "reason": "ALREADY_USED",
-                "message": f"Security Alert: QR Pass {booking_id} has ALREADY BEEN FULFILLED. One-time pass cannot be reused.",
+                "message": f"Security Alert: QR Pass {booking_id} has ALREADY BEEN REDEEMED. One-time pass cannot be reused.",
                 "booking": booking,
             }
 
-        if status in ("CANCELLED", "EXPIRED"):
+        if status in ("CANCELLED", "EXPIRED", "REFUNDED", "REFUND_PENDING", "NO_SHOW"):
             return {
                 "verified": False,
                 "reason": "INACTIVE",
-                "message": f"This pass is invalid because it is {status}.",
+                "message": f"This pass is invalid because booking status is {status}.",
                 "booking": booking,
             }
+
+        if status not in ("CONFIRMED", "ARRIVING", "ARRIVED"):
+            return {
+                "verified": False,
+                "reason": "INVALID_STATE",
+                "message": f"Booking is in '{status}' status and cannot be redeemed.",
+                "booking": booking,
+            }
+
+        # 4. Day & Time-Window Validity Check (IST UTC+5:30)
+        now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        today_ist_str = now_ist.strftime("%Y-%m-%d")
+
+        if booking_date:
+            b_date = booking_date.strip()
+            if b_date < today_ist_str:
+                return {
+                    "verified": False,
+                    "reason": "EXPIRED_DAY",
+                    "message": f"QR Pass has expired. Valid only on {b_date}.",
+                    "booking": booking,
+                }
+            elif b_date > today_ist_str:
+                return {
+                    "verified": False,
+                    "reason": "FUTURE_DATE",
+                    "message": f"QR Pass is reserved for {b_date} and cannot be redeemed today.",
+                    "booking": booking,
+                }
+            elif is_slot_expired(booking.get("timeSlot", ""), b_date):
+                return {
+                    "verified": False,
+                    "reason": "EXPIRED_WINDOW",
+                    "message": f"Slot time window ({booking.get('timeSlot')}) has expired.",
+                    "booking": booking,
+                }
+
+        # 5. Atomic Single-Use Redemption Lock
+        redeemed_at = now_utc_iso()
+        redeemed_by = (verifier_user or {}).get("userId") or (verifier_user or {}).get("name") or "attendant"
+        db = get_db()
+        cur = db.execute(
+            """
+            UPDATE bookings
+            SET qrRedeemedAt = ?, qrRedeemedBy = ?, bookingStatus = 'QR_VALIDATED'
+            WHERE UPPER(id) = UPPER(?)
+              AND qrRedeemedAt IS NULL
+              AND bookingStatus IN ('CONFIRMED', 'ARRIVING', 'ARRIVED')
+              AND paymentStatus = 'PAID'
+            """,
+            (redeemed_at, str(redeemed_by), booking_id),
+        )
+        db.commit()
+
+        if cur.rowcount == 0:
+            latest = booking_repository.find_by_id(booking_id) or booking
+            return {
+                "verified": False,
+                "reason": "ALREADY_USED",
+                "message": f"Security Alert: QR Pass {booking_id} was already redeemed.",
+                "booking": latest,
+            }
+
+        updated_booking = booking_repository.update_status(booking_id, "QR_VALIDATED") or booking_repository.find_by_id(booking_id)
+        log.info("QR Pass atomically redeemed", {"bookingId": booking_id, "pumpId": pump_id, "redeemedBy": redeemed_by})
 
         return {
             "verified": True,
             "reason": "VALID",
-            "message": "Valid 1-time boarding pass verified for today. Proceed to express dispenser bay.",
-            "booking": booking,
+            "message": "Valid 1-time boarding pass redeemed. Proceed to express dispenser bay.",
+            "booking": updated_booking,
         }
 
     @staticmethod
@@ -425,30 +546,46 @@ class BookingService:
         if current_status not in ("CONFIRMED", "ARRIVING", "ARRIVED", "QR_VALIDATED", "FUELING"):
             raise ConflictError(f"Cannot complete fueling for a booking in '{current_status}' status.")
 
-        actual = float(actual_amount) if actual_amount else float(booking.get("estimatedAmount", 0))
+        if (booking.get("paymentStatus") or "").upper() != "PAID":
+            raise ConflictError("Cannot complete fueling before payment is confirmed.")
+
+        try:
+            actual = round(float(actual_amount), 2)
+        except (TypeError, ValueError):
+            raise ValidationError("Invalid actual dispensed amount.")
+
+        if actual <= 0:
+            raise ValidationError("Actual fueled amount must be greater than zero.")
+
+        estimated_amt = float(booking.get("estimatedAmount") or 0)
+        if estimated_amt > 0 and actual > estimated_amt * 1.5:
+            raise ValidationError(f"Actual fueled amount (Rs.{actual}) exceeds 150% of authorized limit (Rs.{estimated_amt}).")
+
         fuel_rate = float(booking.get("fuelRate") or 0.0)
         if fuel_rate <= 0:
             from server.database.repositories.fuel_price_repository import fuel_price_repository
-            snapshot = fuel_price_repository.find_price_snapshot(booking_id)
+            snapshot = fuel_price_repository.get_snapshot_for_booking(booking_id)
             if snapshot and float(snapshot.get("pricePerUnit", 0)) > 0:
                 fuel_rate = float(snapshot["pricePerUnit"])
             else:
-                fuel_rate = 100.0  # Safe nonzero fallback for volume calculation
+                raise ValidationError("Authoritative fuel price snapshot missing for volume calculation.")
         actual_litres = round(actual / fuel_rate, 2)
 
         # Financial correctness: Exact integer paise calculation for unspent refund
-        estimated_paise = rupees_to_paise(booking.get("estimatedAmount", 0))
+        estimated_paise = rupees_to_paise(estimated_amt)
         actual_paise = rupees_to_paise(actual)
         refund_paise = calculate_refund_paise(estimated_paise, actual_paise)
         refund_amount = paise_to_rupees(refund_paise)
         completed_at = format_date_time()
+        invoice_number = f"INV-{booking_id}"
 
         updated = booking_repository.update_status(booking_id, "COMPLETED", {
             "actualAmount": actual,
             "actualLitres": actual_litres,
             "refundAmount": refund_amount,
             "completedAt": completed_at,
-            "attendantName": attendant_name or "Ramesh Babu (Attendant)",
+            "attendantName": attendant_name or "Forecourt Attendant",
+            "invoiceNumber": invoice_number,
             "paymentStatus": "REFUNDED" if refund_amount > 0 else "PAID"
         })
 
@@ -531,12 +668,13 @@ class BookingService:
             raise NotFoundError("Booking", booking_id)
 
         current_status = booking.get("bookingStatus", "").upper()
-        if current_status in ("COMPLETED", "CANCELLED", "EXPIRED"):
+        if current_status in ("COMPLETED", "CANCELLED", "EXPIRED", "REFUNDED"):
             raise ConflictError(f"Cannot cancel a booking in '{current_status}' status.")
 
-        total_paid = float(booking.get("totalPaid", 0.0))
+        was_paid = (booking.get("paymentStatus") or "").upper() == "PAID"
+        total_paid = float(booking.get("totalPaid", 0.0)) if was_paid else 0.0
         updated = booking_repository.update_status(booking_id, "CANCELLED", {
-            "paymentStatus": "REFUNDED" if total_paid > 0 else "CANCELLED",
+            "paymentStatus": "REFUNDED" if was_paid and total_paid > 0 else "CANCELLED",
             "refundAmount": total_paid
         })
 
@@ -547,7 +685,7 @@ class BookingService:
         from server.database.connection import get_db
         db = get_db()
 
-        if total_paid > 0:
+        if was_paid and total_paid > 0:
             financial_ledger_repository.record_entry(
                 transaction_id=f"tx-cancel-{booking_id}",
                 entry_type="REFUND_DEBIT",

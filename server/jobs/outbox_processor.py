@@ -1,10 +1,13 @@
 # server/jobs/outbox_processor.py — Background Outbox Dispatch Worker
+import signal
 import time
 from typing import Any
+from server.config import config
 from server.database.connection import get_db
-from server.events.event_bus import event_bus
+from server.database.migrations import run_all_migrations
 from server.infrastructure.outbox_service import outbox_service
 from server.infrastructure.rabbitmq_client import rabbitmq_client
+from server.infrastructure.redis_client import redis_client
 from server.utils.logger import create_logger
 
 log = create_logger("OutboxProcessor")
@@ -105,13 +108,13 @@ def process_outbox_events() -> int:
 
                 ws_broadcast("forecourt:all", ws_payload)
 
-            # 3. External notifications dispatch (SMS / Push simulation)
+            # 3. External notifications dispatch (audit log only when real customerId exists)
             if event_type == "fuel.completed":
-                customer_id = (payload.get("booking") or {}).get("customerId") or "user-customer-demo"
-                log.info(f"Dispatched external fuel completion notification & receipt for booking {booking_id} to customer {customer_id}")
+                customer_id = (payload.get("booking") or {}).get("customerId") or ""
+                log.info(f"Dispatched external fuel completion notification & receipt for booking {booking_id} to customer {customer_id or 'unknown'}")
             elif event_type == "booking.created":
-                customer_id = (payload.get("booking") or {}).get("customerId") or "user-customer-demo"
-                log.info(f"Dispatched external booking confirmation & QR pass for booking {booking_id} to customer {customer_id}")
+                customer_id = (payload.get("booking") or {}).get("customerId") or ""
+                log.info(f"Dispatched external booking confirmation & QR pass for booking {booking_id} to customer {customer_id or 'unknown'}")
 
             # 4. Mark outbox event as dispatched
             outbox_service.mark_published(db, event_id)
@@ -121,3 +124,37 @@ def process_outbox_events() -> int:
             outbox_service.mark_failed(db, event_id, str(e))
 
     return processed_count
+
+
+def run_outbox_worker_loop() -> None:
+    """Blocking worker loop for dedicated outbox container (`python -m server.jobs.outbox_processor`)."""
+    running = True
+
+    def _handle_stop(_signum, _frame):
+        nonlocal running
+        running = False
+
+    signal.signal(signal.SIGINT, _handle_stop)
+    signal.signal(signal.SIGTERM, _handle_stop)
+
+    config.validate_production_config()
+    run_all_migrations(get_db())
+    interval = max(0.5, float(config.OUTBOX_PROCESS_INTERVAL_SECONDS or 1.0))
+    log.info("Outbox worker loop started", {"intervalSeconds": interval})
+
+    while running:
+        token = redis_client.acquire_lock("leader:outbox_processor", timeout_seconds=15.0)
+        if token:
+            try:
+                process_outbox_events()
+            except Exception as exc:
+                log.error("Outbox worker iteration error", {"error": str(exc)})
+            finally:
+                redis_client.release_lock("leader:outbox_processor", token)
+        time.sleep(interval)
+
+    log.info("Outbox worker loop stopped cleanly")
+
+
+if __name__ == "__main__":
+    run_outbox_worker_loop()

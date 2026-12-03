@@ -77,9 +77,17 @@ class IdempotencyService:
             db = get_db()
             db.execute(
                 """
-                INSERT OR REPLACE INTO idempotency_keys (
+                INSERT INTO idempotency_keys (
                     key, scope, requestPath, requestHash, statusCode, responseBody, createdAt, expiresAt
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    scope = excluded.scope,
+                    requestPath = excluded.requestPath,
+                    requestHash = excluded.requestHash,
+                    statusCode = excluded.statusCode,
+                    responseBody = excluded.responseBody,
+                    createdAt = excluded.createdAt,
+                    expiresAt = excluded.expiresAt
                 """,
                 (key, scope, path, request_hash or "", status_code, body_json, now_str, expires_at)
             )

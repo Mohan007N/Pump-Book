@@ -1,6 +1,6 @@
 # server/database/repositories/user_repository.py
 from typing import Any, Optional
-from server.database.connection import get_db
+from server.database.connection import get_db, now_utc_iso
 
 
 class UserRepository:
@@ -39,7 +39,7 @@ class UserRepository:
     @staticmethod
     def update_last_login(user_id: str) -> None:
         db = get_db()
-        db.execute("UPDATE users SET lastLoginAt = datetime('now') WHERE id = ?", (user_id,))
+        db.execute("UPDATE users SET lastLoginAt = ? WHERE id = ?", (now_utc_iso(), user_id))
         db.commit()
 
     @staticmethod
@@ -101,7 +101,7 @@ class RefreshTokenRepository:
     @staticmethod
     def cleanup_expired() -> None:
         db = get_db()
-        db.execute("DELETE FROM refresh_tokens WHERE expiresAt < datetime('now')")
+        db.execute("DELETE FROM refresh_tokens WHERE expiresAt < ?", (now_utc_iso(),))
         db.commit()
 
 

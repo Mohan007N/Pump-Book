@@ -1,7 +1,8 @@
 import threading
 from typing import Any, Optional
+import uuid
 from server.database.connection import get_db
-from server.utils.helpers import generate_id, generate_slot_windows, get_slot_group
+from server.utils.helpers import generate_slot_windows, get_slot_group
 
 
 
@@ -40,11 +41,12 @@ class SlotRepository:
         records = []
         for w in windows:
             group = get_slot_group(w)
-            records.append((generate_id("slot"), pump_id, date, w, group, capacity, 0, "AVAILABLE", 0))
+            records.append((f"slot-{uuid.uuid4().hex[:12]}", pump_id, date, w, group, capacity, 0, "AVAILABLE", 0))
 
         db.executemany("""
-            INSERT OR IGNORE INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)
+            INSERT INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT DO NOTHING
         """, records)
         db.commit()
 

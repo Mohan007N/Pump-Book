@@ -34,12 +34,21 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [wsState, setWsState] = React.useState<WsConnectionState>(wsClient.getState());
   const [storedUser, setStoredUser] = React.useState<any>(() => api.getStoredUser());
 
-  const handleLogout = () => {
-    api.logout();
+  const handleLogout = async () => {
+    await api.logout();
     setStoredUser(null);
     setIsProfileOpen(false);
     onNavigate(`/login/${currentRole}`);
   };
+
+  React.useEffect(() => {
+    const onSessionTerminated = () => {
+      setStoredUser(null);
+      setIsProfileOpen(false);
+    };
+    window.addEventListener('fuelslot:session_terminated', onSessionTerminated);
+    return () => window.removeEventListener('fuelslot:session_terminated', onSessionTerminated);
+  }, []);
 
   React.useEffect(() => {
     const unsub = wsClient.onStateChange(setWsState);
@@ -240,7 +249,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               </div>
               <div className="hidden md:flex flex-col text-left justify-center min-w-0">
                 <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700 transition-colors leading-tight truncate max-w-[100px]">
-                  {storedUser?.name || 'Mohan K.'}
+                  {storedUser?.name || 'Account'}
                 </span>
                 <span className="text-[10px] text-blue-600 font-bold uppercase tracking-wider leading-tight">
                   {currentRole}
@@ -258,8 +267,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                       {getInitials(storedUser?.name)}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-slate-900 truncate">{storedUser?.name || 'Mohan K.'}</div>
-                      <div className="text-[11px] text-slate-500 font-mono-nums truncate">{storedUser?.phone || '+91 98765 43210'}</div>
+                      <div className="text-xs font-bold text-slate-900 truncate">{storedUser?.name || 'Signed-in User'}</div>
+                      <div className="text-[11px] text-slate-500 font-mono-nums truncate">{storedUser?.phone || 'Phone verified'}</div>
                       <span className="inline-block mt-0.5 text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 border border-blue-200">
                         {currentRole} Portal
                       </span>

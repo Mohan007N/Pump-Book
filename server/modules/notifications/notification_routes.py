@@ -2,7 +2,10 @@
 from typing import Any
 from fastapi import APIRouter, Depends
 from server.modules.notifications.notification_service import notification_service
+from server.database.repositories.notification_repository import notification_repository
 from server.middleware.auth import get_current_user
+from server.middleware.authorization import is_platform_operator
+from server.utils.errors import ForbiddenError, NotFoundError
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -24,8 +27,14 @@ async def unread_count(
 @router.patch("/{notif_id}/read")
 async def mark_read(
     notif_id: str,
-    _user: Any = Depends(get_current_user)
+    user: dict[str, Any] = Depends(get_current_user)
 ) -> dict[str, str]:
+    notif = notification_repository.find_by_id(notif_id)
+    if not notif:
+        raise NotFoundError("Notification", notif_id)
+    owner_uid = notif.get("userId")
+    if owner_uid and owner_uid != user.get("userId") and not is_platform_operator(user):
+        raise ForbiddenError("Access denied: Cannot modify another user's notification.")
     notification_service.mark_as_read(notif_id)
     return {"message": "Notification marked as read"}
 

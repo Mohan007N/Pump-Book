@@ -1,34 +1,131 @@
 # server/modules/pumps/pump_service.py
+import json
 from typing import Any, Optional
+from server.database.connection import get_db, now_utc_iso
 from server.database.repositories.pump_repository import pump_repository
 from server.modules.geolocation.station_discovery_service import station_discovery_service, haversine_km
-from server.utils.errors import NotFoundError
+from server.utils.errors import ForbiddenError, NotFoundError, ValidationError
+from server.utils.helpers import generate_id
 from server.events.event_bus import event_bus
+
+ALLOWED_APPROVAL_STATUSES = {"PENDING", "APPROVED", "REJECTED", "SUSPENDED"}
 
 
 class PumpService:
     @staticmethod
-    def list_pumps(status: Optional[str] = None) -> list[dict[str, Any]]:
-        return pump_repository.find_all(status)
+    def list_pumps(status: Optional[str] = None, user: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+        role = ((user or {}).get("role") or "").lower()
+        is_operator = role in ("platform_operator", "admin")
+
+        # Public/customer/attendant callers ONLY ever see APPROVED stations
+        if not is_operator:
+            return pump_repository.find_all("APPROVED")
+        return pump_repository.find_all(status.upper() if status else None)
 
     @staticmethod
-    def get_pump_by_id(pump_id: str) -> dict[str, Any]:
+    def list_owner_pumps(owner_id: str) -> list[dict[str, Any]]:
+        return pump_repository.find_by_owner_id(owner_id)
+
+    @staticmethod
+    def get_pump_by_id(pump_id: str, user: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         pump = pump_repository.find_by_id(pump_id)
         if not pump:
             raise NotFoundError("Pump station", pump_id)
+
+        if (pump.get("approvalStatus") or "").upper() != "APPROVED":
+            role = ((user or {}).get("role") or "").lower()
+            uid = (user or {}).get("userId") or (user or {}).get("id")
+            is_operator = role in ("platform_operator", "admin")
+            is_owner = role == "owner" and uid and (pump.get("ownerId") == uid or (user or {}).get("pumpId") == pump_id)
+            if not (is_operator or is_owner):
+                raise ForbiddenError("Station is not approved for public listing yet.")
+
         return pump
 
     @staticmethod
     def register_pump(data: dict[str, Any]) -> dict[str, Any]:
-        return pump_repository.create({**data, "approvalStatus": "PENDING"})
+        lat = data.get("latitude")
+        lng = data.get("longitude")
+        if lat is not None and not (-90.0 <= float(lat) <= 90.0):
+            raise ValidationError("Invalid latitude coordinate (-90 to 90 required)")
+        if lng is not None and not (-180.0 <= float(lng) <= 180.0):
+            raise ValidationError("Invalid longitude coordinate (-180 to 180 required)")
+
+        business_details = {
+            "businessName": data.get("businessName") or data.get("name"),
+            "gstin": data.get("gstin") or "",
+            "licenseNumber": data.get("licenseNumber") or "",
+            "documents": data.get("documents") or [],
+        }
+
+        pump = pump_repository.create({
+            **data,
+            "businessDetails": business_details,
+            "approvalStatus": "PENDING",
+        })
+
+        # Persist formal application record in pump_applications
+        try:
+            db = get_db()
+            now_iso = now_utc_iso()
+            db.execute(
+                """
+                INSERT INTO pump_applications (
+                    id, owner_user_id, pump_id, business_name, gst_number, license_number,
+                    documents_json, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
+                """,
+                (
+                    generate_id("app"),
+                    data.get("ownerId") or "",
+                    pump["id"],
+                    business_details["businessName"],
+                    business_details["gstin"],
+                    business_details["licenseNumber"],
+                    json.dumps(business_details["documents"]),
+                    now_iso,
+                    now_iso,
+                ),
+            )
+            db.commit()
+        except Exception:
+            pass
+
+        return pump
 
     @staticmethod
-    def update_status(pump_id: str, status: str) -> dict[str, Any]:
-        success = pump_repository.update_status(pump_id, status)
+    def update_status(
+        pump_id: str,
+        status: str,
+        reason: Optional[str] = None,
+        reviewer_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        clean_status = (status or "").strip().upper()
+        if clean_status not in ALLOWED_APPROVAL_STATUSES:
+            raise ValidationError(
+                f"Invalid approval status '{status}'. Allowed: {', '.join(sorted(ALLOWED_APPROVAL_STATUSES))}"
+            )
+
+        success = pump_repository.update_status(pump_id, clean_status, reason=reason)
         if not success:
             raise NotFoundError("Pump station", pump_id)
+
+        try:
+            db = get_db()
+            db.execute(
+                """
+                UPDATE pump_applications
+                SET status = ?, updated_at = ?, review_notes = ?
+                WHERE pump_id = ?
+                """,
+                (clean_status, now_utc_iso(), reason, pump_id),
+            )
+            db.commit()
+        except Exception:
+            pass
+
         pump = pump_repository.find_by_id(pump_id)
-        if status == "APPROVED":
+        if clean_status == "APPROVED":
             event_bus.emit("pump.approved", {"pump": pump})
         return pump  # type: ignore
 
@@ -44,8 +141,9 @@ class PumpService:
         fuel_type: Optional[str] = None,
         is_open: Optional[bool] = None,
         limit: Optional[int] = None,
+        include_external: bool = True,
     ) -> list[dict[str, Any]]:
-        # 1. Fetch registered database partner pumps
+        # 1. Fetch APPROVED partner pumps within radius
         db_pumps = pump_repository.find_nearby(
             lat=lat,
             lng=lng,
@@ -57,30 +155,34 @@ class PumpService:
 
         for p in db_pumps:
             p["isPartner"] = True
+            p["bookingAvailable"] = True
+            p["sourceType"] = "PARTNER"
 
-        # 2. Discover real-world surrounding petrol pumps dynamically
-        try:
-            discovered = station_discovery_service.discover_nearby_stations(
-                lat=lat,
-                lng=lng,
-                radius_km=radius_km,
-                fuel_type=fuel_type,
-                is_open_filter=is_open,
-            )
-        except Exception:
-            discovered = []
-
-        # 3. Merge: exclude discovered stations that duplicate database stations (within 200m)
         merged: list[dict[str, Any]] = list(db_pumps)
-        for d in discovered:
-            if not any(
-                haversine_km(d["latitude"], d["longitude"], p["latitude"], p["longitude"]) < 0.25
-                for p in db_pumps
-                if p.get("latitude") and p.get("longitude")
-            ):
-                merged.append(d)
 
-        # Sort by distance
+        # 2. Discover genuine external petrol pumps if enabled (marked bookingAvailable=False)
+        if include_external:
+            try:
+                discovered = station_discovery_service.discover_nearby_stations(
+                    lat=lat,
+                    lng=lng,
+                    radius_km=radius_km,
+                    fuel_type=fuel_type,
+                    is_open_filter=is_open,
+                )
+            except Exception:
+                discovered = []
+
+            for d in discovered:
+                if not any(
+                    haversine_km(d["latitude"], d["longitude"], p["latitude"], p["longitude"]) < 0.25
+                    for p in db_pumps
+                    if p.get("latitude") is not None and p.get("longitude") is not None
+                ):
+                    d["isPartner"] = False
+                    d["bookingAvailable"] = False
+                    merged.append(d)
+
         merged.sort(key=lambda x: x.get("distanceKm", 999.0))
         if limit and limit > 0:
             return merged[:limit]

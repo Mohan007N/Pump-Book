@@ -22,41 +22,36 @@ class FuelPriceSyncService:
     def run_daily_sync(self) -> dict[str, Any]:
         """
         Scheduled execution worker:
-        Polls configured authorized provider, or syncs state benchmark rates,
-        persists to database, appends to audit history, invalidates cache, and broadcasts update.
+        Polls an explicitly configured, authorized fuel price feed provider.
+        Never fabricates or overwrites station-specific owner prices with a global benchmark.
         """
-        log.info("Starting daily fuel price synchronization worker...")
-        pumps = pump_repository.find_all()
+        if not self.provider or not getattr(self.provider, "is_configured", False):
+            log.info("Fuel price sync skipped: no external authorized price feed provider configured.")
+            return {
+                "status": "SKIPPED_NO_PROVIDER",
+                "provider": None,
+                "syncedPrices": 0,
+                "errors": 0,
+                "message": "No external fuel price feed configured; stations use owner-verified prices.",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+
+        log.info(f"Starting daily fuel price synchronization via provider '{self.provider.name}'...")
+        pumps = pump_repository.find_all("APPROVED")
         synced_count = 0
         error_count = 0
-
-        # State benchmark rates (Tamil Nadu regional benchmark)
-        benchmark_rates = {
-            "prod-petrol": 100.75,
-            "prod-diesel": 92.34,
-            "prod-power": 108.20,
-            "prod-cng": 86.50,
-        }
 
         for pump in pumps:
             try:
                 pump_id = pump["id"]
-                if self.provider and self.provider.is_configured:
-                    external_prices = self.provider.get_pump_prices(pump_id)
-                else:
-                    # Sync verified state market benchmark rates
-                    now_str = datetime.now(timezone.utc).isoformat()
-                    external_prices = [
-                        {"fuelProductId": prod_id, "pricePerUnit": rate, "currency": "INR", "source": "STATE_OMC_BENCHMARK", "sourceReference": "Daily State OMC Revision", "isIndicative": False}
-                        for prod_id, rate in benchmark_rates.items()
-                    ]
+                external_prices = self.provider.get_pump_prices(pump_id) or []
 
                 for item in external_prices:
                     price = item.get("pricePerUnit")
                     product_id = item.get("fuelProductId")
-                    source = item.get("source", "OMC_LIVE_SYNC")
+                    source = item.get("source", "OMC_API")
 
-                    if price and price > 0 and product_id:
+                    if price and float(price) > 0 and product_id:
                         fuel_price_repository.upsert_price(
                             pump_id=pump_id,
                             fuel_product_id=product_id,
@@ -64,19 +59,18 @@ class FuelPriceSyncService:
                             currency=item.get("currency", "INR"),
                             source=source,
                             changed_by="sync_worker",
-                            source_reference=item.get("sourceReference") or "Daily State OMC Revision",
-                            is_indicative=int(item.get("isIndicative", False))
+                            source_reference=item.get("sourceReference") or f"Synced from {self.provider.name}",
+                            is_indicative=int(item.get("isIndicative", False)),
                         )
                         fuel_price_cache_service.invalidate(pump_id)
                         synced_count += 1
 
-                # Broadcast updated prices for this station
-                event_bus.emit("fuel-price.updated", {
-                    "pumpId": pump_id,
-                    "updatedAt": datetime.now(timezone.utc).isoformat(),
-                    "source": "OMC_LIVE_SYNC",
-                })
-
+                if external_prices:
+                    event_bus.emit("fuel-price.updated", {
+                        "pumpId": pump_id,
+                        "updatedAt": datetime.now(timezone.utc).isoformat(),
+                        "source": self.provider.name,
+                    })
             except Exception as e:
                 log.warn(f"Failed to sync prices for pump {pump['id']}", {"error": str(e)})
                 error_count += 1
@@ -84,10 +78,10 @@ class FuelPriceSyncService:
         log.info(f"Price synchronization completed. Updated: {synced_count}, Errors: {error_count}")
         return {
             "status": "COMPLETED",
-            "provider": self.provider.name if self.provider else "STATE_OMC_BENCHMARK",
+            "provider": self.provider.name,
             "syncedPrices": synced_count,
             "errors": error_count,
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
 

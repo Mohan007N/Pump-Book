@@ -12,15 +12,15 @@ DEMO_USER = {
     "id": "user-customer-demo",
     "email": "customer@fuelslot.in",
     "role": "customer",
-    "name": "Mohan K."
+    "name": "Demo Customer"
 }
 
 
 async def get_current_user(authorization: Optional[str] = Header(None)) -> dict[str, Any]:
     """
     Dependency requiring a valid JWT access token.
-    If Bearer token is provided, strictly validates it (raising 401 on failure for token refresh).
-    If no token provided and DEMO_MODE is True, falls back to demo customer.
+    If Bearer token is provided, strictly validates JWT, user active status, and single-device session.
+    Demo fallback is strictly prohibited in production (allowed only when config.demo_mode_allowed is True).
     """
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
@@ -30,21 +30,28 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict[
         elif "id" in user and "userId" not in user:
             user["userId"] = user["id"]
 
+        user_id = user.get("id") or user.get("userId")
+        db_user = user_repository.find_by_id(user_id) if user_id else None
+        if db_user:
+            if not db_user.get("isActive", 1):
+                raise UnauthorizedError("Account is deactivated")
+            # Refresh authoritative role & pumpId from DB (never trust stale/forged JWT claims if DB changed)
+            user["role"] = db_user.get("role", user.get("role", "customer"))
+            user["pumpId"] = db_user.get("pumpId")
+
         # ─── Single Active Device Enforcement ────────────────────
-        if config.ENFORCE_SINGLE_DEVICE:
+        if config.ENFORCE_SINGLE_DEVICE and db_user:
             token_session_id = user.get("sessionId")
-            user_id = user.get("id") or user.get("userId")
-            if token_session_id and user_id:
-                db_user = user_repository.find_by_id(user_id)
-                if db_user and db_user.get("current_session_id") and db_user["current_session_id"] != token_session_id:
-                    raise UnauthorizedError(
-                        "SESSION_TERMINATED: Your account was logged in on another device. "
-                        "Only one device can be active at a time."
-                    )
+            active_session_id = db_user.get("current_session_id")
+            if active_session_id and token_session_id != active_session_id:
+                raise UnauthorizedError(
+                    "SESSION_TERMINATED: Your account was logged in on another device or logged out. "
+                    "Only one device can be active at a time."
+                )
 
         return user
 
-    if config.DEMO_MODE:
+    if config.demo_mode_allowed:
         return dict(DEMO_USER)
 
     raise UnauthorizedError("Authentication required. Provide Bearer token.")
@@ -64,7 +71,7 @@ async def get_optional_user(authorization: Optional[str] = Header(None)) -> Opti
         except UnauthorizedError:
             pass
 
-    if config.DEMO_MODE:
+    if config.demo_mode_allowed:
         return dict(DEMO_USER)
 
     return None
@@ -80,7 +87,7 @@ def require_roles(*roles: Any) -> Callable:
         else:
             allowed_roles.add(str(r).lower())
 
-    # Allow platform_operator wherever admin is accepted
+    # Allow platform_operator wherever admin is accepted internally
     if "admin" in allowed_roles:
         allowed_roles.add("platform_operator")
     if "platform_operator" in allowed_roles:

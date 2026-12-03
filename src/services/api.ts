@@ -88,10 +88,14 @@ export const api = {
       body: JSON.stringify({ phone }),
     });
     if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error?.message || 'Failed to send OTP');
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to send OTP');
     }
-    return res.json();
+    const data = await res.json();
+    if (data && data.smsConfigured === false && !data.demoOtp) {
+      throw new Error(data.message || 'SMS gateway is NOT CONFIGURED.');
+    }
+    return data;
   },
 
   async verifyOtp(phone: string, otp: string, name?: string, portal?: string) {
@@ -141,31 +145,46 @@ export const api = {
     return result;
   },
 
-  async demoLogin(role: string = 'customer') {
-    const res = await fetch(`${API_BASE}/auth/demo-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role }),
-    });
-    if (!res.ok) throw new Error('Demo login failed');
-    const result = await res.json();
-    setTokens(result.accessToken, result.refreshToken);
-    localStorage.setItem('fuelslot_user', JSON.stringify(result.user));
-    return result;
-  },
-
   async getProfile() {
     const res = await authFetch(`${API_BASE}/auth/me`);
     if (!res.ok) throw new Error('Failed to fetch profile');
     return res.json();
   },
 
-  logout() {
+  async updateProfile(data: { name?: string; email?: string }) {
+    const res = await authFetch(`${API_BASE}/auth/me`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || 'Failed to update profile');
+    }
+    const updated = await res.json();
+    localStorage.setItem('fuelslot_user', JSON.stringify(updated));
+    return updated;
+  },
+
+  async logout() {
+    if (accessToken) {
+      try {
+        await fetch(`${API_BASE}/auth/logout`, {
+          method: 'POST',
+          headers: authHeaders(),
+        });
+      } catch {
+        // Always clear client tokens even if server is unreachable
+      }
+    }
     clearTokens();
   },
 
   isAuthenticated(): boolean {
     return !!accessToken;
+  },
+
+  getAccessToken(): string | null {
+    return accessToken;
   },
 
   getStoredUser() {
@@ -181,27 +200,50 @@ export const api = {
     return res.json();
   },
 
+  async getMyPumps(): Promise<PumpStation[]> {
+    const res = await authFetch(`${API_BASE}/pumps/mine`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || `Failed to fetch station profile: ${res.statusText}`);
+    }
+    return res.json();
+  },
+
   async getPumpById(id: string): Promise<PumpStation> {
     const res = await authFetch(`${API_BASE}/pumps/${encodeURIComponent(id)}`);
     if (!res.ok) throw new Error(`Failed to fetch pump: ${res.statusText}`);
     return res.json();
   },
 
-  async registerPump(data: Partial<PumpStation>): Promise<PumpStation> {
+  async registerPump(data: Partial<PumpStation> & {
+    businessName?: string;
+    gstin?: string;
+    licenseNumber?: string;
+    documents?: string[];
+    slotCapacity?: number;
+    state?: string;
+    country?: string;
+  }): Promise<PumpStation> {
     const res = await authFetch(`${API_BASE}/pumps`, {
       method: 'POST',
       body: JSON.stringify(data),
     });
-    if (!res.ok) throw new Error(`Failed to register pump: ${res.statusText}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || `Failed to register pump: ${res.statusText}`);
+    }
     return res.json();
   },
 
-  async updatePumpStatus(id: string, status: 'APPROVED' | 'REJECTED'): Promise<PumpStation> {
+  async updatePumpStatus(id: string, status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED', reason?: string): Promise<PumpStation> {
     const res = await authFetch(`${API_BASE}/pumps/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...(reason ? { reason } : {}) }),
     });
-    if (!res.ok) throw new Error(`Failed to update pump status: ${res.statusText}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || `Failed to update pump status: ${res.statusText}`);
+    }
     return res.json();
   },
 
@@ -440,9 +482,13 @@ export const api = {
   },
 
   // ─── SETTLEMENTS ──────────────────────────────────────────
-  async getSettlements(): Promise<SettlementRecord[]> {
-    const res = await authFetch(`${API_BASE}/settlements`);
-    if (!res.ok) throw new Error(`Failed to fetch settlements: ${res.statusText}`);
+  async getSettlements(pumpId?: string): Promise<SettlementRecord[]> {
+    const q = pumpId ? `?pumpId=${encodeURIComponent(pumpId)}` : '';
+    const res = await authFetch(`${API_BASE}/settlements${q}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || `Failed to fetch settlements: ${res.statusText}`);
+    }
     return res.json();
   },
 

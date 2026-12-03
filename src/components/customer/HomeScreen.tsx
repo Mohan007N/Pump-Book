@@ -25,7 +25,7 @@ import { api } from '../../services/api';
 import { useTranslation } from '../../services/i18n';
 import { Button } from '../common/Button';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
-import { calculateDistance, Coordinates, DEFAULT_COORDS } from '../../services/geolocation';
+import { calculateDistance, Coordinates } from '../../services/geolocation';
 
 interface HomeScreenProps {
   onNavigate: (route: string) => void;
@@ -55,48 +55,61 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [stationPrices, setStationPrices] = useState<Record<string, FuelPriceItem[]>>({});
   const [isLoadingPrices, setIsLoadingPrices] = useState(false);
 
-  const activeCoords = userCoords || DEFAULT_COORDS;
+  const activeCoords = userCoords;
 
   useEffect(() => {
     let isMounted = true;
     const updateData = async () => {
-      // 1. Fetch pumps from storage & backend
-      const allPumps = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
-      setPumps(allPumps);
+      // 1. Fetch approved partner stations (nearby if coordinates exist)
+      try {
+        const fetched = activeCoords
+          ? await api.getNearbyPumps({
+              lat: activeCoords.latitude,
+              lng: activeCoords.longitude,
+              radiusKm: 10,
+            })
+          : await api.getPumps();
+        if (isMounted && Array.isArray(fetched)) {
+          setPumps(fetched.filter(p => p.approvalStatus === 'APPROVED' || p.isPartner === false));
+        }
+      } catch {
+        const allPumps = storageService.getPumps().filter(p => p.approvalStatus === 'APPROVED');
+        if (isMounted) setPumps(allPumps);
+      }
 
       // 2. Fetch real database bookings from backend API
       try {
         const realBookings = await api.getBookings();
-        if (isMounted && Array.isArray(realBookings) && realBookings.length > 0) {
+        if (isMounted && Array.isArray(realBookings)) {
           const upcoming = realBookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING');
-          setActiveBooking(upcoming || null);
-        } else {
-          const bookings = storageService.getBookings();
-          const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING');
           setActiveBooking(upcoming || null);
         }
       } catch {
-        const bookings = storageService.getBookings();
-        const upcoming = bookings.find(b => b.bookingStatus === 'CONFIRMED' || b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'FUELING');
-        setActiveBooking(upcoming || null);
+        if (isMounted) setActiveBooking(null);
       }
 
       setStoredUser(api.getStoredUser());
 
       // 3. Fetch verified nearby pump prices from backend API
-      try {
-        const nearbyData = await api.getNearbyPumpsWithPrices();
-        if (isMounted && Array.isArray(nearbyData)) {
-          const priceMap: Record<string, FuelPriceItem[]> = {};
-          nearbyData.forEach((p: any) => {
-            if (p.fuelPrices && Array.isArray(p.fuelPrices)) {
-              priceMap[p.id] = p.fuelPrices;
-            }
-          });
-          setStationPrices(priceMap);
+      if (activeCoords) {
+        try {
+          const nearbyData = await api.getNearbyPumpsWithPrices(
+            activeCoords.latitude,
+            activeCoords.longitude,
+            10
+          );
+          if (isMounted && Array.isArray(nearbyData)) {
+            const priceMap: Record<string, FuelPriceItem[]> = {};
+            nearbyData.forEach((p: any) => {
+              if (p.fuelPrices && Array.isArray(p.fuelPrices)) {
+                priceMap[p.id] = p.fuelPrices;
+              }
+            });
+            setStationPrices(priceMap);
+          }
+        } catch {
+          // Leave prices empty if backend unavailable
         }
-      } catch {
-        // Fallback gracefully
       }
     };
 
@@ -106,7 +119,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       isMounted = false;
       unsub();
     };
-  }, []);
+  }, [activeCoords]);
 
   // Fetch prices when selectedStationId changes
   useEffect(() => {
@@ -580,11 +593,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {/* Responsive Station Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-        {filteredPumps.map((pump) => (
+        {filteredPumps.map((pump) => {
+          const isExternal = pump.isPartner === false || pump.bookingAvailable === false || pump.approvalStatus === 'EXTERNAL';
+          return (
           <div
             key={pump.id}
-            onClick={() => onSelectPump(pump.id)}
-            className="surface-card surface-card-hover p-5 cursor-pointer flex flex-col justify-between group transition-all"
+            onClick={() => {
+              if (!isExternal) onSelectPump(pump.id);
+            }}
+            className={`surface-card p-5 flex flex-col justify-between group transition-all ${
+              isExternal ? 'border-slate-200 bg-slate-50/70' : 'surface-card-hover cursor-pointer'
+            }`}
           >
             <div>
               {/* Card Header: Brand Monogram/Image + Station Name + Rating */}
@@ -608,9 +627,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                         {pump.brand}
                       </span>
-                      {pump.distanceKm <= 5.0 && (
+                      {isExternal ? (
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-md bg-slate-200 text-slate-700">
+                          External Station
+                        </span>
+                      ) : pump.distanceKm <= 5.0 ? (
                         <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          ≤ 5km Near
+                          Partner · ≤5km
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.2 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
+                          FuelSlot Partner
                         </span>
                       )}
                     </div>
@@ -618,13 +645,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       {pump.name}
                     </h3>
                     <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5 font-mono-nums">
-                      <span className="flex items-center gap-1 text-amber-600 font-semibold">
-                        <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-                        {pump.rating}
-                      </span>
-                      <span>·</span>
+                      {pump.rating != null && (
+                        <>
+                          <span className="flex items-center gap-1 text-amber-600 font-semibold">
+                            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                            {pump.rating}
+                          </span>
+                          <span>·</span>
+                        </>
+                      )}
                       <span className={pump.distanceKm <= 5.0 ? 'font-bold text-blue-700' : ''}>
-                        {pump.distanceKm} {t('distanceKm')}
+                        {pump.distanceKm != null ? `${pump.distanceKm} ${t('distanceKm')}` : 'Distance unavailable'}
                       </span>
                     </div>
                   </div>
@@ -632,43 +663,61 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                 <span
                   className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
-                    pump.isOpen
+                    pump.isOpen === true
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      : 'bg-red-50 text-red-700 border-red-200'
+                      : pump.isOpen === false
+                      ? 'bg-red-50 text-red-700 border-red-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
                   }`}
                 >
-                  {pump.isOpen ? 'Open' : 'Closed'}
+                  {pump.isOpen === true ? 'Open' : pump.isOpen === false ? 'Closed' : 'Hours N/A'}
                 </span>
               </div>
 
               {/* Station Area text */}
               <p className="text-xs text-slate-500 mt-3 flex items-center gap-1 line-clamp-1">
                 <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                <span>{pump.address}</span>
+                <span>{pump.address || pump.area}</span>
               </p>
 
               {/* Slot Availability Row */}
-              <div className="mt-3.5 flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100 text-xs">
-                <div className="flex items-center gap-2 text-slate-700">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="font-bold text-slate-900 font-mono-nums">{pump.availableSlotsCount} {t('slotsLeft')}</span>
+              {isExternal ? (
+                <div className="mt-3.5 bg-amber-50/80 px-3.5 py-2.5 rounded-xl border border-amber-200 text-[11px] text-amber-900 font-medium">
+                  FuelSlot booking unavailable (External Station)
                 </div>
-                <span className="text-slate-500 text-[11px]">~{pump.approxServiceTime}</span>
-              </div>
+              ) : (
+                <div className="mt-3.5 flex items-center justify-between bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100 text-xs">
+                  <div className="flex items-center gap-2 text-slate-700">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="font-bold text-slate-900 font-mono-nums">{pump.availableSlotsCount} {t('slotsLeft')}</span>
+                  </div>
+                  <span className="text-slate-500 text-[11px]">~{pump.approxServiceTime}</span>
+                </div>
+              )}
             </div>
 
             {/* Bottom Fuel Prices and CTA */}
             <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between">
-              <FuelPriceDisplay
-                prices={pump.fuelPrices || (stationPrices[pump.id] || [])}
-                variant="compact"
-              />
-              <span className="text-xs font-bold text-blue-700 group-hover:translate-x-1 transition-transform flex items-center gap-1">
-                {t('reserveNow')} <ArrowRight className="w-3.5 h-3.5" />
-              </span>
+              {isExternal ? (
+                <>
+                  <span className="text-[11px] text-slate-500">Live prices unavailable</span>
+                  <span className="text-xs font-semibold text-slate-400">Discovery Only</span>
+                </>
+              ) : (
+                <>
+                  <FuelPriceDisplay
+                    prices={pump.fuelPrices || (stationPrices[pump.id] || [])}
+                    variant="compact"
+                  />
+                  <span className="text-xs font-bold text-blue-700 group-hover:translate-x-1 transition-transform flex items-center gap-1">
+                    {t('reserveNow')} <ArrowRight className="w-3.5 h-3.5" />
+                  </span>
+                </>
+              )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Trust & Guarantee Section (Full Width 3-column) */}

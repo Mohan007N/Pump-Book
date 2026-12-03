@@ -1,7 +1,7 @@
 # server/database/repositories/payment_repository.py
 import json
 from typing import Any, Optional
-from server.database.connection import get_db
+from server.database.connection import get_db, now_utc_iso
 
 
 def deserialize_payment(row: Any) -> dict[str, Any]:
@@ -24,12 +24,13 @@ class PaymentRepository:
         if metadata_val and not isinstance(metadata_val, str):
             metadata_val = json.dumps(metadata_val)
 
+        now = now_utc_iso()
         db.execute("""
             INSERT INTO payment_transactions (
                 id, bookingId, razorpayOrderId, razorpayPaymentId, razorpaySignature,
                 amount, currency, status, method, refundId, refundAmount, refundStatus,
                 errorCode, errorDescription, webhookVerified, metadata, createdAt, updatedAt
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             payment["id"],
             payment["bookingId"],
@@ -47,6 +48,8 @@ class PaymentRepository:
             payment.get("errorDescription"),
             1 if payment.get("webhookVerified") else 0,
             metadata_val,
+            now,
+            now,
         ))
         db.commit()
         return PaymentRepository.find_by_id(payment["id"]) or payment
@@ -111,7 +114,8 @@ class PaymentRepository:
             fields.append(f"{key} = ?")
             values.append(val)
 
-        fields.append("updatedAt = datetime('now')")
+        fields.append("updatedAt = ?")
+        values.append(now_utc_iso())
         values.append(payment_id)
 
         sql = f"UPDATE payment_transactions SET {', '.join(fields)} WHERE id = ?"

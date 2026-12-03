@@ -13,9 +13,10 @@ import {
   ShieldCheck,
   CreditCard,
   Building2,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import { Booking } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { QRCodeTicket } from '../common/QRCodeTicket';
@@ -24,59 +25,70 @@ import { Button } from '../common/Button';
 interface BookingDetailScreenProps {
   bookingId: string;
   onBack: () => void;
-  onSwitchToAttendant?: () => void;
 }
 
 export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
   bookingId,
   onBack,
-  onSwitchToAttendant,
 }) => {
   const [booking, setBooking] = React.useState<Booking | undefined>(undefined);
+  const [pumpPhone, setPumpPhone] = React.useState<string | null>(null);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [fetchError, setFetchError] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
   const [isCancelling, setIsCancelling] = React.useState(false);
+  const [isMarkingArrival, setIsMarkingArrival] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [walletToast, setWalletToast] = React.useState(false);
-  const [simulatedArrival, setSimulatedArrival] = React.useState(false);
 
   const fetchLiveBooking = React.useCallback(async () => {
     try {
       const realBooking = await api.getBookingById(bookingId);
-      if (realBooking) {
-        setBooking(realBooking);
-        if (realBooking.bookingStatus === 'ARRIVING' || realBooking.bookingStatus === 'COMPLETED') {
-          setSimulatedArrival(true);
-        }
-        return;
+      setBooking(realBooking);
+      setFetchError(null);
+      if (realBooking?.pumpId) {
+        api.getPumpById(realBooking.pumpId)
+          .then(p => { if (p?.phone) setPumpPhone(p.phone); })
+          .catch(() => {});
       }
-    } catch {}
-    // Fallback to local storage
-    const b = storageService.getBookingById(bookingId);
-    setBooking(b);
-    if (b?.bookingStatus === 'ARRIVING' || b?.bookingStatus === 'COMPLETED') {
-      setSimulatedArrival(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to fetch booking details.';
+      setFetchError(msg);
+    } finally {
+      setIsLoading(false);
     }
   }, [bookingId]);
 
   React.useEffect(() => {
     fetchLiveBooking();
-    const unsub = storageService.subscribe(fetchLiveBooking);
 
-    // Live multi-user polling every 3 seconds for active booking transitions
+    // Live polling every 4 seconds for active booking transitions
     const timer = setInterval(() => {
       fetchLiveBooking();
-    }, 3000);
+    }, 4000);
 
     return () => {
-      unsub();
       clearInterval(timer);
     };
   }, [fetchLiveBooking]);
 
+  if (isLoading) {
+    return (
+      <div className="max-w-[1440px] mx-auto px-6 py-12 text-center space-y-3">
+        <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
+        <p className="text-slate-500 font-semibold">Loading booking {bookingId}...</p>
+      </div>
+    );
+  }
+
   if (!booking) {
     return (
       <div className="max-w-[1440px] mx-auto px-6 py-12 text-center space-y-4">
-        <p className="text-slate-500 font-semibold">Booking {bookingId} not found or has expired.</p>
-        <Button size="sm" onClick={onBack}>Back to Bookings</Button>
+        <p className="text-slate-600 font-semibold">{fetchError || `Booking ${bookingId} not found.`}</p>
+        <div className="flex items-center justify-center gap-2">
+          <Button size="sm" variant="secondary" onClick={fetchLiveBooking}>Retry</Button>
+          <Button size="sm" onClick={onBack}>Back to Bookings</Button>
+        </div>
       </div>
     );
   }
@@ -92,25 +104,32 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
     setTimeout(() => setWalletToast(false), 3000);
   };
 
-  const handleSimulateArrival = async () => {
+  const handleMarkArrival = async () => {
+    setActionError(null);
+    setIsMarkingArrival(true);
     try {
       await api.updateBookingStatus(booking.id, 'ARRIVING');
-    } catch {}
-    storageService.updateBookingStatus(booking.id, 'ARRIVING');
-    setSimulatedArrival(true);
-    fetchLiveBooking();
+      await fetchLiveBooking();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update arrival status.');
+    } finally {
+      setIsMarkingArrival(false);
+    }
   };
 
   const handleCancel = async () => {
-    if (confirm(`Are you sure you want to cancel booking ${booking.id}? A 100% refund of ₹${booking.totalPaid} will be processed immediately to your original payment method.`)) {
+    const isPaid = booking.paymentStatus === 'PAID';
+    const msg = isPaid
+      ? `Cancel booking ${booking.id}? A refund of ₹${booking.totalPaid} will be initiated to your original payment method.`
+      : `Cancel unpaid reservation ${booking.id}?`;
+    if (confirm(msg)) {
       setIsCancelling(true);
+      setActionError(null);
       try {
         await api.cancelBooking(booking.id);
-        storageService.cancelBooking(booking.id);
         await fetchLiveBooking();
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to cancel booking.';
-        alert(msg);
+        setActionError(err instanceof Error ? err.message : 'Failed to cancel booking.');
       } finally {
         setIsCancelling(false);
       }
@@ -118,7 +137,9 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
   };
 
   const isCompleted = booking.bookingStatus === 'COMPLETED';
-  const isCancelled = booking.bookingStatus === 'CANCELLED';
+  const isCancelled = booking.bookingStatus === 'CANCELLED' || booking.bookingStatus === 'EXPIRED';
+  const canMarkArrival = booking.bookingStatus === 'CONFIRMED' && booking.paymentStatus === 'PAID';
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${booking.pumpName} ${booking.pumpAddress || ''}`)}`;
 
   return (
     <div className="max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-20 space-y-6">
@@ -178,13 +199,15 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
                   <span>Add to Wallet</span>
                 </button>
 
-                <button
-                  onClick={() => alert(`Directions to ${booking.pumpName}:\n\nNavigate via Anna Nagar 2nd Avenue.\nDedicated FuelSlot Express entry is marked with blue LED overhead signage at Bay 1.`)}
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="p-2.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 shadow-xs text-xs font-semibold text-slate-700 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Navigation className="w-4 h-4 text-emerald-600" />
                   <span>Get Directions</span>
-                </button>
+                </a>
 
                 <button
                   onClick={() => window.print()}
@@ -214,17 +237,24 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
                   </div>
                   <div>
                     <h4 className="font-bold text-slate-900">{booking.pumpName}</h4>
-                    <p className="text-[11px] text-slate-500">Forecourt Desk: +91 98401 23456</p>
+                    <p className="text-[11px] text-slate-500">
+                      {booking.pumpAddress || (booking.slotBay ? `Assigned Lane: ${booking.slotBay}` : 'Partner Forecourt')}
+                    </p>
+                    {pumpPhone && (
+                      <p className="text-[11px] text-slate-500 font-mono-nums mt-0.5">Forecourt Desk: {pumpPhone}</p>
+                    )}
                   </div>
                 </div>
 
-                <a
-                  href="tel:+919840123456"
-                  className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 font-semibold text-slate-700 flex items-center gap-1.5 text-xs transition-colors"
-                >
-                  <Phone className="w-3.5 h-3.5 text-slate-500" />
-                  <span>Call Forecourt</span>
-                </a>
+                {pumpPhone && (
+                  <a
+                    href={`tel:${pumpPhone.replace(/\s+/g, '')}`}
+                    className="px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 border border-slate-200 font-semibold text-slate-700 flex items-center gap-1.5 text-xs transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Call Forecourt</span>
+                  </a>
+                )}
               </div>
             </div>
           ) : (
@@ -232,11 +262,15 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
               <div className="w-12 h-12 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
                 <XCircle className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-bold text-slate-900">This Reservation Was Cancelled</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                {booking.bookingStatus === 'EXPIRED' ? 'This Reservation Expired' : 'This Reservation Was Cancelled'}
+              </h3>
               <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                A full refund of ₹{booking.totalPaid} was credited back to your {booking.paymentMethod} account.
+                {booking.paymentStatus === 'REFUNDED' || booking.bookingStatus === 'REFUND_PENDING'
+                  ? `Refund of ₹${booking.refundAmount || booking.totalPaid} (${booking.paymentStatus.replace('_', ' ').toLowerCase()}) to your ${booking.paymentMethod} account.`
+                  : 'Reservation hold released without charge.'}
               </p>
-              <Button size="sm" onClick={onBack}>Book New Slot</Button>
+              <Button size="sm" onClick={onBack}>Back to Bookings</Button>
             </div>
           )}
         </div>
@@ -300,28 +334,25 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
               })}
             </div>
 
-            {/* Quick Simulation Actions */}
-            {!isCompleted && !isCancelled && (
-              <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                {!simulatedArrival && (
-                  <Button
-                    size="sm"
-                    fullWidth
-                    onClick={handleSimulateArrival}
-                    leftIcon={<Navigation className="w-3.5 h-3.5" />}
-                  >
-                    Simulate: I've Arrived at Bay 1
-                  </Button>
-                )}
+            {actionError && (
+              <div className="bg-red-50 border border-red-200 text-red-800 px-3 py-2 rounded-lg text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
 
-                {onSwitchToAttendant && (
-                  <button
-                    onClick={onSwitchToAttendant}
-                    className="w-full py-2 px-3 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold border border-blue-200 transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    <span>Test Forecourt Attendant Scanner (Fulfill Order)</span>
-                  </button>
-                )}
+            {/* Real Forecourt Arrival Action */}
+            {canMarkArrival && (
+              <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                <Button
+                  size="sm"
+                  fullWidth
+                  onClick={handleMarkArrival}
+                  disabled={isMarkingArrival}
+                  leftIcon={<Navigation className="w-3.5 h-3.5" />}
+                >
+                  {isMarkingArrival ? 'Updating Status...' : 'I Have Arrived at Forecourt'}
+                </Button>
               </div>
             )}
           </div>
@@ -330,7 +361,9 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3.5 text-xs">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
               <h4 className="text-xs uppercase font-bold tracking-wider text-slate-900">Escrow & Billing Audit</h4>
-              <span className="text-[11px] text-slate-400 font-mono-nums">Inv: FS-INV-{booking.id.slice(-4)}</span>
+              <span className="text-[11px] text-slate-400 font-mono-nums">
+                {booking.invoiceNumber ? `Inv: ${booking.invoiceNumber}` : `Ref: ${booking.id}`}
+              </span>
             </div>
 
             <div className="space-y-2">

@@ -29,22 +29,7 @@ spec:
         - name: scheduler
           image: fuelslot/backend:v2.0.0
           imagePullPolicy: IfNotPresent
-          command:
-            - python
-            - -c
-            - |
-              import time
-              from server.jobs.job_queue import register_job, start_all_jobs
-              from server.jobs.expire_bookings_job import expire_bookings_handler
-              from server.jobs.daily_settlement_job import daily_settlement_handler
-              from server.modules.fuel_prices.fuel_price_sync_service import fuel_price_sync_service
-              register_job('expire_bookings', expire_bookings_handler, 300)
-              register_job('daily_settlement', daily_settlement_handler, 3600)
-              register_job('daily_price_sync', fuel_price_sync_service.run_daily_sync, 86400)
-              start_all_jobs()
-              print('FuelSlot Scheduler Started')
-              while True:
-                  time.sleep(3600)
+          command: ["python", "-m", "server.jobs.worker"]
           envFrom:
             - configMapRef:
                 name: fuelslot-config

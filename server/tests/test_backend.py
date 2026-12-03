@@ -124,14 +124,17 @@ class TestFuelSlotBackend(unittest.TestCase):
     # ─── Phase 3b: Mobile Number + OTP Login Flow ───────────────
     def test_mobile_otp_flow(self):
         # 1. Send OTP to valid 10-digit Indian mobile number
+        from server.modules.auth.otp_service import _consume_otp_challenge
         phone = "9876543210"
+        _consume_otp_challenge(phone)
         res = self.client.post("/api/auth/otp/send", json={"phone": phone})
         self.assertEqual(res.status_code, 200)
         data = res.json()
-        self.assertTrue(data.get("success"))
+        self.assertEqual(data.get("deliveryStatus"), "NOT_CONFIGURED")
+        self.assertFalse(data.get("delivered"))
         self.assertEqual(data.get("phone"), "+91 98765 43210")
         self.assertIn("expiresIn", data)
-        otp = data.get("demoOtp") or "123456"
+        otp = data["demoOtp"]
 
         # 2. Rejection of invalid phone format
         invalid_res = self.client.post("/api/auth/otp/send", json={"phone": "12345"})
@@ -197,15 +200,12 @@ class TestFuelSlotBackend(unittest.TestCase):
         self.assertEqual(booking["bookingStatus"], "CONFIRMED")
         self.assertEqual(booking["totalPaid"], 1500.0)
 
-        # Verify QR
+        # Verify QR atomically (transitions CONFIRMED -> QR_VALIDATED)
         qr_payload = booking["qrPayload"]
         verify_res = booking_service.verify_qr(qr_payload, pump["id"])
         self.assertTrue(verify_res["verified"])
         self.assertEqual(verify_res["reason"], "VALID")
-
-        # Update status to ARRIVING
-        arriving = booking_service.update_status(booking["id"], "ARRIVING")
-        self.assertEqual(arriving["bookingStatus"], "ARRIVING")
+        self.assertEqual(verify_res["booking"]["bookingStatus"], "QR_VALIDATED")
 
         # Update status to FUELING
         fueling = booking_service.update_status(booking["id"], "FUELING")
@@ -249,16 +249,16 @@ class TestFuelSlotBackend(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertGreater(len(res.json()), 0)
 
-        # Staff
-        res = self.client.get("/api/staff")
-        self.assertEqual(res.status_code, 200)
-        self.assertIsInstance(res.json(), list)
+        # Staff requires owner/attendant authentication
+        unauth_staff = self.client.get("/api/staff")
+        self.assertEqual(unauth_staff.status_code, 403)
 
-        # Settlements
-        # Demo mode allows requests as customer; settlements requires owner/admin
-        # Let's login as owner to test settlements
+        # Settlements & staff as owner
         owner_login = self.client.post("/api/auth/demo-login", json={"role": "owner"}).json()
         token = owner_login["accessToken"]
+        res = self.client.get("/api/staff", headers={"Authorization": f"Bearer {token}"})
+        self.assertEqual(res.status_code, 200)
+        self.assertIsInstance(res.json(), list)
         res = self.client.get("/api/settlements", headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(res.status_code, 200)
         self.assertIsInstance(res.json(), list)

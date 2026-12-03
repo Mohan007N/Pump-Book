@@ -1,7 +1,6 @@
 # server/database/repositories/fuel_price_repository.py — Fuel Price Data Access Object
-import sqlite3
 from typing import Any, Optional
-from server.database.connection import get_db
+from server.database.connection import get_db, now_utc_iso
 from server.utils.helpers import generate_id
 
 
@@ -178,13 +177,20 @@ class FuelPriceRepository:
     ) -> dict[str, Any]:
         db = get_db()
         snapshot_id = generate_id("fps")
+        now = now_utc_iso()
         db.execute("""
-            INSERT OR REPLACE INTO booking_fuel_price_snapshots (
+            INSERT INTO booking_fuel_price_snapshots (
               id, bookingId, fuelProductId, pricePerUnit, currency, source, capturedAt
-            ) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-        """, (snapshot_id, booking_id, fuel_product_id, price_per_unit, currency, source))
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(bookingId) DO UPDATE SET
+              fuelProductId = excluded.fuelProductId,
+              pricePerUnit = excluded.pricePerUnit,
+              currency = excluded.currency,
+              source = excluded.source,
+              capturedAt = excluded.capturedAt
+        """, (snapshot_id, booking_id, fuel_product_id, price_per_unit, currency, source, now))
         db.commit()
-        cursor = db.execute("SELECT * FROM booking_fuel_price_snapshots WHERE id = ?", (snapshot_id,))
+        cursor = db.execute("SELECT * FROM booking_fuel_price_snapshots WHERE bookingId = ?", (booking_id,))
         return dict(cursor.fetchone())
 
     @staticmethod
@@ -213,8 +219,8 @@ class FuelPriceRepository:
         db.execute("""
             INSERT INTO price_audit_logs (
               id, userId, action, pumpId, fuelProductId, oldValue, newValue, source, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        """, (audit_id, user_id, action, pump_id, fuel_product_id, old_value, new_value, source))
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (audit_id, user_id, action, pump_id, fuel_product_id, old_value, new_value, source, now_utc_iso()))
         db.commit()
 
     @staticmethod

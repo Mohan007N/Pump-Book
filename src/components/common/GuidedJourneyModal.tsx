@@ -74,15 +74,16 @@ export const GuidedJourneyModal: React.FC<GuidedJourneyModalProps> = ({
     let b = activeBooking;
 
     if (stepNumber === 1) {
+      if (!pump) return;
       // Create new fresh booking
-      b = storageService.createBooking({
+      b = await storageService.createBooking({
         pump,
-        date: '19 Sep 2026',
+        date: new Date().toISOString().slice(0, 10),
         timeSlot: '10:00 AM – 10:15 AM',
         fuelType: 'petrol',
         estimatedAmount: 2000,
-        customerName: 'Mohan K. (Demo)',
-        vehicleNumber: 'TN 09 BX 4589',
+        customerName: 'Guest Customer',
+        vehicleNumber: '',
         paymentMethod: 'UPI',
       });
       setActiveBooking(b);
@@ -111,17 +112,21 @@ export const GuidedJourneyModal: React.FC<GuidedJourneyModalProps> = ({
   const handleRunFullSimulation = async () => {
     setIsSimulating(true);
     const pump = storageService.getPumps()[0];
+    if (!pump) {
+      setIsSimulating(false);
+      return;
+    }
 
     // Step 1: Create
     setCurrentStep(1);
-    const b = storageService.createBooking({
+    const b = await storageService.createBooking({
       pump,
-      date: '19 Sep 2026',
+      date: new Date().toISOString().slice(0, 10),
       timeSlot: '10:00 AM – 10:15 AM',
       fuelType: 'petrol',
       estimatedAmount: 2000,
-      customerName: 'Mohan K. (Guided Flow)',
-      vehicleNumber: 'TN 09 BX 4589',
+      customerName: 'Guest Customer',
+      vehicleNumber: '',
       paymentMethod: 'UPI',
     });
     setActiveBooking(b);

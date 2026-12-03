@@ -5,11 +5,9 @@ import {
   User,
   Fuel,
   Building2,
-  ArrowRight,
   Lock,
   Mail,
   LogOut,
-  Sparkles,
   Smartphone,
   CheckCircle2,
   RotateCw,
@@ -35,8 +33,6 @@ interface PortalConfig {
   title: string;
   badge: string;
   tagline: string;
-  demoPhone: string;
-  demoName: string;
   icon: React.ReactNode;
   activeColor: string;
   borderColor: string;
@@ -49,8 +45,6 @@ const PORTALS: PortalConfig[] = [
     title: 'Customer Login',
     badge: 'Motorist / Driver',
     tagline: 'Book express slots, pay via UPI, get live QR passes & skip queues.',
-    demoPhone: '9876543210',
-    demoName: 'Mohan K.',
     icon: <User className="w-4 h-4" />,
     activeColor: 'text-blue-700 bg-blue-50 border-blue-200',
     borderColor: 'border-blue-500',
@@ -60,9 +54,7 @@ const PORTALS: PortalConfig[] = [
     id: 'attendant',
     title: 'Attendant Login',
     badge: 'Forecourt Operator',
-    tagline: 'Scan customer QR boarding passes and log dispenser delivery (must be invited by pump owner).',
-    demoPhone: '9840012001',
-    demoName: 'Ramesh Babu',
+    tagline: 'Scan customer QR passes and log dispenser delivery (owner invitation required).',
     icon: <Fuel className="w-4 h-4" />,
     activeColor: 'text-emerald-700 bg-emerald-50 border-emerald-200',
     borderColor: 'border-emerald-500',
@@ -72,9 +64,7 @@ const PORTALS: PortalConfig[] = [
     id: 'owner',
     title: 'Pump Owner Login',
     badge: 'Station Manager',
-    tagline: 'Manage express bays, live fuel prices, attendant rosters & T+1 settlements.',
-    demoPhone: '9900011223',
-    demoName: 'Suresh Kumar',
+    tagline: 'Apply to list your station, manage express bays, fuel prices & staff rosters.',
     icon: <Building2 className="w-4 h-4" />,
     activeColor: 'text-amber-700 bg-amber-50 border-amber-200',
     borderColor: 'border-amber-500',
@@ -94,28 +84,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     currentRole === 'attendant' ? 'attendant' : currentRole === 'owner' ? 'owner' : 'customer'
   );
 
-  const [activeTab, setActiveTab] = React.useState<'otp' | 'demo' | 'signin'>('otp');
+  const [activeTab, setActiveTab] = React.useState<'otp' | 'signin'>('otp');
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [currentUser, setCurrentUser] = React.useState<any>(() => api.getStoredUser());
 
   // Mobile OTP state
   const currentConfig = PORTALS.find((p) => p.id === selectedPortal) || PORTALS[0];
-  const [mobilePhone, setMobilePhone] = React.useState(currentConfig.demoPhone);
+  const [mobilePhone, setMobilePhone] = React.useState('');
   const [otpStep, setOtpStep] = React.useState<'phone' | 'code'>('phone');
   const [enteredOtp, setEnteredOtp] = React.useState('');
-  const [userName, setUserName] = React.useState(currentConfig.demoName);
-  const [demoOtpHint, setDemoOtpHint] = React.useState('123456');
+  const [userName, setUserName] = React.useState('');
+  const [devOtpHint, setDevOtpHint] = React.useState<string | null>(null);
   const [resendTimer, setResendTimer] = React.useState(30);
 
-  // Sync demo values when portal switches
+  // Reset form values when portal switches
   const handleSelectPortal = (portal: PortalType) => {
     setSelectedPortal(portal);
-    const cfg = PORTALS.find((p) => p.id === portal)!;
-    setMobilePhone(cfg.demoPhone);
-    setUserName(cfg.demoName);
     setOtpStep('phone');
     setEnteredOtp('');
+    setDevOtpHint(null);
     setError(null);
   };
 
@@ -148,7 +136,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     try {
       const res = await api.sendOtp(clean);
-      setDemoOtpHint(res.demoOtp || '123456');
+      setDevOtpHint(res.smsConfigured === false && res.demoOtp ? res.demoOtp : null);
       setOtpStep('code');
       setResendTimer(30);
     } catch (err: any) {
@@ -160,46 +148,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleVerifyOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!enteredOtp || enteredOtp.trim().length < 4) {
-      setError('Please enter the verification code');
+    if (!enteredOtp || enteredOtp.trim().length < 6) {
+      setError('Please enter the 6-digit verification code');
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await api.verifyOtp(mobilePhone, enteredOtp, userName, selectedPortal);
+      const res = await api.verifyOtp(mobilePhone, enteredOtp, userName || undefined, selectedPortal);
       setCurrentUser(res.user);
       onRoleSelect((res.user?.role as UserRole) || selectedPortal);
       if (onAuthSuccess) onAuthSuccess(res.user);
       onClose();
     } catch (err: any) {
       setError(err.message || 'Invalid or expired verification code');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ─── Persona Quick Switch ────────────────────────────────────
-  const handleDemoLogin = async (role: PortalType) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await api.demoLogin(role);
-      setCurrentUser(res.user);
-      onRoleSelect(role);
-      if (onAuthSuccess) onAuthSuccess(res.user);
-      onClose();
-    } catch {
-      const fallbackUser = {
-        name: role === 'customer' ? 'Mohan K.' : role === 'attendant' ? 'Ramesh Babu' : 'Suresh Kumar',
-        role,
-        email: `${role}@fuelslot.in`,
-        pumpId: role !== 'customer' ? 'pump-hp-annanagar' : undefined,
-      };
-      localStorage.setItem('fuelslot_user', JSON.stringify(fallbackUser));
-      setCurrentUser(fallbackUser);
-      onRoleSelect(role);
-      onClose();
     } finally {
       setLoading(false);
     }
@@ -223,8 +185,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleLogout = () => {
-    api.logout();
+  const handleLogout = async () => {
+    await api.logout();
     setCurrentUser(null);
     onRoleSelect('customer');
   };
@@ -300,7 +262,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="grid grid-cols-3 border-b border-slate-200 bg-white text-xs font-bold text-center">
+        <div className="grid grid-cols-2 border-b border-slate-200 bg-white text-xs font-bold text-center">
           <button
             onClick={() => { setActiveTab('otp'); setError(null); }}
             className={`py-2.5 transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -311,17 +273,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           >
             <Smartphone className="w-3.5 h-3.5 text-blue-600" />
             <span>Mobile OTP</span>
-          </button>
-          <button
-            onClick={() => { setActiveTab('demo'); setError(null); }}
-            className={`py-2.5 transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
-              activeTab === 'demo'
-                ? 'border-b-2 border-blue-600 text-blue-700 bg-blue-50/20'
-                : 'text-slate-500 hover:text-slate-900'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>1-Click Demo</span>
           </button>
           <button
             onClick={() => { setActiveTab('signin'); setError(null); }}
@@ -358,7 +309,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <p className="font-semibold">{error}</p>
                 {selectedPortal === 'attendant' && error.toLowerCase().includes('not registered') && (
                   <p className="text-[11px] text-red-600 mt-1">
-                    Tip: Ask your petrol station owner to add your phone number in their Owner Dashboard &gt; Forecourt Staff roster, or test with invited demo attendant: <span className="font-bold font-mono">98400 12001</span>.
+                    Ask your petrol station owner to add your phone number to their approved station staff roster.
                   </p>
                 )}
               </div>
@@ -384,7 +335,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         maxLength={10}
                         value={mobilePhone}
                         onChange={(e) => setMobilePhone(e.target.value.replace(/\D/g, ''))}
-                        placeholder={currentConfig.demoPhone}
+                        placeholder="Enter 10-digit mobile number"
                         className="w-full px-3 py-2.5 text-sm font-semibold text-slate-900 focus:outline-none tracking-wider font-mono-nums"
                         required
                         autoFocus
@@ -418,18 +369,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </button>
                   </div>
 
-                  {/* Dev Code Callout if available */}
-                  {demoOtpHint && (
+                  {/* Dev Code Callout ONLY when non-production local mode omits SMS gateway */}
+                  {devOtpHint && (
                     <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
                       <span className="text-amber-900 font-medium">
-                        🔑 {t('demoHelper', 'Test Code')}: <span className="font-mono font-extrabold text-amber-950 text-sm tracking-wider">{demoOtpHint}</span>
+                        Local Dev OTP (SMS gateway not configured): <span className="font-mono font-extrabold text-amber-950 text-sm tracking-wider">{devOtpHint}</span>
                       </span>
                       <button
                         type="button"
-                        onClick={() => setEnteredOtp(demoOtpHint)}
+                        onClick={() => setEnteredOtp(devOtpHint)}
                         className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold cursor-pointer"
                       >
-                        {t('instantFill', 'Auto-Fill')}
+                        Auto-Fill
                       </button>
                     </div>
                   )}
@@ -462,7 +413,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="text"
                         value={userName}
                         onChange={(e) => setUserName(e.target.value)}
-                        placeholder="e.g. Mohan K."
+                        placeholder="Your full name"
                         className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:outline-blue-600 font-medium"
                       />
                     </div>
@@ -491,62 +442,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {/* ─── TAB 2: DEMO PERSONAS (ONLY 3 PORTALS) ──────────── */}
-          {activeTab === 'demo' && (
-            <div className="space-y-3">
-              <p className="text-xs text-slate-500">
-                1-Click login to explore each tailored forecourt experience:
-              </p>
-
-              <div className="space-y-2">
-                {[
-                  {
-                    role: 'customer' as PortalType,
-                    title: 'Mohan K. (Motorist / Driver)',
-                    desc: 'Express slot booking, live QR boarding pass, refund tracking',
-                    icon: <User className="w-4 h-4" />,
-                    color: 'text-blue-600 bg-blue-50 border-blue-200',
-                  },
-                  {
-                    role: 'attendant' as PortalType,
-                    title: 'Ramesh Babu (Station Attendant)',
-                    desc: 'Camera scanner, queue lookup, dispenser meter input',
-                    icon: <Fuel className="w-4 h-4" />,
-                    color: 'text-emerald-600 bg-emerald-50 border-emerald-200',
-                  },
-                  {
-                    role: 'owner' as PortalType,
-                    title: 'Suresh Kumar (Station Owner — HP)',
-                    desc: 'Bay management, attendant roster, daily T+1 settlements',
-                    icon: <Building2 className="w-4 h-4" />,
-                    color: 'text-amber-600 bg-amber-50 border-amber-200',
-                  },
-                ].map((persona) => (
-                  <button
-                    key={persona.role}
-                    disabled={loading}
-                    onClick={() => handleDemoLogin(persona.role)}
-                    className="w-full p-3 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50/30 transition-all text-left flex items-center justify-between gap-3 group cursor-pointer shadow-2xs"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold border shrink-0 ${persona.color}`}>
-                        {persona.icon}
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-slate-900 group-hover:text-blue-700 transition-colors">
-                          {persona.title}
-                        </div>
-                        <div className="text-[11px] text-slate-500 line-clamp-1">{persona.desc}</div>
-                      </div>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ─── TAB 3: PASSWORD LOGIN ─────────────────────────── */}
+          {/* ─── PASSWORD LOGIN ─────────────────────────────────── */}
           {activeTab === 'signin' && (
             <form onSubmit={handleSignIn} className="space-y-3.5">
               <div>
@@ -557,7 +453,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={`${selectedPortal}@fuelslot.in`}
+                    placeholder="name@company.com"
                     className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-blue-600 font-medium"
                     required
                   />
@@ -583,10 +479,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <Button size="md" fullWidth type="submit" disabled={loading}>
                   {loading ? 'Authenticating...' : `Sign In to ${currentConfig.title}`}
                 </Button>
-              </div>
-
-              <div className="text-center text-[11px] text-slate-500">
-                Demo accounts password is <span className="font-mono font-bold text-slate-700">Demo@123</span>
               </div>
             </form>
           )}

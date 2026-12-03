@@ -13,7 +13,7 @@ def up(db: sqlite3.Connection) -> None:
       pumpId TEXT,
       avatarUrl TEXT,
       isActive INTEGER DEFAULT 1,
-      createdAt TEXT DEFAULT (datetime('now')),
+      createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
       lastLoginAt TEXT,
       FOREIGN KEY (pumpId) REFERENCES pumps(id)
     );
@@ -23,7 +23,7 @@ def up(db: sqlite3.Connection) -> None:
       userId TEXT NOT NULL,
       token TEXT NOT NULL UNIQUE,
       expiresAt TEXT NOT NULL,
-      createdAt TEXT DEFAULT (datetime('now')),
+      createdAt TEXT DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE
     );
 

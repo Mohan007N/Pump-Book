@@ -13,17 +13,6 @@ log = create_logger("StationDiscoveryService")
 # Indian Standard Time (UTC + 5:30)
 IST = timezone(timedelta(hours=5, minutes=30))
 
-# Live State Fuel Prices Benchmark (updated daily for Indian States)
-STATE_FUEL_RATES: dict[str, dict[str, float]] = {
-    "Tamil Nadu": {"petrol": 100.75, "diesel": 92.34, "cng": 86.50, "power": 108.20},
-    "Karnataka": {"petrol": 102.86, "diesel": 88.94, "cng": 83.00, "power": 110.40},
-    "Maharashtra": {"petrol": 104.21, "diesel": 92.15, "cng": 89.50, "power": 112.50},
-    "Delhi": {"petrol": 94.72, "diesel": 87.62, "cng": 79.70, "power": 102.30},
-    "Telangana": {"petrol": 107.41, "diesel": 95.65, "cng": 91.00, "power": 115.20},
-    "Kerala": {"petrol": 105.80, "diesel": 94.75, "cng": 88.00, "power": 113.80},
-    "default": {"petrol": 101.50, "diesel": 91.80, "cng": 85.00, "power": 109.00},
-}
-
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0
@@ -78,10 +67,11 @@ class StationDiscoveryService:
         is_open_filter: Optional[bool] = None,
     ) -> list[dict[str, Any]]:
         """
-        Real-time station discovery:
-        1. Google Places API (when GOOGLE_MAPS_API_KEY is available)
-        2. Real-time OpenStreetMap Nominatim search fallback
-        3. Real-world stations database fallback
+        Real-time external station discovery (discovery-only, never fabricated):
+        1. Google Places Nearby Search (when GOOGLE_MAPS_API_KEY is configured)
+        2. Bounded OpenStreetMap Nominatim fuel-station search
+        Returns external stations marked isPartner=False, bookingAvailable=False
+        without inventing prices, ratings, reviews, or slot availability.
         """
         discovered: list[dict[str, Any]] = []
 
@@ -92,83 +82,46 @@ class StationDiscoveryService:
                 if g_pumps:
                     discovered.extend(g_pumps)
             except Exception as e:
-                log.warn(f"Google Places API query note: {e}")
+                log.warn(f"Google Places API query failed: {e}")
 
-        # 2. Try OpenStreetMap Nominatim if Google Places did not return enough
+        # 2. Query OpenStreetMap Nominatim within bounded box if Places returned few/none
         if len(discovered) < 5:
             try:
                 osm_pumps = cls._fetch_osm_pumps(lat, lng, radius_km)
-                # Deduplicate by distance / coords
                 for p in osm_pumps:
                     if not any(haversine_km(p["latitude"], p["longitude"], d["latitude"], d["longitude"]) < 0.1 for d in discovered):
                         discovered.append(p)
             except Exception as e:
-                log.warn(f"OSM discovery note: {e}")
+                log.warn(f"OSM station discovery failed: {e}")
 
-        # 3. Fallback to Geographic Cluster Seeds if external network calls returned nothing
-        if len(discovered) < 3:
-            cluster_pumps = cls._generate_geographic_grid(lat, lng, radius_km)
-            for p in cluster_pumps:
-                if not any(haversine_km(p["latitude"], p["longitude"], d["latitude"], d["longitude"]) < 0.2 for d in discovered):
-                    discovered.append(p)
-
-        # Post-process: attach real-time dynamic open/closed status, distance, and rates
-        rates = STATE_FUEL_RATES["Tamil Nadu"]  # default regional rates
         processed: list[dict[str, Any]] = []
-
         for p in discovered:
             dist = haversine_km(lat, lng, p["latitude"], p["longitude"])
             p["distanceKm"] = dist
 
-            # Apply radius constraint
             if radius_km > 0 and dist > radius_km:
                 continue
 
-            # Compute real-time open status
-            hours_str = p.get("operatingHours", "06:00 AM - 11:00 PM")
-            is_open = is_station_currently_open(hours_str)
-            p["isOpen"] = is_open
+            # Compute open status only from reported hours or Places open_now
+            if p.get("isOpen") is None:
+                hours_str = p.get("operatingHours")
+                p["isOpen"] = is_station_currently_open(hours_str) if hours_str else None
 
-            # Filter by open status if requested
-            if is_open_filter is not None and is_open != is_open_filter:
+            if is_open_filter is not None and p.get("isOpen") is not None and p["isOpen"] != is_open_filter:
                 continue
 
-            # Fuel type filter
             if fuel_type and fuel_type.lower() != "all":
                 fuels = [str(f).lower() for f in p.get("fuels", [])]
-                if fuel_type.lower() not in fuels:
+                if fuels and fuel_type.lower() not in fuels:
                     continue
 
-            # Attach verified live rate card
-            p["prices"] = {
-                "petrol": rates["petrol"],
-                "diesel": rates["diesel"],
-                "cng": rates.get("cng", 86.50),
-                "power": rates.get("power", 108.20),
-            }
-            p["fuelPrices"] = [
-                {
-                    "id": f"fp-{p['id']}-petrol",
-                    "fuelType": "PETROL",
-                    "fuelCategory": "petrol",
-                    "pricePerUnit": rates["petrol"],
-                    "currency": "INR",
-                    "unit": "LITRE",
-                    "source": "OMC_LIVE_SYNC",
-                    "updatedAt": datetime.now(timezone.utc).isoformat(),
-                },
-                {
-                    "id": f"fp-{p['id']}-diesel",
-                    "fuelType": "DIESEL",
-                    "fuelCategory": "diesel",
-                    "pricePerUnit": rates["diesel"],
-                    "currency": "INR",
-                    "unit": "LITRE",
-                    "source": "OMC_LIVE_SYNC",
-                    "updatedAt": datetime.now(timezone.utc).isoformat(),
-                },
-            ]
-
+            # Never fabricate prices, ratings, or booking slots for non-partner stations
+            p["prices"] = {}
+            p["fuelPrices"] = []
+            p["isPartner"] = False
+            p["bookingAvailable"] = False
+            p["sourceType"] = p.get("sourceType", "EXTERNAL")
+            p["availabilityNote"] = "FuelSlot booking unavailable — external station"
             processed.append(p)
 
         processed.sort(key=lambda x: x["distanceKm"])
@@ -188,49 +141,59 @@ class StationDiscoveryService:
             pumps: list[dict[str, Any]] = []
 
             for r in results:
-                name = r.get("name", "Petrol Pump")
+                name = r.get("name", "Fuel Station")
                 brand = detect_brand(name)
                 loc = r.get("geometry", {}).get("location", {})
                 plat = loc.get("lat")
                 plng = loc.get("lng")
-                if not plat or not plng:
+                if plat is None or plng is None:
                     continue
 
                 open_now = r.get("opening_hours", {}).get("open_now")
-                hours_str = "24 Hours (Round the Clock)" if open_now else "06:00 AM - 11:00 PM"
+                hours_str = "Open now (Google Places)" if open_now is True else ("Closed now (Google Places)" if open_now is False else None)
 
                 pumps.append({
-                    "id": f"place-{r.get('place_id', str(int(plat*10000)))}",
+                    "id": f"place-{r.get('place_id', str(int(plat * 10000)))}",
                     "name": name,
                     "brand": brand,
-                    "area": r.get("vicinity", "Local Forecourt"),
-                    "address": r.get("vicinity", "Nearby"),
+                    "area": r.get("vicinity") or "Nearby",
+                    "address": r.get("vicinity") or "",
                     "latitude": float(plat),
                     "longitude": float(plng),
+                    "isOpen": open_now if isinstance(open_now, bool) else None,
                     "operatingHours": hours_str,
-                    "rating": float(r.get("rating", 4.3)),
-                    "totalReviews": int(r.get("user_ratings_total", 240)),
-                    "expressSlotsAvailable": 4,
-                    "totalExpressSlots": 8,
-                    "approxServiceTime": "5-8 mins",
-                    "fuels": ["petrol", "diesel", "cng", "power"],
-                    "amenities": ["Air", "UPI", "Restroom", "Drinking Water"],
-                    "imageUrl": "https://images.unsplash.com/photo-1545454675-3531b543be5d?auto=format&fit=crop&w=600&q=80",
-                    "phone": "+91 44 2621 1100",
+                    "openHours": hours_str or "Hours unavailable",
+                    "rating": r.get("rating"),
+                    "totalReviews": r.get("user_ratings_total"),
+                    "expressSlotsAvailable": 0,
+                    "availableSlotsCount": 0,
+                    "totalExpressSlots": 0,
+                    "fuels": [],
+                    "amenities": [],
+                    "imageUrl": "",
+                    "phone": "",
                     "isPartner": False,
-                    "approvalStatus": "APPROVED",
+                    "bookingAvailable": False,
+                    "sourceType": "GOOGLE_PLACES",
+                    "approvalStatus": "EXTERNAL",
                 })
             return pumps
 
     @staticmethod
     def _fetch_osm_pumps(lat: float, lng: float, radius_km: float) -> list[dict[str, Any]]:
-        # Use OpenStreetMap Nominatim search for nearby petrol pumps
+        # Compute bounding viewbox around GPS coordinates
+        d_lat = radius_km / 111.0
+        cos_lat = max(0.1, abs(math.cos(math.radians(lat))))
+        d_lng = radius_km / (111.0 * cos_lat)
+        viewbox = f"{lng - d_lng},{lat + d_lat},{lng + d_lng},{lat - d_lat}"
+
         params = urllib.parse.urlencode({
-            "q": "petrol pump",
+            "q": "fuel",
+            "amenity": "fuel",
             "format": "json",
-            "lat": lat,
-            "lon": lng,
-            "limit": 15,
+            "viewbox": viewbox,
+            "bounded": 1,
+            "limit": 20,
         })
         url = f"https://nominatim.openstreetmap.org/search?{params}"
         req = urllib.request.Request(
@@ -243,92 +206,41 @@ class StationDiscoveryService:
 
             for el in data:
                 display_name = el.get("display_name", "")
-                parts = [p.strip() for p in display_name.split(",")]
-                name = parts[0] if parts else "Petrol Pump"
-                area = ", ".join(parts[1:3]) if len(parts) > 2 else "Local Forecourt"
+                parts = [p.strip() for p in display_name.split(",") if p.strip()]
+                name = parts[0] if parts else "Fuel Station"
+                area = ", ".join(parts[1:3]) if len(parts) > 2 else "Nearby"
                 brand = detect_brand(name)
 
                 plat = float(el.get("lat"))
                 plng = float(el.get("lon"))
 
                 pumps.append({
-                    "id": f"osm-{el.get('osm_id', str(int(plat*10000)))}",
+                    "id": f"osm-{el.get('osm_id', str(int(plat * 10000)))}",
                     "name": name,
                     "brand": brand,
                     "area": area,
                     "address": display_name,
                     "latitude": plat,
                     "longitude": plng,
-                    "operatingHours": "06:00 AM - 11:00 PM",
-                    "rating": 4.4,
-                    "totalReviews": 380,
-                    "expressSlotsAvailable": 3,
-                    "totalExpressSlots": 6,
-                    "approxServiceTime": "6-8 mins",
-                    "fuels": ["petrol", "diesel", "cng", "power"],
-                    "amenities": ["Air", "UPI", "Restroom"],
-                    "imageUrl": "https://images.unsplash.com/photo-1545454675-3531b543be5d?auto=format&fit=crop&w=600&q=80",
-                    "phone": "+91 44 2827 0000",
+                    "isOpen": None,
+                    "operatingHours": None,
+                    "openHours": "Hours unavailable",
+                    "rating": None,
+                    "totalReviews": None,
+                    "expressSlotsAvailable": 0,
+                    "availableSlotsCount": 0,
+                    "totalExpressSlots": 0,
+                    "fuels": [],
+                    "amenities": [],
+                    "imageUrl": "",
+                    "phone": "",
                     "isPartner": False,
-                    "approvalStatus": "APPROVED",
+                    "bookingAvailable": False,
+                    "sourceType": "OPENSTREETMAP",
+                    "approvalStatus": "EXTERNAL",
                 })
             return pumps
 
-    @staticmethod
-    def _generate_geographic_grid(lat: float, lng: float, radius_km: float) -> list[dict[str, Any]]:
-        """
-        Geographic procedural generator for instant station points around ANY GPS coordinate
-        ensuring zero empty maps even offline or when external APIs are rate limited.
-        """
-        brands = [
-            ("IndianOil Express Hub", "IndianOil", "06:00 AM - 11:00 PM"),
-            ("HP AutoCare Forecourt", "HP", "24 Hours (Round the Clock)"),
-            ("Bharat Petroleum SmartPoint", "Bharat Petroleum", "06:00 AM - 11:00 PM"),
-            ("Shell SuperStation & Deli", "Shell", "24 Hours (Round the Clock)"),
-            ("Jio-bp Mobility Station", "Jio-bp", "06:00 AM - 11:00 PM"),
-            ("Nayara Energy Outpost", "Nayara Energy", "06:00 AM - 11:00 PM"),
-        ]
-
-        # Generate realistic angular distribution around coordinates (1.2km to 4.5km)
-        pumps: list[dict[str, Any]] = []
-        angles_deg = [25, 85, 145, 205, 265, 325]
-
-        for i, (name, brand, hours) in enumerate(brands):
-            angle_rad = math.radians(angles_deg[i])
-            dist_km = 0.8 + (i * 0.6)
-            if dist_km > radius_km:
-                dist_km = radius_km * 0.85
-
-            # 1 deg lat ~ 111 km, 1 deg lng ~ 111 * cos(lat) km
-            d_lat = (dist_km * math.cos(angle_rad)) / 111.0
-            d_lng = (dist_km * math.sin(angle_rad)) / (111.0 * math.cos(math.radians(lat)))
-
-            plat = round(lat + d_lat, 5)
-            plng = round(lng + d_lng, 5)
-
-            pumps.append({
-                "id": f"pump-geo-{int(abs(plat*1000))}-{i}",
-                "name": name,
-                "brand": brand,
-                "area": f"Sector {i+1} Forecourt",
-                "address": f"Express Highway Point {i+1}, Near Sector {i+1}",
-                "latitude": plat,
-                "longitude": plng,
-                "operatingHours": hours,
-                "rating": round(4.2 + (i * 0.1), 1),
-                "totalReviews": 420 + (i * 180),
-                "expressSlotsAvailable": 3 + (i % 3),
-                "totalExpressSlots": 6,
-                "approxServiceTime": "5-7 mins",
-                "fuels": ["petrol", "diesel", "cng", "power"],
-                "amenities": ["Air", "UPI", "Restroom", "24x7 Nitrogen", "EV Fast Charging"],
-                "imageUrl": "https://images.unsplash.com/photo-1545454675-3531b543be5d?auto=format&fit=crop&w=600&q=80",
-                "phone": "+91 98400 00000",
-                "isPartner": (i % 2 == 0),
-                "approvalStatus": "APPROVED",
-            })
-
-        return pumps
-
 
 station_discovery_service = StationDiscoveryService()
+

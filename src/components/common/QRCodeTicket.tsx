@@ -13,9 +13,14 @@ export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _o
   const [copied, setCopied] = React.useState(false);
   const [qrDataUrl, setQrDataUrl] = React.useState<string>('');
 
+  const isPaidAndIssued = booking.paymentStatus === 'PAID' && !!booking.qrPayload;
+
   React.useEffect(() => {
-    const payload = booking.qrPayload || `FUELSLOT-PASS:${booking.id}:${booking.pumpId}:${booking.date}`;
-    QRCode.toDataURL(payload, {
+    if (!isPaidAndIssued) {
+      setQrDataUrl('');
+      return;
+    }
+    QRCode.toDataURL(booking.qrPayload, {
       width: 240,
       margin: 1,
       color: {
@@ -26,7 +31,7 @@ export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _o
     })
       .then((url) => setQrDataUrl(url))
       .catch((err) => console.error('Failed to generate real QR code', err));
-  }, [booking.id, booking.qrPayload, booking.date]);
+  }, [booking.qrPayload, isPaidAndIssued]);
 
   const copyBookingId = () => {
     navigator.clipboard.writeText(booking.id);
@@ -141,9 +146,14 @@ export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _o
 
         {/* Right Portion: QR Code & Security Pass ID */}
         <div className="md:w-72 p-6 flex flex-col items-center justify-center text-center space-y-3 bg-slate-50/40 md:bg-white shrink-0">
-          {/* Dynamic Scannable QR Code */}
+          {/* Dynamic Scannable QR Code (rendered ONLY after confirmed payment) */}
           <div className="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm flex items-center justify-center">
-            {qrDataUrl ? (
+            {!isPaidAndIssued ? (
+              <div className="w-40 h-40 bg-amber-50 rounded-lg flex flex-col items-center justify-center p-3 text-center text-xs text-amber-800 border border-amber-200">
+                <span className="font-bold">Payment Pending</span>
+                <span className="text-[11px] mt-1">QR pass issues automatically upon payment capture.</span>
+              </div>
+            ) : qrDataUrl ? (
               <img
                 src={qrDataUrl}
                 alt={`Real QR Pass for ${booking.id}`}

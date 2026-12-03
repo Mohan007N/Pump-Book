@@ -14,7 +14,6 @@ import {
   fetchLiveLocation,
   searchLocations,
   Coordinates,
-  DEFAULT_COORDS,
   saveLocation,
   PlaceSearchResult,
   GeolocationResult,
@@ -114,13 +113,8 @@ export const LocationModal: React.FC<LocationModalProps> = ({
         onClose();
       }, 700);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not fetch GPS position.';
+      const msg = err instanceof Error ? err.message : 'Unable to fetch GPS location. Please search your locality manually below.';
       setLocError(msg);
-      // Resilient fallback
-      setTimeout(() => {
-        onSelectLocation('Chennai Central, Tamil Nadu', DEFAULT_COORDS, 'fallback');
-        onClose();
-      }, 1500);
     } finally {
       setIsLocating(false);
     }
@@ -206,7 +200,7 @@ export const LocationModal: React.FC<LocationModalProps> = ({
           {locError && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2 animate-in fade-in">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>{locError} (Using resilient backup)</span>
+              <span>{locError} Use the search box below to pick your locality manually.</span>
             </div>
           )}
 

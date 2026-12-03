@@ -5,9 +5,10 @@ import {
   ShieldCheck,
   Ticket,
   ArrowRight,
+  RefreshCw,
 } from 'lucide-react';
 import { NotificationItem } from '../../types';
-import { storageService } from '../../services/storage';
+import { api } from '../../services/api';
 import { Button } from '../common/Button';
 
 interface NotificationsScreenProps {
@@ -18,18 +19,33 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
   onNavigateBooking,
 }) => {
   const [notifications, setNotifications] = React.useState<NotificationItem[]>([]);
+  const [isLoading, setIsLoading] = React.useState(true);
+  const [fetchError, setFetchError] = React.useState<string | null>(null);
   const [filterType, setFilterType] = React.useState<'all' | 'booking' | 'payment' | 'alert'>('all');
 
-  React.useEffect(() => {
-    const load = () => {
-      setNotifications(storageService.getNotifications());
-    };
-    load();
-    return storageService.subscribe(load);
+  const loadNotifications = React.useCallback(async () => {
+    try {
+      const data = await api.getNotifications();
+      setNotifications(Array.isArray(data) ? data : []);
+      setFetchError(null);
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Unable to load notifications.');
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
-  const handleMarkAllRead = () => {
-    storageService.markAllNotificationsRead();
+  React.useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications]);
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markAllNotificationsRead();
+      setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Failed to mark notifications as read.');
+    }
   };
 
   const getIcon = (type: string) => {
@@ -96,8 +112,20 @@ export const NotificationsScreen: React.FC<NotificationsScreenProps> = ({
       </div>
 
       {/* Notification Items List */}
+      {fetchError && (
+        <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl flex items-center justify-between gap-3 text-xs">
+          <span>{fetchError}</span>
+          <Button size="sm" variant="secondary" onClick={loadNotifications}>Retry</Button>
+        </div>
+      )}
+
       <div className="space-y-3">
-        {filtered.length === 0 ? (
+        {isLoading ? (
+          <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3 shadow-xs max-w-xl mx-auto">
+            <RefreshCw className="w-8 h-8 text-blue-600 animate-spin mx-auto" />
+            <p className="text-xs text-slate-500 font-semibold">Loading notifications...</p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3 shadow-xs max-w-xl mx-auto">
             <Bell className="w-10 h-10 text-slate-300 mx-auto" />
             <h3 className="text-base font-bold text-slate-800">No Notifications</h3>

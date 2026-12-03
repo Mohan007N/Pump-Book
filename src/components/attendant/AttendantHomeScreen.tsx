@@ -1,7 +1,6 @@
 import React from 'react';
-import { QrCode, CheckCircle2, AlertCircle, ChevronRight, RefreshCw } from 'lucide-react';
-import { Booking } from '../../types';
-import { storageService } from '../../services/storage';
+import { QrCode, AlertCircle, RefreshCw, AlertTriangle, ChevronRight, CheckCircle2 } from 'lucide-react';
+import { Booking, PumpStation } from '../../types';
 import { api } from '../../services/api';
 import { wsClient } from '../../services/websocket';
 import { StatusBadge } from '../common/StatusBadge';
@@ -16,70 +15,87 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
   onOpenScanner,
   onOpenFueling,
 }) => {
-  const [stats, setStats] = React.useState({ total: 0, upcoming: 0, arriving: 0, completed: 0 });
+  const user = api.getStoredUser();
+  const assignedPumpId: string | undefined = user?.pumpId || undefined;
+  const attendantName = user?.name || 'Forecourt Attendant';
+  const attendantInitials = attendantName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w: string) => w[0].toUpperCase())
+    .join('') || 'AT';
+
+  const [station, setStation] = React.useState<PumpStation | null>(null);
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [manualIdInput, setManualIdInput] = React.useState('');
   const [searchError, setSearchError] = React.useState('');
+  const [fetchError, setFetchError] = React.useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [isSearching, setIsSearching] = React.useState(false);
 
   // Fetch live queue from backend database
   const fetchLiveQueue = React.useCallback(async (showSpin = false) => {
+    if (!assignedPumpId) {
+      setBookings([]);
+      return;
+    }
     if (showSpin) setIsRefreshing(true);
     try {
-      const queueData = await api.getForecourtQueue('pump-hp-annanagar');
-      if (Array.isArray(queueData) && queueData.length > 0) {
-        setBookings(queueData);
-      } else {
-        const all = await api.getBookings();
-        if (Array.isArray(all) && all.length > 0) {
-          setBookings(all);
-        } else {
-          setBookings(storageService.getBookings());
+      const [queueData, allData] = await Promise.allSettled([
+        api.getForecourtQueue(assignedPumpId),
+        api.getBookings(),
+      ]);
+
+      const mergedMap = new Map<string, Booking>();
+      if (allData.status === 'fulfilled' && Array.isArray(allData.value)) {
+        for (const b of allData.value) {
+          if (b.pumpId === assignedPumpId) mergedMap.set(b.id, b);
         }
       }
-    } catch {
-      setBookings(storageService.getBookings());
+      if (queueData.status === 'fulfilled' && Array.isArray(queueData.value)) {
+        for (const b of queueData.value) {
+          mergedMap.set(b.id, b);
+        }
+      }
+      setBookings(Array.from(mergedMap.values()));
+      setFetchError(null);
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : 'Unable to sync forecourt queue.');
     } finally {
-      setStats(storageService.getAttendantStats());
       if (showSpin) {
         setTimeout(() => setIsRefreshing(false), 400);
       }
     }
-  }, []);
+  }, [assignedPumpId]);
+
+  React.useEffect(() => {
+    if (!assignedPumpId) return;
+    api.getPumpById(assignedPumpId)
+      .then(p => setStation(p))
+      .catch(() => {});
+  }, [assignedPumpId]);
 
   React.useEffect(() => {
     fetchLiveQueue();
+    if (!assignedPumpId) return;
 
-    // Listen to local storage service changes
-    const unsub = storageService.subscribe(() => {
+    const unsubForecourt = wsClient.subscribe(`forecourt:${assignedPumpId}`, () => {
       fetchLiveQueue();
     });
-
-    // Subscribe to real-time forecourt queue and bay updates
-    const unsubForecourt = wsClient.subscribe('forecourt:pump-hp-annanagar', () => {
-      fetchLiveQueue();
-    });
-    const unsubQueue = wsClient.subscribe('queue:pump-hp-annanagar', () => {
-      fetchLiveQueue();
-    });
-    const unsubAll = wsClient.subscribe('forecourt:all', () => {
+    const unsubQueue = wsClient.subscribe(`queue:${assignedPumpId}`, () => {
       fetchLiveQueue();
     });
 
-    // Auto-poll forecourt queue every 8 seconds as safety fallback
     const interval = setInterval(() => {
       fetchLiveQueue();
     }, 8000);
 
     return () => {
-      unsub();
       unsubForecourt();
       unsubQueue();
-      unsubAll();
       clearInterval(interval);
     };
-  }, [fetchLiveQueue]);
+  }, [assignedPumpId, fetchLiveQueue]);
 
   const handleManualSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,29 +105,44 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
     setIsSearching(true);
 
     try {
-      // 1. Check local storage cache
-      const foundLocal = storageService.getBookingById(id);
-      if (foundLocal) {
-        onOpenFueling(foundLocal);
-        return;
-      }
-
-      // 2. Query authoritative backend
       const foundRemote = await api.getBookingById(id);
       if (foundRemote) {
         onOpenFueling(foundRemote);
         return;
       }
-
-      setSearchError('Booking ID not found. Verify characters or scan QR code.');
-    } catch {
-      setSearchError('Booking ID not found in database. Verify characters or scan QR code.');
+      setSearchError('Booking ID not found.');
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : 'Booking ID not found or belongs to another station.');
     } finally {
       setIsSearching(false);
     }
   };
 
-  const arrivingBookings = bookings.filter(b => b.bookingStatus === 'ARRIVING' || b.bookingStatus === 'CONFIRMED');
+  if (!assignedPumpId) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="bg-white p-8 rounded-2xl border border-slate-200 max-w-md w-full text-center space-y-3 shadow-xs">
+          <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
+          <h2 className="text-lg font-bold text-slate-900">Station Assignment Required</h2>
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Your attendant account is not currently linked to an approved petrol station. Ask your station owner to invite your phone number under Forecourt Staff.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const stats = {
+    total: bookings.length,
+    upcoming: bookings.filter(b => b.bookingStatus === 'CONFIRMED').length,
+    arriving: bookings.filter(b => ['ARRIVING', 'ARRIVED', 'QR_VALIDATED', 'FUELING'].includes(b.bookingStatus)).length,
+    completed: bookings.filter(b => b.bookingStatus === 'COMPLETED').length,
+  };
+
+  const stationLabel = station?.name || assignedPumpId;
+  const arrivingBookings = bookings.filter(b =>
+    ['ARRIVING', 'ARRIVED', 'QR_VALIDATED', 'FUELING', 'CONFIRMED'].includes(b.bookingStatus)
+  );
   const completedBookings = bookings.filter(b => b.bookingStatus === 'COMPLETED');
 
   return (
@@ -123,19 +154,19 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
           <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-600 text-white font-bold text-sm flex items-center justify-center shadow-xs">
-                RB
+                {attendantInitials}
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm font-bold text-slate-900 truncate">Ramesh Babu</h3>
+                  <h3 className="text-sm font-bold text-slate-900 truncate">{attendantName}</h3>
                   <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                 </div>
-                <span className="text-[11px] text-slate-500 block truncate">HP Fuel Station</span>
+                <span className="text-[11px] text-slate-500 block truncate">{stationLabel}</span>
               </div>
             </div>
             <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs">
-              <span className="text-slate-500 font-medium">Assigned:</span>
-              <strong className="text-blue-700 font-semibold">Bay 1 (Express)</strong>
+              <span className="text-slate-500 font-medium">Station ID:</span>
+              <strong className="text-blue-700 font-semibold font-mono-nums truncate max-w-[120px]">{assignedPumpId}</strong>
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-500 font-medium">Shift:</span>
@@ -186,20 +217,27 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
         <div className="lg:hidden bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 font-bold text-sm flex items-center justify-center border border-blue-200">
-              RB
+              {attendantInitials}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-slate-900">Ramesh Babu</h2>
+                <h2 className="text-sm font-bold text-slate-900">{attendantName}</h2>
                 <span className="w-2 h-2 rounded-full bg-emerald-500" />
               </div>
-              <p className="text-xs text-slate-500">HP Fuel Station · Bay 1 Express</p>
+              <p className="text-xs text-slate-500">{stationLabel}</p>
             </div>
           </div>
-          <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md font-semibold border border-slate-200">
-            Shift A
+          <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md font-semibold border border-slate-200 font-mono-nums">
+            {assignedPumpId}
           </span>
         </div>
+
+        {fetchError && (
+          <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl flex items-center justify-between text-xs">
+            <span>{fetchError}</span>
+            <Button size="sm" variant="secondary" onClick={() => fetchLiveQueue(true)}>Retry</Button>
+          </div>
+        )}
 
         {/* Desktop Top Title */}
         <div className="hidden lg:flex items-center justify-between">
@@ -308,8 +346,8 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Vehicles Expected in Bay 1 ({arrivingBookings.length})</h2>
-              <p className="text-xs text-slate-500">Reserved express dispenser priority lane</p>
+              <h2 className="text-base font-bold text-slate-900">Forecourt Queue — {stationLabel} ({arrivingBookings.length})</h2>
+              <p className="text-xs text-slate-500">Verified bookings ready for QR scan & fueling</p>
             </div>
             <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md border border-blue-200">
               Live Forecourt Sync

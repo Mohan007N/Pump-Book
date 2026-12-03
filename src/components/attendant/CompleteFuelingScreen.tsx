@@ -6,7 +6,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { Booking } from '../../types';
-import { storageService } from '../../services/storage';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
 
@@ -21,10 +20,12 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
   onBack,
   onDone,
 }) => {
-  const [actualAmount, setActualAmount] = React.useState<number>(booking.actualAmount || 920);
-  const [amountInputStr, setAmountInputStr] = React.useState<string>((booking.actualAmount || 920).toString());
+  const initialAmt = booking.actualAmount || booking.estimatedAmount;
+  const [actualAmount, setActualAmount] = React.useState<number>(initialAmt);
+  const [amountInputStr, setAmountInputStr] = React.useState<string>(initialAmt.toString());
   const [isDispensing, setIsDispensing] = React.useState(false);
   const [isCompleted, setIsCompleted] = React.useState(booking.bookingStatus === 'COMPLETED');
+  const [invoiceNumber, setInvoiceNumber] = React.useState<string>((booking as any).invoiceNumber || `INV-${booking.id}`);
   const [apiError, setApiError] = React.useState<string | null>(null);
 
   const fuelRate = booking.fuelRate || (booking.estimatedLitres ? Number((booking.estimatedAmount / booking.estimatedLitres).toFixed(2)) : 0);
@@ -40,19 +41,22 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
   };
 
   const handleCompleteFueling = async () => {
+    if (actualAmount <= 0) {
+      setApiError('Actual fueled amount must be greater than zero.');
+      return;
+    }
     setIsDispensing(true);
     setApiError(null);
+    const attendantName = api.getStoredUser()?.name || 'Forecourt Attendant';
     try {
-      // 1. Authoritative backend completion with double-entry ledger & outbox refund event
-      await api.completeFueling(booking.id, actualAmount, 'Ramesh Babu (Bay 1)');
-      // 2. Also update local storage cache for offline continuity
-      storageService.completeFueling(booking.id, actualAmount, 'Ramesh Babu (Bay 1)');
+      const updated = await api.completeFueling(booking.id, actualAmount, attendantName);
+      if (updated?.invoiceNumber) {
+        setInvoiceNumber(updated.invoiceNumber);
+      }
       setIsCompleted(true);
     } catch (err: unknown) {
-      console.warn('Backend completeFueling sync note, updating local cache:', err);
-      // Fallback update to local storage
-      storageService.completeFueling(booking.id, actualAmount, 'Ramesh Babu (Bay 1)');
-      setIsCompleted(true);
+      const msg = err instanceof Error ? err.message : 'Unable to complete fueling transaction on server.';
+      setApiError(msg);
     } finally {
       setIsDispensing(false);
     }
@@ -235,6 +239,10 @@ export const CompleteFuelingScreen: React.FC<CompleteFuelingScreenProps> = ({
           </div>
 
           <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 text-xs space-y-2.5 text-left">
+            <div className="flex justify-between">
+              <span className="text-slate-500">Invoice Number:</span>
+              <strong className="text-slate-900 font-mono-nums">{invoiceNumber}</strong>
+            </div>
             <div className="flex justify-between">
               <span className="text-slate-500">Customer:</span>
               <strong className="text-slate-900">{booking.customerName}</strong>

@@ -31,6 +31,7 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
   const [resendTimer, setResendTimer] = React.useState(30);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [devOtpHint, setDevOtpHint] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let interval: any = null;
@@ -51,8 +52,12 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
     }
     setLoading(true);
     setError(null);
+    setDevOtpHint(null);
     try {
-      await api.sendOtp(clean);
+      const res = await api.sendOtp(clean);
+      if (res.smsConfigured === false && res.demoOtp) {
+        setDevOtpHint(res.demoOtp);
+      }
       setOtpStep('code');
       setResendTimer(30);
     } catch (err: any) {
@@ -276,6 +281,20 @@ export const CustomerLoginPage: React.FC<CustomerLoginPageProps> = ({
                     <label className="text-xs font-bold text-slate-800 block mb-2 text-center">
                       Enter 6-Digit Verification Code
                     </label>
+                    {devOtpHint && (
+                      <div className="mb-3 p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
+                        <span className="text-amber-900 font-medium">
+                          Local Dev OTP (SMS gateway not configured): <span className="font-mono font-extrabold">{devOtpHint}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEnteredOtp(devOtpHint)}
+                          className="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-bold cursor-pointer"
+                        >
+                          Fill
+                        </button>
+                      </div>
+                    )}
                     <input
                       type="tel"
                       inputMode="numeric"

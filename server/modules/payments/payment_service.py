@@ -9,7 +9,7 @@ from server.database.repositories.payment_repository import payment_repository
 from server.modules.payments.razorpay_client import razorpay_client
 from server.events.event_bus import event_bus
 from server.utils.currency import rupees_to_paise, paise_to_rupees
-from server.utils.errors import NotFoundError, ConflictError, ValidationError
+from server.utils.errors import NotFoundError, ConflictError, ValidationError, PaymentConfigurationError
 from server.utils.logger import create_logger
 
 log = create_logger("PaymentService")
@@ -24,9 +24,9 @@ class PaymentService:
         if not booking:
             raise NotFoundError("Booking", booking_id)
 
-        # Disallow order creation on cancelled/expired/completed bookings
+        # Disallow order creation on cancelled/expired/completed/refunded bookings
         current_status = booking.get("bookingStatus", "").upper()
-        if current_status in ("COMPLETED", "CANCELLED", "EXPIRED"):
+        if current_status in ("COMPLETED", "CANCELLED", "EXPIRED", "REFUNDED"):
             raise ConflictError(f"Cannot initiate payment for a booking in {current_status} status.")
 
         if booking.get("paymentStatus") == "PAID":
@@ -36,6 +36,9 @@ class PaymentService:
         total_amount_paise = rupees_to_paise(total_amount)
         if total_amount_paise <= 0:
             raise ValidationError("Booking amount must be greater than zero.")
+
+        if not config.RAZORPAY_KEY_ID and (config.is_production or not config.demo_mode_allowed):
+            raise PaymentConfigurationError("Razorpay Key ID is not configured on the server.")
 
         # Payment Idempotency: Check if an active order already exists for this booking
         existing_tx = payment_repository.find_by_booking_id(booking_id)
@@ -58,7 +61,7 @@ class PaymentService:
                     "idempotent": True,
                 }
 
-        # Create new order in Razorpay
+        # Create new order in Razorpay from server-calculated amount
         order = razorpay_client.create_order(
             amount_rupees=total_amount,
             currency=config.PAYMENT_CURRENCY,
@@ -86,8 +89,8 @@ class PaymentService:
         }
         payment_repository.create(tx_record)
 
-        # Update booking's razorpayOrderId
-        booking_repository.update_status(booking_id, booking.get("bookingStatus", "INITIATED"), {"razorpayOrderId": order_id})
+        # Update booking's razorpayOrderId while preserving AWAITING_PAYMENT status
+        booking_repository.update_status(booking_id, booking.get("bookingStatus", "AWAITING_PAYMENT"), {"razorpayOrderId": order_id})
 
         log.info(f"Created payment order {order_id} for booking {booking_id} (amount: Rs.{total_amount})")
 
@@ -112,16 +115,31 @@ class PaymentService:
         razorpay_signature: str,
         method: Optional[str] = "RAZORPAY",
         webhook_verified: bool = False,
+        captured_amount_paise: Optional[int] = None,
     ) -> dict[str, Any]:
         booking = booking_repository.find_by_id(booking_id)
         if not booking:
             raise NotFoundError("Booking", booking_id)
 
-        # Idempotency check: If already confirmed with captured payment, return existing state safely
+        # Verify stored order ID <-> booking association strictly
         existing_tx = payment_repository.find_by_order_id(razorpay_order_id)
+        if not existing_tx:
+            raise ValidationError(f"Unknown Razorpay order '{razorpay_order_id}'. Create a server order first.")
+        if str(existing_tx.get("bookingId")) != str(booking_id):
+            raise ValidationError("Razorpay order does not match the specified booking.")
+        if booking.get("razorpayOrderId") and str(booking["razorpayOrderId"]) != str(razorpay_order_id):
+            raise ValidationError("Booking order reference mismatch.")
+
+        if captured_amount_paise is not None:
+            expected_paise = rupees_to_paise(float(existing_tx.get("amount", 0.0)))
+            if int(captured_amount_paise) < expected_paise:
+                raise ValidationError(
+                    f"Captured amount ({captured_amount_paise} paise) is less than required order amount ({expected_paise} paise)."
+                )
+
+        # Idempotency check: If already confirmed with captured payment, return existing state safely
         if (
-            existing_tx
-            and existing_tx.get("status") == "CAPTURED"
+            existing_tx.get("status") == "CAPTURED"
             and booking.get("bookingStatus") == "CONFIRMED"
         ):
             log.info(f"Duplicate verify_payment called for booking {booking_id} (already CAPTURED, idempotent return)")
@@ -135,7 +153,7 @@ class PaymentService:
 
         # Prevent payment verification on terminal invalid states
         current_status = booking.get("bookingStatus", "").upper()
-        if current_status in ("COMPLETED", "CANCELLED", "EXPIRED"):
+        if current_status in ("COMPLETED", "CANCELLED", "EXPIRED", "REFUNDED"):
             raise ConflictError(f"Cannot verify payment for a booking in {current_status} status.")
 
         # Signature verification (Server-Side)
@@ -178,12 +196,22 @@ class PaymentService:
             },
         )
 
+        # Issue opaque single-use QR pass ONLY upon confirmed payment
+        from server.modules.bookings.booking_service import BookingService
+        extra_updates: dict[str, Any] = {
+            "paymentStatus": "PAID",
+            "paymentMethod": method or "RAZORPAY",
+        }
+        if not booking.get("qrTokenHash"):
+            qr_payload, qr_hash = BookingService.issue_opaque_qr_token()
+            extra_updates["qrPayload"] = qr_payload
+            extra_updates["qrTokenHash"] = qr_hash
 
         # Update booking to CONFIRMED & PAID
         updated_booking = booking_repository.update_status(
             booking_id,
             "CONFIRMED",
-            {"paymentStatus": "PAID", "paymentMethod": method or "RAZORPAY"}
+            extra_updates,
         )
 
         # Broadcast payment verification event (Only once on transition)
@@ -216,15 +244,21 @@ class PaymentService:
     ) -> dict[str, Any]:
         booking = booking_repository.find_by_id(booking_id)
 
+        # Out-of-order safety: never downgrade an already captured/confirmed payment
+        if booking and (booking.get("paymentStatus") or "").upper() == "PAID":
+            return {"recorded": False, "reason": "ALREADY_PAID"}
+
         if razorpay_order_id:
-            payment_repository.update_by_order_id(
-                razorpay_order_id,
-                {
-                    "status": "FAILED",
-                    "errorCode": error_code or "PAYMENT_CANCELLED",
-                    "errorDescription": error_description or "Payment was cancelled or failed by user",
-                },
-            )
+            tx = payment_repository.find_by_order_id(razorpay_order_id)
+            if tx and str(tx.get("bookingId")) == str(booking_id) and tx.get("status") != "CAPTURED":
+                payment_repository.update_by_order_id(
+                    razorpay_order_id,
+                    {
+                        "status": "FAILED",
+                        "errorCode": error_code or "PAYMENT_CANCELLED",
+                        "errorDescription": error_description or "Payment was cancelled or failed by user",
+                    },
+                )
 
         event_bus.emit("payment.failed", {
             "bookingId": booking_id,
@@ -289,9 +323,14 @@ class PaymentService:
                 },
             )
 
+            booking = booking_repository.find_by_id(booking_id)
+            current_status = (booking.get("bookingStatus") or "REFUNDED").upper() if booking else "REFUNDED"
+            # Preserve COMPLETED / CANCELLED / EXPIRED status instead of overwriting cancelled bookings as COMPLETED
+            target_status = current_status if current_status in ("COMPLETED", "CANCELLED", "EXPIRED") else "REFUNDED"
+
             booking_repository.update_status(
                 booking_id,
-                "COMPLETED",
+                target_status,
                 {
                     "refundAmount": effective_refund_rupees,
                     "paymentStatus": "REFUNDED",
@@ -304,6 +343,39 @@ class PaymentService:
     @staticmethod
     def get_payment_status(booking_id: str) -> Optional[dict[str, Any]]:
         return payment_repository.find_by_booking_id(booking_id)
+
+    @staticmethod
+    def get_payment_history(booking_id: str) -> list[dict[str, Any]]:
+        return payment_repository.list_by_booking_id(booking_id)
+
+    @staticmethod
+    def reconcile_webhook_refund(
+        payment_id: str,
+        refund_id: str,
+        refund_amount_paise: Optional[int] = None,
+        refund_status: str = "processed",
+    ) -> None:
+        tx = payment_repository.find_by_payment_id(payment_id)
+        if not tx:
+            return
+        refund_rupees = paise_to_rupees(refund_amount_paise) if refund_amount_paise is not None else tx.get("refundAmount") or tx["amount"]
+        payment_repository.update(
+            tx["id"],
+            {
+                "refundId": refund_id,
+                "refundAmount": refund_rupees,
+                "refundStatus": refund_status,
+            },
+        )
+        booking = booking_repository.find_by_id(tx["bookingId"])
+        if booking:
+            curr = (booking.get("bookingStatus") or "REFUNDED").upper()
+            target = curr if curr in ("COMPLETED", "CANCELLED", "EXPIRED") else "REFUNDED"
+            booking_repository.update_status(
+                tx["bookingId"],
+                target,
+                {"refundAmount": refund_rupees, "paymentStatus": "REFUNDED"},
+            )
 
 
 payment_service = PaymentService()

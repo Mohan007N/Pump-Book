@@ -4,6 +4,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
+from server.utils.errors import AppError
 from server.utils.logger import create_logger
 
 log = create_logger("Geolocation")
@@ -141,28 +142,23 @@ async def detect_location(request: Request) -> Any:
         except Exception as e:
             log.warn(f"ipapi.co error: {e}")
 
-    # Fallback to Chennai Central if completely offline/unreachable
+    # Never silently substitute a default Chennai coordinate when IP detection fails
     if not ip_info or not ip_info.get("lat") or not ip_info.get("lon"):
-        return GeolocationDetectResponse(
-            coords=CoordsModel(latitude=13.0827, longitude=80.2707, accuracy=5000),
-            areaName="Chennai Central, Tamil Nadu",
-            city="Chennai",
-            state="Tamil Nadu",
-            country="India",
-            postcode="600003",
-            source="fallback",
-            ip=client_ip,
+        raise AppError(
+            "Unable to automatically detect location. Allow GPS permission or enter your locality manually.",
+            status_code=503,
+            code="LOCATION_UNAVAILABLE",
         )
 
     lat = float(ip_info["lat"])
     lon = float(ip_info["lon"])
-    city = ip_info.get("city") or "Chennai"
-    state = ip_info.get("regionName") or "Tamil Nadu"
-    country = ip_info.get("country") or "India"
+    city = ip_info.get("city") or None
+    state = ip_info.get("regionName") or None
+    country = ip_info.get("country") or None
     postcode = ip_info.get("zip")
 
     # Step 2: Reverse Geocode coordinates for rich street/area level accuracy
-    area_name = f"{city}, {state}"
+    area_name = ", ".join(part for part in [city, state] if part) or f"{lat:.4f}, {lon:.4f}"
     try:
         geo_res = requests.get(
             f"https://nominatim.openstreetmap.org/reverse?format=json&lat={lat}&lon={lon}&zoom=15&addressdetails=1",
