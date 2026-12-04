@@ -1,6 +1,6 @@
 # server/modules/pumps/pump_routes.py
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel
 from server.modules.pumps.pump_service import pump_service
 from server.middleware.auth import get_optional_user, require_roles
@@ -105,20 +105,22 @@ async def discover_nearby_pumps(
 
 @router.get("/nearby")
 async def get_nearby_pumps(
+    response: Response,
     lat: float = Query(..., ge=-90, le=90, description="Latitude"),
     lng: float = Query(..., ge=-180, le=180, description="Longitude"),
     radiusKm: float = Query(5.0, ge=0.5, le=50.0, description="Radius in kilometers"),
     fuelType: Optional[str] = Query(None, description="petrol, diesel, cng, ev"),
     isOpen: Optional[str] = Query(None, description="true/false"),
     includeExternal: bool = Query(True, description="Include external stations (discovery only)"),
+    includeMeta: bool = Query(False, description="Include discovery diagnostics envelope"),
     limit: Optional[int] = Query(None, description="Max results to return"),
     _user: Any = Depends(get_optional_user)
-) -> list[dict[str, Any]]:
+) -> Any:
     is_open_bool = None
     if isOpen is not None:
         is_open_bool = isOpen.lower() in ("true", "1")
 
-    return pump_service.get_nearby(
+    result = pump_service.get_nearby_with_meta(
         lat=lat,
         lng=lng,
         radius_km=radiusKm,
@@ -127,6 +129,13 @@ async def get_nearby_pumps(
         limit=limit,
         include_external=includeExternal,
     )
+    diag = result.get("diagnostics") or {}
+    response.headers["X-Discovery-Google-Status"] = str((diag.get("googlePlaces") or {}).get("status") or "UNKNOWN")
+    response.headers["X-Discovery-OSM-Status"] = str((diag.get("openStreetMap") or {}).get("status") or "UNKNOWN")
+    response.headers["X-Discovery-Degraded"] = "true" if diag.get("degraded") else "false"
+    if includeMeta:
+        return result
+    return result["stations"]
 
 
 @router.get("/{pump_id}")

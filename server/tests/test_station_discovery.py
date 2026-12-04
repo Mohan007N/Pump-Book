@@ -308,6 +308,14 @@ class TestPhase4StationDiscovery(unittest.TestCase):
             r15 = self.client.get("/api/pumps/discover?lat=13.0850&lng=80.2101&radiusKm=15").json()
             self.assertGreaterEqual(len(r15["stations"]), len(r2["stations"]))
 
+            # Verify /api/pumps/nearby?includeMeta=true also returns full diagnostics envelope
+            nearby_meta = self.client.get("/api/pumps/nearby?lat=13.0850&lng=80.2101&radiusKm=5&includeMeta=true")
+            self.assertEqual(nearby_meta.status_code, 200)
+            self.assertEqual(nearby_meta.headers.get("x-discovery-google-status"), "OK")
+            meta_json = nearby_meta.json()
+            self.assertIn("stations", meta_json)
+            self.assertIn("diagnostics", meta_json)
+
 
 if __name__ == "__main__":
     unittest.main()

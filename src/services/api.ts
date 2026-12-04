@@ -378,7 +378,8 @@ export const api = {
     if (params.isOpen !== undefined) q.set('isOpen', String(params.isOpen));
     if (params.includeExternal !== undefined) q.set('includeExternal', String(params.includeExternal));
     if (params.limit !== undefined) q.set('limit', String(params.limit));
-    const res = await authFetch(`${API_BASE}/pumps/discover?${q}`);
+    q.set('includeMeta', 'true');
+    const res = await authFetch(`${API_BASE}/pumps/nearby?${q}`);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error?.message || err.detail || `Failed to discover nearby stations (${res.status})`);

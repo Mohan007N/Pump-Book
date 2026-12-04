@@ -1,8 +1,34 @@
 # server/config.py — Centralized environment configuration
 import multiprocessing
 import os
+from pathlib import Path
 import secrets
 import sys
+
+
+def _load_local_env_files() -> None:
+    """Load .env.local and .env from repo root without overriding explicit environment variables."""
+    root_dir = Path(__file__).resolve().parent.parent
+    for fname in (".env.local", ".env"):
+        env_path = root_dir / fname
+        if not env_path.is_file():
+            continue
+        try:
+            with env_path.open("r", encoding="utf-8") as fh:
+                for raw_line in fh:
+                    line = raw_line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, val = line.split("=", 1)
+                    key = key.strip()
+                    val = val.strip().strip('"').strip("'")
+                    if key and key not in os.environ:
+                        os.environ[key] = val
+        except OSError:
+            pass
+
+
+_load_local_env_files()
 
 
 _DEV_FALLBACK_JWT_SECRET = "fuelslot-local-dev-only-jwt-secret-change-in-prod"

@@ -345,8 +345,8 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
       {/* Interactive Map View vs Card Grid */}
       {viewMode === 'radar' ? (
         <PumpRadarMap
-          pumps={pumpsWithDistance}
-          selectedPumpId={filteredPumps[0]?.id || pumpsWithDistance[0]?.id}
+          pumps={filteredPumps}
+          selectedPumpId={filteredPumps[0]?.id}
           onSelectPump={onSelectPump}
           onProceedToBooking={(pump) => onSelectPump(pump.id)}
           currentLocation={currentLocation}
