@@ -4,7 +4,7 @@ import asyncio
 import signal
 
 from server.config import config
-from server.database.connection import get_db
+from server.database.connection import checkout_connection, close_db, init_db_pool
 from server.database.migrations import run_all_migrations
 from server.jobs.daily_settlement_job import daily_settlement_handler
 from server.jobs.expire_bookings_job import expire_bookings_handler
@@ -17,7 +17,10 @@ log = create_logger("SchedulerWorker")
 
 async def run_scheduler() -> None:
     config.validate_production_config()
-    run_all_migrations(get_db())
+    init_db_pool()
+    if config.AUTO_MIGRATE_ON_STARTUP:
+        with checkout_connection() as db:
+            run_all_migrations(db)
 
     register_job("expire_bookings", expire_bookings_handler, config.BOOKING_EXPIRY_INTERVAL_SECONDS)
     register_job("daily_settlement", daily_settlement_handler, config.SETTLEMENT_INTERVAL_SECONDS)
@@ -39,6 +42,7 @@ async def run_scheduler() -> None:
         await stop_event.wait()
     finally:
         stop_all_jobs()
+        close_db()
         log.info("FuelSlot dedicated scheduler worker stopped")
 
 

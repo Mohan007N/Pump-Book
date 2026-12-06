@@ -1,9 +1,11 @@
 # server/modules/verification/verification_routes.py
 # REST routes for Owner Station Registration/Claiming & Super Admin Station Verification
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
+
+from server.config import config
 
 from server.database.repositories.pump_repository import pump_repository
 from server.middleware.auth import get_current_user, require_roles
@@ -166,9 +168,29 @@ async def upload_application_document(
 async def download_application_document(
     application_id: str,
     doc_id: str,
+    signed: bool = Query(False),
     user: dict[str, Any] = Depends(get_current_user),
 ):
     doc = document_service.get_document_file(application_id, doc_id, user)
+    if signed and doc.get("presignedUrl"):
+        return JSONResponse(
+            content={
+                "url": doc["presignedUrl"],
+                "expiresIn": config.S3_PRESIGNED_URL_TTL_SECONDS,
+                "originalFilename": doc["originalFilename"],
+                "mimeType": doc["mimeType"],
+            }
+        )
+    if doc.get("storageBackend") == "s3":
+        content_bytes = document_service.read_document_bytes(doc)
+        return Response(
+            content=content_bytes,
+            media_type=doc["mimeType"],
+            headers={
+                "Content-Disposition": f'inline; filename="{doc["originalFilename"]}"',
+                "Cache-Control": "private, no-store",
+            },
+        )
     return FileResponse(
         path=doc["storagePath"],
         media_type=doc["mimeType"],

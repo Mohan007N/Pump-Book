@@ -128,7 +128,7 @@ def admin_list_fuel_prices(
     brand: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
-    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
+    user: dict[str, Any] = Depends(require_roles(["super_admin", "platform_operator", "admin"]))
 ):
     """Admin: Filter and inspect all fuel prices across stations."""
     return fuel_price_repository.admin_get_fuel_prices(
@@ -143,7 +143,7 @@ def admin_list_fuel_prices(
 @router.post("/admin/fuel-prices/{price_id}/verify")
 def admin_verify_fuel_price(
     price_id: str,
-    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
+    user: dict[str, Any] = Depends(require_roles(["super_admin", "platform_operator", "admin"]))
 ):
     """Admin: Mark a price as verified."""
     return fuel_price_service.admin_verify_price(price_id, user, approve=True)
@@ -152,7 +152,7 @@ def admin_verify_fuel_price(
 @router.post("/admin/fuel-prices/{price_id}/reject")
 def admin_reject_fuel_price(
     price_id: str,
-    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
+    user: dict[str, Any] = Depends(require_roles(["super_admin", "platform_operator", "admin"]))
 ):
     """Admin: Reject / flag price change."""
     return fuel_price_service.admin_verify_price(price_id, user, approve=False)
@@ -162,7 +162,7 @@ def admin_reject_fuel_price(
 def admin_override_fuel_price(
     price_id: str,
     req: AdminOverrideRequest,
-    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
+    user: dict[str, Any] = Depends(require_roles(["super_admin", "platform_operator", "admin"]))
 ):
     """Admin: Force override price value with audit log."""
     price_record = fuel_price_repository.get_price_by_id(price_id)
@@ -185,7 +185,7 @@ def admin_override_fuel_price(
 def admin_get_price_audit_logs(
     pumpId: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
-    user: dict[str, Any] = Depends(require_roles(["platform_operator", "admin"]))
+    user: dict[str, Any] = Depends(require_roles(["super_admin", "platform_operator", "admin"]))
 ):
     """Admin: Fetch complete audit log of price modifications."""
     return fuel_price_repository.get_audit_logs(pump_id=pumpId, limit=limit)

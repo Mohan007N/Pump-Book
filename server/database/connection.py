@@ -1,5 +1,6 @@
-# server/database/connection.py — Dual SQLite & PostgreSQL Database Engine
+# server/database/connection.py — Bounded PostgreSQL ConnectionPool + Dual SQLite Engine
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import os
 import re
@@ -7,7 +8,9 @@ import sqlite3
 import threading
 import time
 from typing import Any, Generator, Optional
+
 from server.config import config
+from server.utils.errors import ServiceUnavailableError
 from server.utils.logger import create_logger
 
 log = create_logger("Database")
@@ -17,19 +20,26 @@ _all_connections: list[Any] = []
 _conns_lock = threading.Lock()
 _wal_initialized = False
 
+_pg_pool: Any = None
+_pool_lock = threading.Lock()
+
+# Request / checkout-scoped DB holder (ensures pooled PG connections are returned after each scope)
+_scoped_db_var: ContextVar[Optional[Any]] = ContextVar("fuelslot_scoped_db", default=None)
+_txn_depth_var: ContextVar[int] = ContextVar("fuelslot_txn_depth", default=0)
+
 # Canonical camelCase column registry so PostgreSQL lowercase dict_row keys match SQLite rows.
 _CANONICAL_COLUMNS = [
     "pumpId", "pumpName", "pumpBrand", "pumpAddress", "customerId", "customerName",
-    "customerPhone", "vehicleNumber", "timeSlot", "fuelType", "fuelRate",
-    "estimatedAmount", "estimatedLitres", "convenienceFee", "totalPaid",
+    "customerPhone", "vehicleNumber", "vehicleType", "slotBay", "timeSlot", "fuelType",
+    "fuelRate", "estimatedAmount", "estimatedLitres", "convenienceFee", "totalPaid",
     "paymentMethod", "paymentStatus", "bookingStatus", "qrPayload", "qrTokenHash",
     "qrRedeemedAt", "qrRedeemedBy", "createdAt", "updatedAt", "expiresAt",
     "actualAmount", "actualLitres", "refundAmount", "completedAt", "attendantName",
     "invoiceNumber", "razorpayOrderId", "razorpayPaymentId", "razorpaySignature",
-    "refundId", "refundStatus", "errorCode", "errorDescription", "webhookVerified",
-    "bookingId", "userId", "passwordHash", "avatarUrl", "isActive", "lastLoginAt",
-    "current_session_id", "last_login_at", "login_device", "deviceInfo", "ipAddress",
-    "expiresAt", "distanceKm", "totalReviews", "isOpen", "openHours",
+    "refundId", "refundStatus", "errorCode", "errorDescription", "errorMessage",
+    "webhookVerified", "bookingId", "userId", "passwordHash", "avatarUrl", "isActive",
+    "lastLoginAt", "current_session_id", "last_login_at", "login_device", "deviceInfo",
+    "ipAddress", "distanceKm", "totalReviews", "isOpen", "openHours",
     "availableSlotsCount", "approxServiceTime", "imageUrl", "approvalStatus",
     "ownerId", "businessDetails", "submittedAt", "reviewedAt", "rejectionReason",
     "slotCapacity", "timeWindow", "slotGroup", "bookedCount", "assignedDispenser",
@@ -44,6 +54,9 @@ _CANONICAL_COLUMNS = [
     "maxAttempts", "resendAvailableAt", "consumedAt", "eventId", "eventType",
     "orderId", "paymentId", "receivedAt", "businessName", "gstin", "licenseNumber",
     "documentsJson", "submittedBy", "reviewedBy", "reviewNotes", "createdAtIso",
+    "googlePlaceId", "district", "pincode", "contactEmail", "ownerName", "ownerPhone",
+    "applicationId", "isVerifiedPartner", "suspendedAt", "suspensionReason",
+    "idempotencyKey", "paymentTransactionId", "gatewayRefundId",
 ]
 _LOWER_TO_CANONICAL = {col.lower(): col for col in _CANONICAL_COLUMNS}
 
@@ -57,8 +70,8 @@ def _translate_sql_for_postgres(sql: str) -> str:
     translated = sql
     translated = re.sub(r"datetime\s*\(\s*'now'\s*\)", "CURRENT_TIMESTAMP", translated, flags=re.IGNORECASE)
     translated = re.sub(r"\s+COLLATE\s+NOCASE\b", "", translated, flags=re.IGNORECASE)
+    translated = re.sub(r"\bMAX\s*\(\s*0\s*,", "GREATEST(0,", translated, flags=re.IGNORECASE)
 
-    # Translate `INSERT OR IGNORE INTO table ... VALUES (...)` -> `INSERT INTO table ... VALUES (...) ON CONFLICT DO NOTHING`
     if re.search(r"INSERT\s+OR\s+IGNORE\s+INTO", translated, flags=re.IGNORECASE):
         translated = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", translated, flags=re.IGNORECASE)
         if "ON CONFLICT" not in translated.upper():
@@ -166,7 +179,7 @@ class PostgresCursorWrapper:
 
 
 class PostgresConnectionWrapper:
-    """Adapter ensuring identical interface between SQLite and PostgreSQL."""
+    """Adapter ensuring identical interface between SQLite and PostgreSQL pooled connections."""
     def __init__(self, raw_conn: Any):
         self._conn = raw_conn
 
@@ -229,6 +242,12 @@ class PostgresConnectionWrapper:
         self.commit()
 
     def commit(self) -> None:
+        if _txn_depth_var.get() > 0:
+            return
+        if hasattr(self._conn, "commit"):
+            self._conn.commit()
+
+    def force_commit(self) -> None:
         if hasattr(self._conn, "commit"):
             self._conn.commit()
 
@@ -241,42 +260,134 @@ class PostgresConnectionWrapper:
             self._conn.close()
 
 
-def _init_postgres_connection():
-    """Initializes a PostgreSQL connection using psycopg or psycopg2."""
-    try:
-        import psycopg
+class _TxnAwareConnectionProxy:
+    """
+    Lightweight proxy used inside `transaction()` so repository calls to `db.commit()`
+    are deferred until the outermost transaction commits atomically.
+    """
+    def __init__(self, inner: Any):
+        self._inner = inner
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        return self._inner.execute(sql, params) if params is not None else self._inner.execute(sql)
+
+    def executemany(self, sql: str, seq_of_params: list[Any]) -> Any:
+        return self._inner.executemany(sql, seq_of_params)
+
+    def executescript(self, sql_script: str) -> Any:
+        return self._inner.executescript(sql_script)
+
+    def commit(self) -> None:
+        # Commit is managed by the enclosing transaction() context manager
+        return
+
+    def rollback(self) -> None:
+        if hasattr(self._inner, "rollback"):
+            self._inner.rollback()
+
+    def close(self) -> None:
+        return
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._inner, item)
+
+
+def _normalize_pg_conninfo() -> str:
+    conn_str = config.DATABASE_URL
+    if conn_str.startswith("postgresql+psycopg://"):
+        conn_str = conn_str.replace("postgresql+psycopg://", "postgresql://", 1)
+    return conn_str
+
+
+def init_db_pool() -> Any:
+    """Initialize bounded PostgreSQL ConnectionPool using psycopg_pool."""
+    global _pg_pool
+    if not config.is_postgres:
+        return None
+    if _pg_pool is not None:
+        return _pg_pool
+
+    with _pool_lock:
+        if _pg_pool is not None:
+            return _pg_pool
+
         from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool
 
-        # Clean URL format if needed
-        conn_str = config.DATABASE_URL
-        if conn_str.startswith("postgresql+psycopg://"):
-            conn_str = conn_str.replace("postgresql+psycopg://", "postgresql://")
+        conninfo = _normalize_pg_conninfo()
+        min_size = max(1, int(config.DB_POOL_MIN_SIZE))
+        max_size = max(min_size, int(config.DB_POOL_MAX_SIZE))
+        timeout = max(1.0, float(config.DB_POOL_TIMEOUT))
 
-        raw_conn = psycopg.connect(
-            conn_str,
-            row_factory=dict_row,
-            autocommit=False,
-            connect_timeout=config.DB_POOL_TIMEOUT,
+        pool = ConnectionPool(
+            conninfo=conninfo,
+            min_size=min_size,
+            max_size=max_size,
+            timeout=timeout,
+            max_waiting=int(config.DB_POOL_MAX_WAITING),
+            max_lifetime=float(config.DB_POOL_RECYCLE),
+            max_idle=float(config.DB_POOL_MAX_IDLE),
+            check=ConnectionPool.check_connection,
+            open=True,
+            kwargs={
+                "row_factory": dict_row,
+                "autocommit": False,
+                "connect_timeout": max(2, int(timeout)),
+            },
+            name="fuelslot_pg_pool",
         )
-        return PostgresConnectionWrapper(raw_conn)
-    except ImportError:
-        try:
-            import psycopg2
-            import psycopg2.extras
+        pool.wait(timeout=timeout)
+        _pg_pool = pool
+        log.info(
+            "Initialized bounded PostgreSQL ConnectionPool",
+            {"minSize": min_size, "maxSize": max_size, "timeout": timeout},
+        )
+        return _pg_pool
 
-            conn_str = config.DATABASE_URL
-            if conn_str.startswith("postgresql+psycopg://"):
-                conn_str = conn_str.replace("postgresql+psycopg://", "postgresql://")
 
-            raw_conn = psycopg2.connect(
-                conn_str,
-                cursor_factory=psycopg2.extras.RealDictCursor,
-                connect_timeout=config.DB_POOL_TIMEOUT,
-            )
-            return PostgresConnectionWrapper(raw_conn)
-        except Exception as e:
-            log.error(f"PostgreSQL connection initialization failed: {e}")
-            raise
+def close_db_pool() -> None:
+    """Gracefully shut down the PostgreSQL ConnectionPool."""
+    global _pg_pool
+    with _pool_lock:
+        if _pg_pool is not None:
+            try:
+                _pg_pool.close(timeout=5.0)
+            except Exception as exc:
+                log.warn(f"Note closing PostgreSQL pool: {exc}")
+            finally:
+                _pg_pool = None
+            log.info("PostgreSQL ConnectionPool closed")
+
+
+def get_pool_stats() -> dict[str, Any]:
+    """Return runtime database pool statistics without fabricating live metrics."""
+    if not config.is_postgres:
+        return {
+            "engine": "SQLite (WAL)",
+            "pooled": False,
+            "configuredMinSize": config.DB_POOL_MIN_SIZE,
+            "configuredMaxSize": config.DB_POOL_MAX_SIZE,
+        }
+    if _pg_pool is None:
+        return {
+            "engine": "PostgreSQL",
+            "pooled": True,
+            "initialized": False,
+            "configuredMinSize": config.DB_POOL_MIN_SIZE,
+            "configuredMaxSize": config.DB_POOL_MAX_SIZE,
+        }
+    try:
+        stats = _pg_pool.get_stats()
+    except Exception:
+        stats = {}
+    return {
+        "engine": "PostgreSQL",
+        "pooled": True,
+        "initialized": True,
+        "minSize": getattr(_pg_pool, "min_size", config.DB_POOL_MIN_SIZE),
+        "maxSize": getattr(_pg_pool, "max_size", config.DB_POOL_MAX_SIZE),
+        "stats": stats,
+    }
 
 
 def _init_sqlite_connection() -> sqlite3.Connection:
@@ -308,39 +419,132 @@ def row_lock_clause() -> str:
     return " FOR UPDATE" if config.is_postgres else ""
 
 
-def get_db() -> Any:
-    """Returns a thread-local database connection (SQLite or PostgreSQL)."""
-    conn = getattr(_local, "conn", None)
-    if conn is not None and config.is_postgres:
-        # Verify pooled PG connection is still healthy and not left in aborted txn state
-        try:
-            raw = getattr(conn, "_conn", None)
-            if raw is not None and getattr(raw, "closed", 0):
-                conn = None
-            else:
-                conn.execute("SELECT 1").fetchone()
-        except Exception:
-            try:
-                conn.rollback()
-            except Exception:
-                conn = None
+class _RequestScopeHolder:
+    """Manages lazy checkout and guaranteed check-in for one request/scope."""
+    def __init__(self):
+        self.pg_ctx: Any = None
+        self.conn: Optional[Any] = None
 
-    if conn is None:
+    def get_or_open(self) -> Any:
+        if self.conn is not None:
+            return self.conn
         if config.is_postgres:
-            conn = _init_postgres_connection()
-            log.info("Initialized PostgreSQL pooled connection")
-        else:
-            conn = _init_sqlite_connection()
+            pool = init_db_pool()
+            try:
+                self.pg_ctx = pool.connection(timeout=float(config.DB_POOL_TIMEOUT))
+                raw_conn = self.pg_ctx.__enter__()
+            except Exception as exc:
+                self.pg_ctx = None
+                if "PoolTimeout" in type(exc).__name__:
+                    raise ServiceUnavailableError(
+                        "Database connection pool exhausted; please retry shortly."
+                    ) from exc
+                raise
+            self.conn = PostgresConnectionWrapper(raw_conn)
+            return self.conn
+        self.conn = _get_thread_sqlite()
+        return self.conn
 
-        _local.conn = conn
+    def release(self, error: bool = False) -> None:
+        if self.pg_ctx is not None:
+            try:
+                if error and self.conn is not None:
+                    try:
+                        self.conn.rollback()
+                    except Exception:
+                        pass
+                self.pg_ctx.__exit__(RuntimeError if error else None, None, None)
+            finally:
+                self.pg_ctx = None
+                self.conn = None
+
+
+def _get_thread_sqlite() -> sqlite3.Connection:
+    conn = getattr(_local, "sqlite_conn", None)
+    if conn is None:
+        conn = _init_sqlite_connection()
+        _local.sqlite_conn = conn
         with _conns_lock:
             _all_connections.append(conn)
+    return conn
 
-    return _local.conn
+
+@contextmanager
+def checkout_connection() -> Generator[Any, None, None]:
+    """
+    Explicitly check out a connection from the pool (or scoped holder) and guarantee return on exit.
+    Intended for workers, tests, and scoped operations outside FastAPI HTTP requests.
+    """
+    existing = _scoped_db_var.get()
+    if existing is not None:
+        yield existing.get_or_open()
+        return
+
+    holder = _RequestScopeHolder()
+    token = _scoped_db_var.set(holder)
+    had_err = False
+    try:
+        yield holder.get_or_open()
+    except Exception:
+        had_err = True
+        raise
+    finally:
+        try:
+            holder.release(error=had_err)
+        finally:
+            _scoped_db_var.reset(token)
+
+
+def begin_request_db_scope() -> tuple[_RequestScopeHolder, Any]:
+    holder = _RequestScopeHolder()
+    token = _scoped_db_var.set(holder)
+    return holder, token
+
+
+def end_request_db_scope(holder: _RequestScopeHolder, token: Any, error: bool = False) -> None:
+    try:
+        holder.release(error=error)
+    finally:
+        _scoped_db_var.reset(token)
+
+
+def get_db() -> Any:
+    """
+    Return the active database connection:
+    - If inside a transaction(), returns a proxy that defers commit() until transaction() exits.
+    - If inside a request/checkout scope, checks out lazily from PostgreSQL ConnectionPool (no SELECT 1).
+    - Outside request scope on PostgreSQL, returns a pooled thread-bound connection until closed/released.
+    - On SQLite, returns thread-local WAL connection.
+    """
+    holder = _scoped_db_var.get()
+    if holder is not None:
+        conn = holder.get_or_open()
+        return _TxnAwareConnectionProxy(conn) if _txn_depth_var.get() > 0 else conn
+
+    if config.is_postgres:
+        # Fallback for callers outside HTTP/transaction scope (e.g. startup migrations/seed)
+        pg_holder = getattr(_local, "pg_holder", None)
+        if pg_holder is None:
+            pg_holder = _RequestScopeHolder()
+            _local.pg_holder = pg_holder
+        conn = pg_holder.get_or_open()
+        return _TxnAwareConnectionProxy(conn) if _txn_depth_var.get() > 0 else conn
+
+    conn = _get_thread_sqlite()
+    return _TxnAwareConnectionProxy(conn) if _txn_depth_var.get() > 0 else conn
+
+
+def release_thread_db() -> None:
+    """Return any thread-held fallback PG connection back to the pool."""
+    pg_holder = getattr(_local, "pg_holder", None)
+    if pg_holder is not None:
+        pg_holder.release(error=False)
+        _local.pg_holder = None
 
 
 def close_db() -> None:
-    """Closes all active database connections."""
+    """Closes all active SQLite connections and PostgreSQL ConnectionPool."""
+    release_thread_db()
     with _conns_lock:
         for c in _all_connections:
             try:
@@ -348,20 +552,21 @@ def close_db() -> None:
             except Exception:
                 pass
         _all_connections.clear()
-    if hasattr(_local, "conn"):
-        _local.conn = None
+    if hasattr(_local, "sqlite_conn"):
+        _local.sqlite_conn = None
+    close_db_pool()
     log.info("Database connections closed")
 
 
 def check_db_health() -> tuple[bool, float, str]:
-    """Tests connectivity and latency to the authoritative database."""
+    """Tests connectivity and latency via pool checkout (or SQLite WAL)."""
     start = time.perf_counter()
     try:
-        db = get_db()
-        cursor = db.execute("SELECT 1")
-        cursor.fetchone()
+        with checkout_connection() as db:
+            cursor = db.execute("SELECT 1")
+            cursor.fetchone()
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
-        engine_type = "PostgreSQL" if config.is_postgres else "SQLite (WAL)"
+        engine_type = "PostgreSQL (Pooled)" if config.is_postgres else "SQLite (WAL)"
         return True, latency_ms, f"{engine_type} connected"
     except Exception as exc:
         latency_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -370,20 +575,51 @@ def check_db_health() -> tuple[bool, float, str]:
 
 @contextmanager
 def transaction(immediate: bool = False) -> Generator[Any, None, None]:
-    """Context manager for atomic database transactions with rollback on error."""
-    db = get_db()
-    if immediate and not config.is_postgres:
+    """
+    Reentrant atomic transaction context manager.
+    Inner repository `db.commit()` calls are deferred until the outermost `transaction()` exits cleanly.
+    On PostgreSQL outside an HTTP request, guarantees pooled connection checkout & check-in.
+    """
+    existing_holder = _scoped_db_var.get()
+    created_holder: Optional[_RequestScopeHolder] = None
+    scope_token: Any = None
+    if existing_holder is None and config.is_postgres:
+        created_holder = _RequestScopeHolder()
+        scope_token = _scoped_db_var.set(created_holder)
+
+    depth = _txn_depth_var.get()
+    depth_token = _txn_depth_var.set(depth + 1)
+
+    active_holder = existing_holder or created_holder
+    raw_db = active_holder.get_or_open() if active_holder is not None else _get_thread_sqlite()
+
+    if depth == 0 and immediate and not config.is_postgres:
         try:
-            db.execute("BEGIN IMMEDIATE")
+            raw_db.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError:
             pass
+
+    had_error = False
     try:
-        yield db
-        db.commit()
+        yield _TxnAwareConnectionProxy(raw_db)
+        if depth == 0:
+            if hasattr(raw_db, "force_commit"):
+                raw_db.force_commit()
+            elif hasattr(raw_db, "commit"):
+                raw_db.commit()
     except Exception as exc:
-        try:
-            db.rollback()
-        except Exception:
-            pass
-        log.error(f"Transaction rolled back due to error: {exc}")
+        had_error = True
+        if depth == 0:
+            try:
+                raw_db.rollback()
+            except Exception:
+                pass
+            log.error(f"Transaction rolled back due to error: {exc}")
         raise
+    finally:
+        _txn_depth_var.reset(depth_token)
+        if created_holder is not None:
+            try:
+                created_holder.release(error=had_error)
+            finally:
+                _scoped_db_var.reset(scope_token)

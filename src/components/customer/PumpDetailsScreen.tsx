@@ -23,6 +23,7 @@ import { api } from '../../services/api';
 import { wsClient } from '../../services/websocket';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 import { formatVerificationTime } from '../../utils/fuelPriceHelpers';
+import { parseSlotStartMinutes } from '../../utils/slotTime';
 import { VEHICLE_CONFIGS, VehicleConfig } from '../../constants/vehicleConfigs';
 
 export type { VehicleConfig };
@@ -112,21 +113,6 @@ function getNowMinutesInTz(timeZone: string = 'Asia/Kolkata'): { dateStr: string
   return { dateStr, minutes: hh * 60 + mm };
 }
 
-function parseSlotStartMinutes(timeWindow: string): number | null {
-  const startRaw = (timeWindow || '').split(/\s*[–-]\s*/)[0]?.trim() || '';
-  const m = startRaw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
-  if (!m) return null;
-  let hh = parseInt(m[1], 10);
-  const mm = parseInt(m[2], 10);
-  const mer = m[3]?.toUpperCase();
-  if (mer === 'AM') {
-    if (hh === 12) hh = 0;
-  } else if (mer === 'PM') {
-    if (hh !== 12) hh += 12;
-  }
-  return hh * 60 + mm;
-}
-
 function formatSlotStartTime12h(timeWindow: string): string {
   const mins = parseSlotStartMinutes(timeWindow);
   if (mins === null) return timeWindow.split(/\s*[–-]\s*/)[0] || timeWindow;
@@ -153,7 +139,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
   const [fuelAmount, setFuelAmount] = React.useState<number>(1000);
   const [customAmountStr, setCustomAmountStr] = React.useState<string>('1000');
   const [calcInputMode, setCalcInputMode] = React.useState<'amount' | 'litres'>('amount');
-  const [customLitresStr, setCustomLitresStr] = React.useState<string>('9.93');
+  const [customLitresStr, setCustomLitresStr] = React.useState<string>('0.00');
 
   // ─── Step 3: Slot & Date State ──────────────────────────────
   const [selectedDateIndex, setSelectedDateIndex] = React.useState(0);
@@ -280,15 +266,19 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     };
   }, [pump.id, fetchSlots]);
 
-  // Resolve active price item
+  // Resolve active price item cleanly without fabricating fallback fuel rates
   const selectedPriceItem = stationPrices.find(
     (p) =>
       p.fuelType.toLowerCase() === selectedFuel ||
       (p.fuelType === 'PREMIUM_PETROL' && selectedFuel === 'premium')
-  ) || stationPrices[0] || null;
+  ) || null;
 
-  const currentPricePerLitre = selectedPriceItem?.pricePerLitre || pump.prices?.[selectedFuel] || 100.75;
-  const isPriceAvailable = Boolean(currentPricePerLitre && currentPricePerLitre > 0);
+  const fallbackPumpPrice = pump.prices?.[selectedFuel];
+  const currentPricePerLitre =
+    selectedPriceItem?.pricePerLitre && selectedPriceItem.pricePerLitre > 0
+      ? selectedPriceItem.pricePerLitre
+      : (fallbackPumpPrice && Number(fallbackPumpPrice) > 0 ? Number(fallbackPumpPrice) : 0);
+  const isPriceAvailable = currentPricePerLitre > 0;
 
   // Automatic Litre Calculation: Amount -> Litres
   const calculatedLitres = React.useMemo(() => {
@@ -350,10 +340,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
     const isBooked = slot.status === 'BOOKED' || slot.status === 'BLOCKED';
     const isAlmostFull = slot.status === 'ALMOST_FULL' || (slot.capacity - slot.bookedCount <= 1);
     
-    const timeStart = slot.time.split(' – ')[0] || '';
-    const hour = parseInt(timeStart.split(':')[0], 10) || 8;
-    const isPM = timeStart.includes('PM');
-    const normalizedHour = (isPM && hour !== 12) ? hour + 12 : (!isPM && hour === 12) ? 0 : hour;
+    const normalizedHour = Math.floor((parseSlotStartMinutes(slot.time) ?? 8 * 60) / 60);
     const isRushHour = (normalizedHour >= 8 && normalizedHour <= 9) || (normalizedHour >= 18 && normalizedHour <= 19);
 
     if (isBooked || (isRushHour && isAlmostFull)) {
@@ -1123,7 +1110,7 @@ export const PumpDetailsScreen: React.FC<PumpDetailsScreenProps> = ({
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Fuel Selected</span>
                 <strong className="text-slate-900 font-semibold capitalize">
-                  {selectedFuel} (₹{currentPricePerLitre.toFixed(2)}/L)
+                  {isPriceAvailable ? `${selectedFuel} (₹${currentPricePerLitre.toFixed(2)}/L)` : `${selectedFuel} (Rate unavailable)`}
                 </strong>
               </div>
 

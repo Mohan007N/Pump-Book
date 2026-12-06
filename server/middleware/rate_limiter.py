@@ -120,8 +120,26 @@ def _classify_request(path: str, method: str) -> tuple[str, int] | None:
     return None
 
 
+SENSITIVE_RATE_LIMIT_CATEGORIES = {"auth", "payment", "booking", "qr", "admin"}
+_degraded_log_lock = threading.Lock()
+_last_degraded_log_ts = 0.0
+
+
+def _compute_degraded_limit(max_reqs: int, category: str) -> int:
+    """
+    When distributed Redis is unreachable in production, tighten security-sensitive
+    per-worker limits proportionally to worker count so multi-worker deployments do
+    not multiply effective brute-force or abuse quotas.
+    """
+    if category in SENSITIVE_RATE_LIMIT_CATEGORIES:
+        divisor = max(2, int(config.WORKERS or 2))
+        return max(1, (max_reqs + divisor - 1) // divisor)
+    return max_reqs
+
+
 class RateLimiterMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        global _last_degraded_log_ts
         if not config.RATE_LIMIT_ENABLED:
             return await call_next(request)
 
@@ -135,15 +153,32 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         key = resolve_rate_limit_identity(request)
+        mode_header = "local"
 
-        # Distributed Redis sliding-window rate limit when Redis is enabled & connected
-        if redis_client._is_connected and redis_client._client and config.REDIS_ENABLED:
+        # Attempt distributed Redis sliding-window rate limit when enabled
+        if config.REDIS_ENABLED and redis_client._maybe_reconnect() and redis_client._client:
             limited, retry_after = redis_client.rate_limit(
                 f"{category}:{key}", max_reqs, config.RATE_LIMIT_WINDOW_SECONDS
             )
+            mode_header = "distributed" if redis_client._is_connected else "degraded-local"
         else:
+            effective_max = (
+                _compute_degraded_limit(max_reqs, category)
+                if (config.REDIS_ENABLED and config.is_production)
+                else max_reqs
+            )
+            if config.REDIS_ENABLED and config.is_production:
+                mode_header = "degraded-local"
+                now = time.time()
+                with _degraded_log_lock:
+                    if now - _last_degraded_log_ts >= 60.0:
+                        _last_degraded_log_ts = now
+                        log.warn(
+                            "Redis unavailable in production: applying restrictive local rate-limit fallback",
+                            {"category": category, "perWorkerCap": effective_max},
+                        )
             limited, retry_after = store.is_rate_limited(
-                category, key, max_reqs, config.RATE_LIMIT_WINDOW_SECONDS
+                category, key, effective_max, config.RATE_LIMIT_WINDOW_SECONDS
             )
 
         if limited:
@@ -155,7 +190,9 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
                         "message": f"Too many requests for category '{category}'. Please retry after {int(retry_after)} seconds.",
                     }
                 },
-                headers={"Retry-After": str(int(retry_after))},
+                headers={"Retry-After": str(int(retry_after)), "X-RateLimit-Mode": mode_header},
             )
 
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers["X-RateLimit-Mode"] = mode_header
+        return response

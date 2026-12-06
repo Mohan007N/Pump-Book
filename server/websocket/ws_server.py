@@ -65,8 +65,24 @@ def _authenticate_ws_token(token: Optional[str]) -> dict[str, Any]:
     return user
 
 
+def _is_ws_origin_allowed(websocket: WebSocket) -> bool:
+    """Enforce exact Origin allowlist in production; allow omitted Origin only for non-browser CLI/tests."""
+    if not config.is_production:
+        return True
+    origin = (websocket.headers.get("origin") or "").strip().rstrip("/")
+    if not origin:
+        return True
+    allowed = {o.strip().rstrip("/") for o in config.allowed_origins if o and o.strip() != "*"}
+    return origin in allowed
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
+    if not _is_ws_origin_allowed(websocket):
+        log.warn("Rejected WebSocket connection from disallowed origin")
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Origin not allowed")
+        return
+
     token = _extract_ws_token(websocket)
     try:
         user = _authenticate_ws_token(token)

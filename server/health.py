@@ -7,11 +7,11 @@ from fastapi.responses import JSONResponse
 import psutil
 
 from server.config import config
-from server.database.connection import check_db_health
+from server.database.connection import check_db_health, get_pool_stats
 from server.infrastructure.redis_client import redis_client
 from server.infrastructure.rabbitmq_client import rabbitmq_client
 from server.utils.circuit_breaker import all_circuit_breakers
-from server.websocket.channels import get_connected_count
+from server.websocket.channels import get_cluster_broadcast_status, get_connected_count
 
 router = APIRouter(prefix="/health", tags=["health"])
 
@@ -61,6 +61,7 @@ async def health_check() -> dict[str, Any]:
             "engine": "PostgreSQL" if config.is_postgres else "SQLite (WAL)",
             "latencyMs": db_latency,
             "message": db_msg,
+            "pool": get_pool_stats(),
         },
         "redis": {
             "status": "healthy" if redis_ok else "offline",
@@ -79,6 +80,7 @@ async def health_check() -> dict[str, Any]:
             "workers": config.WORKERS,
         },
         "wsClients": get_connected_count(),
+        "wsCluster": get_cluster_broadcast_status(),
         "demoMode": config.DEMO_MODE,
         "razorpay": {
             "configured": config.is_razorpay_configured,

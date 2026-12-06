@@ -36,6 +36,11 @@ export const AdminFuelPrices: React.FC = () => {
   const [overridePriceInput, setOverridePriceInput] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
+
+  const getPriceId = (item: any): string => String(item?.priceId || item?.id || '');
 
   const loadData = useCallback(async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
@@ -104,29 +109,37 @@ export const AdminFuelPrices: React.FC = () => {
   }, [loadData, selectedCity, selectedBrand, selectedCategory, selectedSource]);
 
   const handleVerify = async (priceId: string) => {
+    if (!priceId) return;
     setErrorMsg(null);
     setSuccessMsg(null);
+    setProcessingId(priceId);
     try {
       await api.adminVerifyFuelPrice(priceId, true);
       setSuccessMsg('Price successfully verified and stamped by Admin.');
-      await loadData();
+      await loadData(false);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to verify price');
+    } finally {
+      setProcessingId(null);
     }
   };
 
   const handleReject = async (priceId: string) => {
+    if (!priceId) return;
     if (!window.confirm('Are you sure you want to reject this fuel price? It will be marked as unverified.')) {
       return;
     }
     setErrorMsg(null);
     setSuccessMsg(null);
+    setProcessingId(priceId);
     try {
       await api.adminVerifyFuelPrice(priceId, false);
-      setSuccessMsg('Price change rejected.');
-      await loadData();
+      setSuccessMsg('Price change rejected and flagged.');
+      await loadData(false);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to reject price');
+    } finally {
+      setProcessingId(null);
     }
   };
 
@@ -147,18 +160,33 @@ export const AdminFuelPrices: React.FC = () => {
       return;
     }
 
+    const priceId = getPriceId(selectedPriceForOverride);
+    if (!priceId) {
+      setErrorMsg('Fuel price identifier missing for selected record');
+      return;
+    }
+
     setIsSubmitting(true);
+    setErrorMsg(null);
     try {
-      await api.adminOverrideFuelPrice(selectedPriceForOverride.id, val, overrideReason);
+      await api.adminOverrideFuelPrice(priceId, val, overrideReason);
       setSuccessMsg(`Admin override applied to ${selectedPriceForOverride.productName}. Audit log recorded.`);
       setShowOverrideModal(false);
-      await loadData();
+      await loadData(false);
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to apply admin override');
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const availableCities = Array.from(
+    new Set(['Chennai', 'Bangalore', 'Hyderabad', 'Mumbai', 'Delhi', ...prices.map((p) => p.city).filter(Boolean)])
+  ).sort();
+
+  const availableBrands = Array.from(
+    new Set(['HP', 'IndianOil', 'Bharat Petroleum', 'Shell', ...prices.map((p) => p.pumpBrand || p.brand).filter(Boolean)])
+  ).sort();
 
   const filteredPrices = prices.filter((p) => {
     if (!searchQuery) return true;
@@ -167,9 +195,13 @@ export const AdminFuelPrices: React.FC = () => {
       p.pumpName?.toLowerCase().includes(q) ||
       p.productName?.toLowerCase().includes(q) ||
       p.city?.toLowerCase().includes(q) ||
-      p.brand?.toLowerCase().includes(q)
+      (p.pumpBrand || p.brand)?.toLowerCase().includes(q)
     );
   });
+
+  const totalPages = Math.max(1, Math.ceil(filteredPrices.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedPrices = filteredPrices.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="space-y-6">
@@ -255,8 +287,11 @@ export const AdminFuelPrices: React.FC = () => {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search station or fuel name..."
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search station, brand, city, or fuel..."
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-blue-600"
               />
             </div>
@@ -265,15 +300,16 @@ export const AdminFuelPrices: React.FC = () => {
             <div>
               <select
                 value={selectedCity}
-                onChange={(e) => setSelectedCity(e.target.value)}
+                onChange={(e) => {
+                  setSelectedCity(e.target.value);
+                  setPage(1);
+                }}
                 className="w-full py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-600"
               >
                 <option value="">All Cities</option>
-                <option value="Chennai">Chennai</option>
-                <option value="Bangalore">Bangalore</option>
-                <option value="Hyderabad">Hyderabad</option>
-                <option value="Mumbai">Mumbai</option>
-                <option value="Delhi">Delhi</option>
+                {availableCities.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
               </select>
             </div>
 
@@ -281,14 +317,16 @@ export const AdminFuelPrices: React.FC = () => {
             <div>
               <select
                 value={selectedBrand}
-                onChange={(e) => setSelectedBrand(e.target.value)}
+                onChange={(e) => {
+                  setSelectedBrand(e.target.value);
+                  setPage(1);
+                }}
                 className="w-full py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-600"
               >
                 <option value="">All Brands</option>
-                <option value="HP">HP</option>
-                <option value="IndianOil">IndianOil</option>
-                <option value="Bharat Petroleum">Bharat Petroleum</option>
-                <option value="Shell">Shell</option>
+                {availableBrands.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
               </select>
             </div>
 
@@ -331,7 +369,7 @@ export const AdminFuelPrices: React.FC = () => {
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Published Fuel Rates ({filteredPrices.length} records)
               </h3>
-              <span className="text-xs text-slate-400">Source of Truth: PostgreSQL</span>
+              <span className="text-xs text-slate-400">Live Database Ledger</span>
             </div>
 
             <div className="overflow-x-auto">
@@ -348,21 +386,30 @@ export const AdminFuelPrices: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredPrices.length === 0 ? (
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        Loading fuel pricing ledger...
+                      </td>
+                    </tr>
+                  ) : paginatedPrices.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-400">
                         No fuel prices match the specified filters.
                       </td>
                     </tr>
                   ) : (
-                    filteredPrices.map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50/60">
+                    paginatedPrices.map((item) => {
+                      const pid = getPriceId(item);
+                      const isRowBusy = processingId === pid;
+                      return (
+                      <tr key={pid} className="hover:bg-slate-50/60">
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-slate-900">{item.pumpName}</div>
                           <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
-                            <span className="font-semibold text-blue-600">{item.brand}</span>
+                            <span className="font-semibold text-blue-600">{item.pumpBrand || item.brand}</span>
                             <span>•</span>
-                            <span>{item.city}, {item.area}</span>
+                            <span>{item.city}{item.area ? `, ${item.area}` : ''}</span>
                           </div>
                         </td>
                         <td className="py-3.5 px-4">
@@ -406,22 +453,25 @@ export const AdminFuelPrices: React.FC = () => {
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
                             <button
-                              onClick={() => handleVerify(item.id)}
-                              className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-lg border border-emerald-200 text-[11px] transition-colors cursor-pointer"
+                              onClick={() => handleVerify(pid)}
+                              disabled={isRowBusy}
+                              className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-700 font-bold rounded-lg border border-emerald-200 text-[11px] transition-colors cursor-pointer"
                               title="Stamp Admin Verification"
                             >
-                              Verify
+                              {isRowBusy ? '...' : 'Verify'}
                             </button>
                             <button
                               onClick={() => handleOpenOverride(item)}
-                              className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold rounded-lg border border-blue-200 text-[11px] transition-colors cursor-pointer"
+                              disabled={isRowBusy}
+                              className="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 font-bold rounded-lg border border-blue-200 text-[11px] transition-colors cursor-pointer"
                               title="Override Price with Audit Trail"
                             >
                               Override
                             </button>
                             <button
-                              onClick={() => handleReject(item.id)}
-                              className="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-700 font-bold rounded-lg border border-red-200 text-[11px] transition-colors cursor-pointer"
+                              onClick={() => handleReject(pid)}
+                              disabled={isRowBusy}
+                              className="px-2.5 py-1 bg-red-50 hover:bg-red-100 disabled:opacity-50 text-red-700 font-bold rounded-lg border border-red-200 text-[11px] transition-colors cursor-pointer"
                               title="Reject price"
                             >
                               Reject
@@ -429,11 +479,38 @@ export const AdminFuelPrices: React.FC = () => {
                           </div>
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
             </div>
+            {filteredPrices.length > pageSize && (
+              <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 bg-slate-50/50">
+                <span>
+                  Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredPrices.length)} of {filteredPrices.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                  >
+                    Prev
+                  </button>
+                  <span className="px-2 font-semibold text-slate-700">
+                    Page {safePage} / {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </>
       ) : (

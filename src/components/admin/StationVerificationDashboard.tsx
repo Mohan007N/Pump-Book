@@ -18,30 +18,57 @@ import {
   X,
   Download,
   ExternalLink,
+  LayoutDashboard,
+  Users,
+  Receipt,
+  Fuel,
+  Bell,
+  Menu,
 } from 'lucide-react';
 import { PumpStation, StationApplication, StationDocumentItem, SuperAdminVerificationSummary } from '../../types';
 import { api } from '../../services/api';
 import { Button } from '../common/Button';
+import { AdminFuelPrices } from './AdminFuelPrices';
+import {
+  AdminOverviewPanel,
+  AdminUsersStaffPanel,
+  AdminBookingsPaymentsPanel,
+  AdminNotificationsProfilePanel,
+} from './AdminOperationsPanels';
 
 type VerificationTab =
+  | 'overview'
   | 'new_registrations'
   | 'existing_claims'
   | 'approved_stations'
   | 'rejected_applications'
-  | 'suspended_stations';
+  | 'suspended_stations'
+  | 'users_staff'
+  | 'bookings_payments'
+  | 'fuel_prices'
+  | 'notifications_profile';
 
 interface StationVerificationDashboardProps {
   onLogout: () => void;
 }
 
 export const StationVerificationDashboard: React.FC<StationVerificationDashboardProps> = ({ onLogout }) => {
-  const [activeTab, setActiveTab] = React.useState<VerificationTab>('new_registrations');
+  const defaultTab: VerificationTab =
+    typeof window !== 'undefined' && window.location.pathname.includes('super-admin')
+      ? 'overview'
+      : 'new_registrations';
+  const [activeTab, setActiveTab] = React.useState<VerificationTab>(defaultTab);
   const [summary, setSummary] = React.useState<SuperAdminVerificationSummary | null>(null);
   const [applications, setApplications] = React.useState<StationApplication[]>([]);
   const [stations, setStations] = React.useState<PumpStation[]>([]);
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [statusFilter, setStatusFilter] = React.useState<string>('');
+  const [page, setPage] = React.useState(1);
+  const pageSize = 10;
+  const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
 
   // Inspection & Action Confirmation State
   const [selectedApp, setSelectedApp] = React.useState<StationApplication | null>(null);
@@ -98,6 +125,17 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
     setPreviewDoc(null);
   };
 
+  const previewDocUrlRef = React.useRef<string | null>(null);
+  previewDocUrlRef.current = previewDoc?.url || null;
+
+  React.useEffect(() => {
+    return () => {
+      if (previewDocUrlRef.current) {
+        URL.revokeObjectURL(previewDocUrlRef.current);
+      }
+    };
+  }, []);
+
   const handleViewDoc = async (appId: string, doc: StationDocumentItem) => {
     setDocViewError(null);
     setDocLoadingId(doc.id);
@@ -138,9 +176,11 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
   const handleStartReview = async (appId: string) => {
     setActionBusy(true);
     setErrorMsg(null);
+    setSuccessMsg(null);
     try {
       const updated = await api.startApplicationReview(appId, 'Super Admin initiated document verification.');
       setSelectedApp(updated);
+      setSuccessMsg(`Review started for ${updated.stationName} (${appId}).`);
       await loadData();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Failed to start review.');
@@ -163,20 +203,26 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
     }
 
     setActionBusy(true);
+    setSuccessMsg(null);
     try {
       if (actionModal.type === 'approve') {
         const updated = await api.approveApplication(actionModal.targetId, actionNote.trim() || undefined);
         setSelectedApp(updated);
+        setSuccessMsg(`Approved ${actionModal.targetName} — station is now active on FuelSlot.`);
       } else if (actionModal.type === 'reject') {
         const updated = await api.rejectApplication(actionModal.targetId, actionNote.trim());
         setSelectedApp(updated);
+        setSuccessMsg(`Rejected application for ${actionModal.targetName}.`);
       } else if (actionModal.type === 'request_info') {
         const updated = await api.requestApplicationInfo(actionModal.targetId, actionNote.trim());
         setSelectedApp(updated);
+        setSuccessMsg(`Requested additional information for ${actionModal.targetName}.`);
       } else if (actionModal.type === 'suspend') {
         await api.suspendStation(actionModal.targetId, actionNote.trim());
+        setSuccessMsg(`Suspended partner station ${actionModal.targetName}.`);
       } else if (actionModal.type === 'reinstate') {
         await api.reinstateStation(actionModal.targetId, actionNote.trim() || undefined);
+        setSuccessMsg(`Reinstated partner station ${actionModal.targetName}.`);
       }
       setActionModal(null);
       setActionNote('');
@@ -195,10 +241,24 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
     a => a.applicationType === 'EXISTING_STATION_CLAIM' && a.status !== 'REJECTED'
   );
   const rejectedApps = applications.filter(a => a.status === 'REJECTED');
-  const approvedStations = stations.filter(s => s.approvalStatus === 'APPROVED');
-  const suspendedStations = stations.filter(s => s.approvalStatus === 'SUSPENDED');
 
-  const activeAppsList =
+  const stationMatchesSearch = (st: PumpStation) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      st.id.toLowerCase().includes(q) ||
+      st.name.toLowerCase().includes(q) ||
+      (st.brand || '').toLowerCase().includes(q) ||
+      (st.city || '').toLowerCase().includes(q) ||
+      (st.address || '').toLowerCase().includes(q) ||
+      (st.googlePlaceId || '').toLowerCase().includes(q)
+    );
+  };
+
+  const approvedStations = stations.filter(s => s.approvalStatus === 'APPROVED' && stationMatchesSearch(s));
+  const suspendedStations = stations.filter(s => s.approvalStatus === 'SUSPENDED' && stationMatchesSearch(s));
+
+  const rawAppsList =
     activeTab === 'new_registrations'
       ? newRegistrations
       : activeTab === 'existing_claims'
@@ -207,12 +267,59 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
       ? rejectedApps
       : [];
 
+  const activeAppsList = statusFilter
+    ? rawAppsList.filter(a => a.status === statusFilter)
+    : rawAppsList;
+
+  const isVerificationAppsTab = ['new_registrations', 'existing_claims', 'rejected_applications'].includes(activeTab);
+  const isStationsTab = activeTab === 'approved_stations' || activeTab === 'suspended_stations';
+  const activeStationList = activeTab === 'approved_stations' ? approvedStations : suspendedStations;
+  const activeVerificationItemsCount = isVerificationAppsTab ? activeAppsList.length : activeStationList.length;
+  const verificationTotalPages = Math.max(1, Math.ceil(activeVerificationItemsCount / pageSize));
+  const safeVerificationPage = Math.min(page, verificationTotalPages);
+  const paginatedApps = activeAppsList.slice((safeVerificationPage - 1) * pageSize, safeVerificationPage * pageSize);
+  const paginatedStations = activeStationList.slice((safeVerificationPage - 1) * pageSize, safeVerificationPage * pageSize);
+
+  const selectTab = (tab: VerificationTab) => {
+    setActiveTab(tab);
+    setStatusFilter('');
+    setPage(1);
+    setMobileNavOpen(false);
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row text-slate-900">
+      {/* Mobile Header Bar */}
+      <div className="lg:hidden bg-slate-900 text-white px-4 py-3 flex items-center justify-between border-b border-slate-800">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center">
+            <Shield className="w-4 h-4 text-white" />
+          </div>
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 block leading-none">
+              FuelSlot Internal
+            </span>
+            <span className="text-sm font-extrabold">Super Admin Console</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(v => !v)}
+          className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+          aria-label="Toggle navigation"
+        >
+          {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+        </button>
+      </div>
+
       {/* Left Navigation Sidebar */}
-      <aside className="w-full lg:w-68 bg-slate-900 text-slate-100 p-5 shrink-0 flex flex-col justify-between">
+      <aside
+        className={`${
+          mobileNavOpen ? 'flex' : 'hidden'
+        } lg:flex w-full lg:w-68 bg-slate-900 text-slate-100 p-5 shrink-0 flex-col justify-between`}
+      >
         <div className="space-y-6">
-          <div className="flex items-center gap-3 pb-4 border-b border-slate-800">
+          <div className="hidden lg:flex items-center gap-3 pb-4 border-b border-slate-800">
             <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-md">
               <Shield className="w-5 h-5" />
             </div>
@@ -220,37 +327,86 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
               <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-400 block">
                 Super Admin Console
               </span>
-              <h1 className="text-sm font-extrabold text-white">Station Verification</h1>
+              <h1 className="text-sm font-extrabold text-white">Governance Portal</h1>
             </div>
           </div>
 
-          <nav className="space-y-1.5 text-xs">
-            <div className="px-3 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-              Station Verification
-            </div>
-            {[
-              { id: 'new_registrations', label: 'New Station Registrations', count: newRegistrations.length },
-              { id: 'existing_claims', label: 'Existing Station Claims', count: existingClaims.length },
-              { id: 'approved_stations', label: 'Approved Stations', count: approvedStations.length },
-              { id: 'rejected_applications', label: 'Rejected Applications', count: rejectedApps.length },
-              { id: 'suspended_stations', label: 'Suspended Stations', count: suspendedStations.length },
-            ].map(tab => (
+          <nav className="space-y-4 text-xs">
+            <div className="space-y-1">
+              <div className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Platform
+              </div>
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as VerificationTab)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl font-bold transition-all cursor-pointer ${
-                  activeTab === tab.id
+                onClick={() => selectTab('overview')}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl font-bold transition-all cursor-pointer ${
+                  activeTab === 'overview'
                     ? 'bg-indigo-600 text-white shadow-sm'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <span className="truncate">{tab.label}</span>
-                <span className="text-[11px] font-mono-nums px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-200">
-                  {tab.count}
-                </span>
+                <LayoutDashboard className="w-4 h-4 shrink-0" />
+                <span>Overview &amp; Analytics</span>
               </button>
-            ))}
+            </div>
+
+            <div className="space-y-1">
+              <div className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Station Verification
+              </div>
+              {[
+                { id: 'new_registrations', label: 'New Registrations', count: newRegistrations.length },
+                { id: 'existing_claims', label: 'Existing Claims', count: existingClaims.length },
+                { id: 'approved_stations', label: 'Approved Stations', count: approvedStations.length },
+                { id: 'rejected_applications', label: 'Rejected Apps', count: rejectedApps.length },
+                { id: 'suspended_stations', label: 'Suspended Stations', count: suspendedStations.length },
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => selectTab(tab.id as VerificationTab)}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl font-bold transition-all cursor-pointer ${
+                    activeTab === tab.id
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <span className="truncate">{tab.label}</span>
+                  <span className="text-[11px] font-mono-nums px-2 py-0.5 rounded-full bg-slate-800/80 text-slate-200">
+                    {tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-1">
+              <div className="px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                Operations &amp; Ledgers
+              </div>
+              {[
+                { id: 'users_staff', label: 'Users & Staff', icon: Users },
+                { id: 'bookings_payments', label: 'Bookings & Payments', icon: Receipt },
+                { id: 'fuel_prices', label: 'Fuel Prices & Audit', icon: Fuel },
+                { id: 'notifications_profile', label: 'Alerts & Profile', icon: Bell },
+              ].map(item => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectTab(item.id as VerificationTab)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl font-bold transition-all cursor-pointer ${
+                      activeTab === item.id
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </nav>
         </div>
 
@@ -268,69 +424,132 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-5 sm:p-8 space-y-6 max-w-[1500px]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-2xl font-extrabold text-slate-900">
-              Station Verification &amp; Partner Governance
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Review ownership documents, inspect duplicate alerts, and approve verified FuelSlot petrol bunks.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search ID, station, owner, city..."
-                className="bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs w-60 focus:outline-none focus:border-indigo-600"
-              />
+      <main className="flex-1 p-5 sm:p-8 space-y-6 max-w-[1500px] overflow-x-hidden">
+        {activeTab === 'overview' && (
+          <AdminOverviewPanel
+            summary={summary}
+            stations={stations}
+            onNavigateTab={t => selectTab(t as VerificationTab)}
+          />
+        )}
+
+        {activeTab === 'users_staff' && <AdminUsersStaffPanel />}
+
+        {activeTab === 'bookings_payments' && <AdminBookingsPaymentsPanel />}
+
+        {activeTab === 'fuel_prices' && <AdminFuelPrices />}
+
+        {activeTab === 'notifications_profile' && <AdminNotificationsProfilePanel />}
+
+        {(isVerificationAppsTab || isStationsTab) && (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-extrabold text-slate-900">
+                  Station Verification &amp; Partner Governance
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Review ownership documents, inspect duplicate alerts, and approve verified FuelSlot petrol bunks.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={e => {
+                      setSearchQuery(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="Search ID, station, owner, city..."
+                    className="bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs w-60 focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+                <Button size="sm" variant="outline" onClick={loadData} leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />}>
+                  Refresh
+                </Button>
+              </div>
             </div>
-            <Button size="sm" variant="outline" onClick={loadData} leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />}>
-              Refresh
-            </Button>
-          </div>
-        </div>
 
-        {/* Summary Metrics Grid */}
-        {summary && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
-            {[
-              { label: 'Total Apps', val: summary.totalApplications, cls: 'text-slate-900' },
-              { label: 'Pending Review', val: summary.pendingReview, cls: 'text-amber-700' },
-              { label: 'Under Review', val: summary.underReview, cls: 'text-blue-700' },
-              { label: 'Info Requested', val: summary.additionalInfoRequired, cls: 'text-orange-600' },
-              { label: 'Approved Apps', val: summary.approved, cls: 'text-emerald-700' },
-              { label: 'Rejected Apps', val: summary.rejected, cls: 'text-rose-700' },
-              { label: 'Active Partners', val: summary.activePartnerStations, cls: 'text-indigo-700' },
-            ].map(card => (
-              <div key={card.label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
-                <span className="text-[10px] font-bold uppercase text-slate-400 block">{card.label}</span>
-                <strong className={`text-2xl font-black font-mono-nums mt-1 block ${card.cls}`}>{card.val}</strong>
+            {/* Summary Metrics Grid */}
+            {summary && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
+                {[
+                  { label: 'Total Apps', val: summary.totalApplications, cls: 'text-slate-900' },
+                  { label: 'Pending Review', val: summary.pendingReview, cls: 'text-amber-700' },
+                  { label: 'Under Review', val: summary.underReview, cls: 'text-blue-700' },
+                  { label: 'Info Requested', val: summary.additionalInfoRequired, cls: 'text-orange-600' },
+                  { label: 'Approved Apps', val: summary.approved, cls: 'text-emerald-700' },
+                  { label: 'Rejected Apps', val: summary.rejected, cls: 'text-rose-700' },
+                  { label: 'Active Partners', val: summary.activePartnerStations, cls: 'text-indigo-700' },
+                ].map(card => (
+                  <div key={card.label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">{card.label}</span>
+                    <strong className={`text-2xl font-black font-mono-nums mt-1 block ${card.cls}`}>{card.val}</strong>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
+            )}
 
-        {errorMsg && (
-          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center justify-between">
-            <span>{errorMsg}</span>
-            <button type="button" onClick={() => setErrorMsg(null)} className="font-bold cursor-pointer">✕</button>
-          </div>
-        )}
-
-        {/* Applications Tabs */}
-        {['new_registrations', 'existing_claims', 'rejected_applications'].includes(activeTab) && (
-          <div className="space-y-4">
-            {activeAppsList.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-500">
-                No station applications match this view.
+            {isVerificationAppsTab && activeTab !== 'rejected_applications' && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {[
+                  { id: '', label: 'All Statuses' },
+                  { id: 'PENDING_REVIEW', label: 'Pending Review' },
+                  { id: 'UNDER_REVIEW', label: 'Under Review' },
+                  { id: 'ADDITIONAL_INFORMATION_REQUIRED', label: 'Info Requested' },
+                  { id: 'APPROVED', label: 'Approved' },
+                ].map(opt => (
+                  <button
+                    key={opt.id || 'all'}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(opt.id);
+                      setPage(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition-colors cursor-pointer ${
+                      statusFilter === opt.id
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
-            ) : (
-              activeAppsList.map(app => (
+            )}
+
+            {errorMsg && (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center justify-between">
+                <span>{errorMsg}</span>
+                <button type="button" onClick={() => setErrorMsg(null)} className="font-bold cursor-pointer">✕</button>
+              </div>
+            )}
+
+            {successMsg && (
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{successMsg}</span>
+                </div>
+                <button type="button" onClick={() => setSuccessMsg(null)} className="font-bold cursor-pointer">✕</button>
+              </div>
+            )}
+
+            {/* Applications Tabs */}
+            {isVerificationAppsTab && (
+              <div className="space-y-4">
+                {isLoading && applications.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-400">
+                    Loading station verification applications...
+                  </div>
+                ) : paginatedApps.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-500">
+                    No station applications match this view.
+                  </div>
+                ) : (
+                  paginatedApps.map(app => (
                 <div
                   key={app.id}
                   className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3 hover:border-indigo-300 transition-all"
@@ -408,10 +627,16 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
           </div>
         )}
 
-        {/* Stations Tabs: Approved Stations & Suspended Stations */}
-        {(activeTab === 'approved_stations' || activeTab === 'suspended_stations') && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {(activeTab === 'approved_stations' ? approvedStations : suspendedStations).map(st => (
+            {/* Stations Tabs: Approved Stations & Suspended Stations */}
+            {isStationsTab && (
+              <>
+                {paginatedStations.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-xs text-slate-500">
+                    No stations match this view or search query.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {paginatedStations.map(st => (
               <div key={st.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
@@ -482,7 +707,40 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
                 </div>
               </div>
             ))}
-          </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeVerificationItemsCount > pageSize && (
+              <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  Showing {(safeVerificationPage - 1) * pageSize + 1}–{Math.min(safeVerificationPage * pageSize, activeVerificationItemsCount)} of {activeVerificationItemsCount}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                    disabled={safeVerificationPage <= 1}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                  >
+                    Prev
+                  </button>
+                  <span className="px-2 font-semibold text-slate-700">
+                    Page {safeVerificationPage} / {verificationTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage(p => Math.min(verificationTotalPages, p + 1))}
+                    disabled={safeVerificationPage >= verificationTotalPages}
+                    className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </main>
 

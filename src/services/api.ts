@@ -59,17 +59,35 @@ function authHeaders(isFormData: boolean = false): HeadersInit {
 
 async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
-  const res = await fetch(url, {
-    ...options,
-    headers: { ...authHeaders(isFormData), ...(options.headers || {}) },
-  });
+  const controller = !options.signal && typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? window.setTimeout(() => controller.abort(), 25000) : null;
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      signal: options.signal || controller?.signal,
+      headers: { ...authHeaders(isFormData), ...(options.headers || {}) },
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Request timed out. Check your connection and try again.');
+    }
+    throw new Error('Unable to reach FuelSlot server. Check your network connection.');
+  } finally {
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+  }
 
   // If 401, check if session was superseded by another device
   if (res.status === 401) {
     const cloned = res.clone();
     try {
       const errJson = await cloned.json();
-      if (errJson && errJson.detail && typeof errJson.detail === 'string' && errJson.detail.includes('SESSION_TERMINATED')) {
+      const errMsg =
+        (errJson && errJson.error && typeof errJson.error.message === 'string' && errJson.error.message) ||
+        (errJson && typeof errJson.detail === 'string' && errJson.detail) ||
+        '';
+      if (errMsg.includes('SESSION_TERMINATED')) {
         clearTokens();
         window.dispatchEvent(new CustomEvent('fuelslot:session_terminated', {
           detail: { message: 'Your account was logged in on another device. Only one active device is allowed.' }
@@ -474,6 +492,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ qrText, currentStationId }),
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || `QR verification failed (${res.status})`);
+    }
     return res.json();
   },
 
@@ -672,6 +694,81 @@ export const api = {
     return res.json();
   },
 
+  async getAdminUsers(): Promise<Array<{
+    id: string;
+    name: string;
+    email?: string | null;
+    username?: string | null;
+    phone: string;
+    role: string;
+    pumpId?: string | null;
+    isActive: boolean;
+    createdAt?: string | null;
+    lastLoginAt?: string | null;
+  }>> {
+    const res = await authFetch(`${API_BASE}/admin/users`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to fetch platform users');
+    }
+    return res.json();
+  },
+
+  async updateAdminUserStatus(userId: string, isActive: boolean) {
+    const res = await authFetch(`${API_BASE}/admin/users/${encodeURIComponent(userId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to update user status');
+    }
+    return res.json();
+  },
+
+  async getAdminStaff(pumpId?: string): Promise<Array<{
+    id: string;
+    name: string;
+    phone?: string;
+    email?: string | null;
+    pumpId: string;
+    pumpName?: string;
+    role: string;
+    shift?: string | null;
+    assignedDispenser?: string | null;
+    ratings?: number;
+    status: string;
+    userId?: string | null;
+  }>> {
+    const url = pumpId
+      ? `${API_BASE}/admin/staff?pumpId=${encodeURIComponent(pumpId)}`
+      : `${API_BASE}/admin/staff`;
+    const res = await authFetch(url);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to fetch station staff');
+    }
+    return res.json();
+  },
+
+  async getAdminPayments(limit: number = 200): Promise<Array<Record<string, any>>> {
+    const res = await authFetch(`${API_BASE}/admin/payments?limit=${encodeURIComponent(String(limit))}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to fetch payment records');
+    }
+    return res.json();
+  },
+
+  async getAdminRefunds(limit: number = 200): Promise<Array<Record<string, any>>> {
+    const res = await authFetch(`${API_BASE}/admin/refunds?limit=${encodeURIComponent(String(limit))}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to fetch refund records');
+    }
+    return res.json();
+  },
+
   // ─── FUEL PRICES (DYNAMIC BACKEND-DRIVEN) ─────────────────
   async getPumpFuelPrices(pumpId: string) {
     const res = await authFetch(`${API_BASE}/v1/pumps/${encodeURIComponent(pumpId)}/fuel-prices`);
@@ -771,6 +868,35 @@ export const api = {
   },
 
   // ─── PAYMENTS (RAZORPAY) ──────────────────────────────────
+  async getPaymentConfig(): Promise<{
+    gatewayConfigured: boolean;
+    paymentMode: string;
+    currency: string;
+    keyId: string | null;
+  }> {
+    const res = await fetch(`${API_BASE}/payments/config`);
+    if (!res.ok) {
+      return { gatewayConfigured: false, paymentMode: 'test', currency: 'INR', keyId: null };
+    }
+    return res.json();
+  },
+
+  async reconcileBookingPayment(bookingId: string): Promise<{
+    reconciled: boolean;
+    paid: boolean;
+    booking: Booking;
+    payment?: any;
+  }> {
+    const res = await authFetch(`${API_BASE}/payments/booking/${encodeURIComponent(bookingId)}/reconcile`, {
+      method: 'POST',
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Unable to verify payment status with server');
+    }
+    return res.json();
+  },
+
   async createPaymentOrder(bookingId: string) {
     const res = await authFetch(`${API_BASE}/payments/create-order`, {
       method: 'POST',

@@ -200,7 +200,7 @@ class FuelPriceService:
         fuel_price_cache_service.invalidate(pump_id)
 
         # Audit Log
-        action_name = "ADMIN_OVERRIDE" if user_role == "admin" else "OWNER_UPDATE"
+        action_name = "ADMIN_OVERRIDE" if is_platform_operator(user) else "OWNER_UPDATE"
         fuel_price_repository.create_audit_log(
             user_id=user.get("id"),
             action=action_name,
@@ -237,7 +237,8 @@ class FuelPriceService:
 
     @staticmethod
     def admin_verify_price(price_id: str, user: dict[str, Any], approve: bool = True) -> dict[str, Any]:
-        if user.get("role") != "admin":
+        from server.middleware.authorization import is_platform_operator
+        if not is_platform_operator(user):
             raise ForbiddenError("Only platform administrators can verify or reject fuel prices")
 
         price = fuel_price_repository.get_price_by_id(price_id)

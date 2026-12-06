@@ -239,7 +239,7 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                       <strong className="text-slate-900 text-sm block group-hover:text-blue-600 transition-colors">
                         {booking.pumpName}
                       </strong>
-                      <span className="text-[11px] text-slate-500 font-semibold">{booking.slotBay || 'Bay 1 (Express Lane)'}</span>
+                      <span className="text-[11px] text-slate-500 font-semibold">{booking.slotBay || 'Express Lane'}</span>
                     </td>
                     <td className="py-4 px-5 font-mono-nums">
                       <strong className="text-slate-800 block">{booking.date}</strong>
@@ -282,7 +282,7 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                           </button>
                         )}
                         <Button size="sm" variant="secondary" rightIcon={<ChevronRight className="w-3.5 h-3.5" />}>
-                          View Pass
+                          {booking.bookingStatus === 'AWAITING_PAYMENT' && booking.paymentStatus !== 'PAID' ? 'Pay Now' : 'View Pass'}
                         </Button>
                       </div>
                     </td>
@@ -311,7 +311,7 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                     <h3 className="text-sm font-bold text-slate-900 mt-0.5 group-hover:text-blue-600 transition-colors">
                       {booking.pumpName}
                     </h3>
-                    <span className="text-[11px] text-slate-500 font-semibold">{booking.slotBay || 'Bay 1 (Express Lane)'}</span>
+                    <span className="text-[11px] text-slate-500 font-semibold">{booking.slotBay || 'Express Lane'}</span>
                   </div>
                   <StatusBadge status={booking.bookingStatus} size="sm" />
                 </div>
@@ -352,7 +352,7 @@ export const BookingsListScreen: React.FC<BookingsListScreenProps> = ({
                   )}
 
                   <span className="text-blue-700 font-bold flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                    View Pass <ChevronRight className="w-3.5 h-3.5" />
+                    {booking.bookingStatus === 'AWAITING_PAYMENT' && booking.paymentStatus !== 'PAID' ? 'Pay Now' : 'View Pass'} <ChevronRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
               </div>

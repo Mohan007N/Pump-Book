@@ -42,9 +42,9 @@ RUN mkdir -p /app/data && chown -R appuser:appgroup /app/data
 
 USER appuser
 
-# Container Healthcheck (Liveness Probe)
+# Container Healthcheck (Liveness Probe using runtime PORT)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:5000/api/health/live || exit 1
+    CMD sh -c "curl -f http://localhost:${PORT:-5000}/api/health/live || exit 1"
 
 EXPOSE 5000
 

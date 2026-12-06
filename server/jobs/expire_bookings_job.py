@@ -1,6 +1,8 @@
 # server/jobs/expire_bookings_job.py — Auto-expire stale confirmed bookings and unpaid holds
+from server.config import config
 from server.database.connection import now_utc_iso
 from server.database.repositories.booking_repository import booking_repository
+from server.database.repositories.pump_repository import pump_repository
 from server.database.repositories.slot_repository import slot_repository
 from server.events.event_bus import event_bus
 from server.utils.helpers import is_slot_expired
@@ -25,7 +27,9 @@ def expire_bookings_handler() -> None:
     for b in confirmed:
         time_slot = b.get("timeSlot", "")
         date_str = b.get("date", "")
-        if is_slot_expired(time_slot, date_str):
+        pump = pump_repository.find_by_id(b.get("pumpId", "")) if b.get("pumpId") else None
+        pump_tz = (pump or {}).get("timezone") or config.DEFAULT_TIMEZONE
+        if is_slot_expired(time_slot, date_str, tz_name=pump_tz):
             updated = booking_repository.update_status(b["id"], "EXPIRED")
             slot_repository.release_slot(b["pumpId"], date_str, time_slot)
             event_bus.emit("booking.expired", {"booking": updated or b})

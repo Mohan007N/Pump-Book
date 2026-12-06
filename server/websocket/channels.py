@@ -148,14 +148,31 @@ class ChannelManager:
         self._redis_subscribed = False
         self._init_redis_listener()
 
+    def _on_redis_disconnect(self) -> None:
+        self._redis_subscribed = False
+
     def _init_redis_listener(self) -> None:
-        if redis_client.is_connected and not self._redis_subscribed:
+        if not self._redis_subscribed and redis_client._maybe_reconnect():
             try:
-                redis_client.subscribe_async(REDIS_WS_CHANNEL, self._on_redis_message)
+                redis_client.subscribe_async(
+                    REDIS_WS_CHANNEL,
+                    self._on_redis_message,
+                    on_disconnect=self._on_redis_disconnect,
+                )
                 self._redis_subscribed = True
                 log.info(f"Subscribed WebSocket cluster to Redis pub/sub channel: {REDIS_WS_CHANNEL}")
             except Exception as e:
+                self._redis_subscribed = False
                 log.warn(f"Failed to bind Redis pub/sub for WebSockets: {e}")
+
+    def get_cluster_status(self) -> dict[str, Any]:
+        from server.config import config
+        if not config.REDIS_ENABLED:
+            return {"mode": "local_only", "degraded": False, "subscribed": False}
+        connected = bool(redis_client._is_connected and redis_client._client)
+        if connected and self._redis_subscribed:
+            return {"mode": "distributed", "degraded": False, "subscribed": True}
+        return {"mode": "degraded_local_only", "degraded": True, "subscribed": self._redis_subscribed}
 
     def _on_redis_message(self, _redis_channel: str, message: str) -> None:
         """Handles cross-instance broadcasts received from Redis."""
@@ -259,8 +276,10 @@ class ChannelManager:
     async def broadcast(self, channel: str, data: dict[str, Any]) -> None:
         """Broadcasts event across all cluster instances via Redis Pub/Sub, plus locally."""
         await self.broadcast_local(channel, data)
+        if not self._redis_subscribed:
+            self._init_redis_listener()
 
-        if redis_client.is_connected:
+        if redis_client._is_connected and redis_client._client:
             try:
                 cluster_payload = json.dumps({
                     "channel": channel,
@@ -271,6 +290,13 @@ class ChannelManager:
                 redis_client.publish(REDIS_WS_CHANNEL, cluster_payload)
             except Exception as e:
                 log.debug(f"Redis WS publish error: {e}")
+        else:
+            from server.config import config
+            if config.REDIS_ENABLED:
+                log.warn(
+                    "WebSocket cluster broadcast degraded (local-only): Redis pub/sub offline",
+                    {"channel": channel},
+                )
 
 
 manager = ChannelManager()
@@ -291,3 +317,7 @@ def ws_broadcast(channel: str, data: dict[str, Any]) -> None:
 
 def get_connected_count() -> int:
     return manager.get_connected_count()
+
+
+def get_cluster_broadcast_status() -> dict[str, Any]:
+    return manager.get_cluster_status()

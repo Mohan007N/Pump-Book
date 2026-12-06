@@ -46,3 +46,9 @@ class PaymentConfigurationError(AppError):
     def __init__(self, message: str = "Payment gateway configuration error"):
         super().__init__(message, 503, "PAYMENT_CONFIG_ERROR")
 
+
+class ServiceUnavailableError(AppError):
+    def __init__(self, message: str = "Service temporarily unavailable"):
+        super().__init__(message, 503, "SERVICE_UNAVAILABLE")
+
+

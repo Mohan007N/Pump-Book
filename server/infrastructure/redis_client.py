@@ -20,6 +20,15 @@ class RedisClient:
         self._last_attempt = 0.0
         self._init_client()
 
+    @staticmethod
+    def _redacted_url() -> str:
+        raw = config.REDIS_URL or ""
+        if "@" in raw and "://" in raw:
+            scheme, rest = raw.split("://", 1)
+            host_part = rest.split("@", 1)[1]
+            return f"{scheme}://***@{host_part}"
+        return raw
+
     def _init_client(self) -> None:
         if not config.REDIS_ENABLED:
             return
@@ -30,25 +39,37 @@ class RedisClient:
 
         try:
             import redis
-            self._client = redis.Redis.from_url(
-                config.REDIS_URL,
-                decode_responses=True,
-                socket_connect_timeout=0.2,
-                socket_timeout=0.2,
-                retry_on_timeout=False,
-            )
-            # Test connection with fast timeout
+            kwargs: dict[str, Any] = {
+                "decode_responses": True,
+                "socket_connect_timeout": float(config.REDIS_CONNECT_TIMEOUT),
+                "socket_timeout": float(config.REDIS_SOCKET_TIMEOUT),
+                "retry_on_timeout": False,
+                "health_check_interval": 30,
+            }
+            if (config.REDIS_URL or "").lower().startswith("rediss://"):
+                kwargs["ssl_cert_reqs"] = config.REDIS_SSL_CERT_REQS or "required"
+
+            self._client = redis.Redis.from_url(config.REDIS_URL, **kwargs)
             self._client.ping()
             self._is_connected = True
-            log.info(f"Connected to Redis at {config.REDIS_URL}")
+            log.info(f"Connected to Redis at {self._redacted_url()}")
         except Exception as e:
             self._is_connected = False
             self._client = None
-            log.info(f"Redis unavailable at {config.REDIS_URL} ({type(e).__name__}); operating in resilient in-memory mode")
+            log.info(f"Redis unavailable at {self._redacted_url()} ({type(e).__name__}); operating in resilient in-memory mode")
+
+    def _maybe_reconnect(self) -> bool:
+        if not config.REDIS_ENABLED:
+            return False
+        if self._is_connected and self._client is not None:
+            return True
+        if time.time() - self._last_attempt >= 30.0:
+            self._init_client()
+        return bool(self._is_connected and self._client is not None)
 
     @property
     def is_connected(self) -> bool:
-        if not self._client or not config.REDIS_ENABLED:
+        if not self._maybe_reconnect():
             return False
         try:
             self._client.ping()
@@ -62,7 +83,7 @@ class RedisClient:
         """Health probe returning (status, latency_ms, message)."""
         if not config.REDIS_ENABLED:
             return True, 0.0, "disabled (in-memory mode)"
-        if not self._is_connected:
+        if not self._maybe_reconnect():
             return False, 0.0, "offline"
         start = time.perf_counter()
         try:
@@ -77,7 +98,7 @@ class RedisClient:
     # ─── Cache Operations with Automatic Fallback ───────────────
 
     def get(self, key: str) -> Optional[str]:
-        if self._is_connected and self._client:
+        if self._maybe_reconnect() and self._client:
             try:
                 return self._client.get(key)
             except Exception as e:
@@ -104,7 +125,7 @@ class RedisClient:
             return None
 
     def set(self, key: str, value: str, ex: Optional[int] = None) -> bool:
-        if self._is_connected and self._client:
+        if self._maybe_reconnect() and self._client:
             try:
                 self._client.set(key, value, ex=ex)
                 return True
@@ -158,13 +179,22 @@ class RedisClient:
 
     # ─── Distributed Locking ────────────────────────────────────
 
-    def acquire_lock(self, lock_name: str, timeout_seconds: float = 10.0) -> Optional[str]:
-        """Acquires a distributed lock using SET NX EX."""
+    def acquire_lock(
+        self,
+        lock_name: str,
+        timeout_seconds: float = 10.0,
+        require_distributed: bool = False,
+    ) -> Optional[str]:
+        """
+        Acquires a distributed lock using Redis SET NX EX.
+        When require_distributed=True, returns None if Redis is unavailable instead of
+        falling back to a process-local lock.
+        """
         import secrets
         token = secrets.token_hex(16)
         key = f"lock:{lock_name}"
 
-        if self._is_connected and self._client:
+        if self._maybe_reconnect() and self._client:
             try:
                 acquired = self._client.set(key, token, nx=True, ex=int(timeout_seconds))
                 if acquired:
@@ -173,7 +203,11 @@ class RedisClient:
             except Exception:
                 self._is_connected = False
 
-        # In-memory lock fallback
+        if require_distributed:
+            log.warn(f"Distributed Redis unavailable; refusing local fallback lock for '{lock_name}'")
+            return None
+
+        # In-memory lock fallback (dev/single-process mode only)
         with self._local_lock:
             entry = self._local_fallback_cache.get(key)
             now = time.time()
@@ -182,10 +216,15 @@ class RedisClient:
             self._local_fallback_cache[key] = (token, now + timeout_seconds)
             return token
 
-    def release_lock(self, lock_name: str, token: str) -> bool:
+    def release_lock(
+        self,
+        lock_name: str,
+        token: str,
+        require_distributed: bool = False,
+    ) -> bool:
         """Safely releases a lock only if the token matches."""
         key = f"lock:{lock_name}"
-        if self._is_connected and self._client:
+        if self._maybe_reconnect() and self._client:
             try:
                 # Lua script for atomic unlock
                 script = """
@@ -199,6 +238,9 @@ class RedisClient:
                 return bool(res)
             except Exception:
                 self._is_connected = False
+
+        if require_distributed:
+            return False
 
         with self._local_lock:
             entry = self._local_fallback_cache.get(key)
@@ -220,27 +262,51 @@ class RedisClient:
                 self._is_connected = False
         return False
 
-    def subscribe_async(self, channel_pattern: str, handler: Callable[[str, str], None]) -> None:
-        """Subscribes to channels matching pattern in a background daemon thread."""
-        if not self._is_connected or not self._client:
+    def subscribe_async(
+        self,
+        channel_pattern: str,
+        handler: Callable[[str, str], None],
+        on_disconnect: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """Subscribes to channels matching pattern in at most one background daemon thread."""
+        if not self._maybe_reconnect() or not self._client:
             return
+        with self._local_lock:
+            if self._pubsub_thread and self._pubsub_thread.is_alive():
+                return
+            client_ref = self._client
 
-        def _listener():
-            try:
-                pubsub = self._client.pubsub()
-                pubsub.psubscribe(channel_pattern)
-                for item in pubsub.listen():
-                    if item and item.get("type") == "pmessage":
-                        chan = item.get("channel")
-                        data = item.get("data")
-                        if chan and data:
-                            handler(chan, data)
-            except Exception as e:
-                log.debug(f"Pub/sub listener exited: {e}")
+            def _listener():
+                pubsub = None
+                try:
+                    pubsub = client_ref.pubsub()
+                    pubsub.psubscribe(channel_pattern)
+                    for item in pubsub.listen():
+                        if item and item.get("type") == "pmessage":
+                            chan = item.get("channel")
+                            data = item.get("data")
+                            if chan and data:
+                                handler(chan, data)
+                except Exception as e:
+                    log.debug(f"Pub/sub listener exited: {e}")
+                    self._is_connected = False
+                finally:
+                    if pubsub is not None:
+                        try:
+                            pubsub.close()
+                        except Exception:
+                            pass
+                    with self._local_lock:
+                        self._pubsub_thread = None
+                    if on_disconnect:
+                        try:
+                            on_disconnect()
+                        except Exception:
+                            pass
 
-        t = threading.Thread(target=_listener, daemon=True, name="redis-ws-pubsub")
-        t.start()
-        self._pubsub_thread = t
+            t = threading.Thread(target=_listener, daemon=True, name="redis-ws-pubsub")
+            self._pubsub_thread = t
+            t.start()
 
     # ─── Distributed Rate Limiting ──────────────────────────────
 
@@ -252,7 +318,7 @@ class RedisClient:
         now = time.time()
         redis_key = f"ratelimit:{key}"
 
-        if self._is_connected and self._client:
+        if self._maybe_reconnect() and self._client:
             try:
                 member = f"{now}:{uuid.uuid4().hex[:8]}"
                 pipe = self._client.pipeline()

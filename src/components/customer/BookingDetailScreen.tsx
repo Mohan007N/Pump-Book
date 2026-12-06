@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Booking } from '../../types';
 import { api } from '../../services/api';
+import { launchRazorpayCheckoutForBooking, loadRazorpaySdk } from '../../services/razorpayCheckout';
 import { StatusBadge } from '../common/StatusBadge';
 import { QRCodeTicket } from '../common/QRCodeTicket';
 import { Button } from '../common/Button';
@@ -38,6 +39,14 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [isCancelling, setIsCancelling] = React.useState(false);
   const [isMarkingArrival, setIsMarkingArrival] = React.useState(false);
+  const [isRetryingPayment, setIsRetryingPayment] = React.useState(false);
+  const [isReconcilingPayment, setIsReconcilingPayment] = React.useState(false);
+  const [paymentInfo, setPaymentInfo] = React.useState<any>(null);
+  const [paymentConfig, setPaymentConfig] = React.useState<{ loaded: boolean; gatewayConfigured: boolean }>({
+    loaded: false,
+    gatewayConfigured: false,
+  });
+  const [paymentMessage, setPaymentMessage] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
   const [walletToast, setWalletToast] = React.useState(false);
 
@@ -51,6 +60,11 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
           .then(p => { if (p?.phone) setPumpPhone(p.phone); })
           .catch(() => {});
       }
+      if (realBooking && ['AWAITING_PAYMENT', 'HOLDING', 'INITIATED'].includes(realBooking.bookingStatus)) {
+        api.getPaymentForBooking(realBooking.id)
+          .then(tx => { if (tx) setPaymentInfo(tx); })
+          .catch(() => {});
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to fetch booking details.';
       setFetchError(msg);
@@ -60,15 +74,30 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
   }, [bookingId]);
 
   React.useEffect(() => {
+    void loadRazorpaySdk();
+    api.getPaymentConfig()
+      .then(cfg => setPaymentConfig({ loaded: true, gatewayConfigured: Boolean(cfg.gatewayConfigured) }))
+      .catch(() => setPaymentConfig({ loaded: true, gatewayConfigured: false }));
+  }, []);
+
+  React.useEffect(() => {
     fetchLiveBooking();
 
-    // Live polling every 4 seconds for active booking transitions
+    // Live polling every 4 seconds + focus/visibility sync for payment/webhook recovery
     const timer = setInterval(() => {
       fetchLiveBooking();
     }, 4000);
+    const onFocus = () => fetchLiveBooking();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') fetchLiveBooking();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [fetchLiveBooking]);
 
@@ -136,8 +165,73 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
     }
   };
 
+  const handleRetryPayment = async () => {
+    if (!booking) return;
+    setActionError(null);
+    setPaymentMessage(null);
+    if (!paymentConfig.gatewayConfigured) {
+      setActionError('Razorpay payment gateway is not configured on the server.');
+      return;
+    }
+
+    setIsRetryingPayment(true);
+    try {
+      await launchRazorpayCheckoutForBooking({
+        booking,
+        customerName: booking.customerName,
+        customerPhone: booking.customerPhone,
+        pumpName: booking.pumpName,
+        onVerifying: () => setPaymentMessage('Verifying Razorpay signature with server...'),
+        onSuccess: async (verified) => {
+          setBooking(verified);
+          setPaymentMessage('Payment confirmed! Your cryptographic QR boarding pass is now active.');
+          setIsRetryingPayment(false);
+          await fetchLiveBooking();
+        },
+        onFailure: async (msg) => {
+          setActionError(msg);
+          setPaymentMessage(null);
+          setIsRetryingPayment(false);
+          await fetchLiveBooking();
+        },
+        onDismiss: async () => {
+          setPaymentMessage('Payment checkout cancelled. You can retry payment or check status anytime before the hold expires.');
+          setIsRetryingPayment(false);
+          await fetchLiveBooking();
+        },
+      });
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to launch Razorpay checkout.');
+      setIsRetryingPayment(false);
+    }
+  };
+
+  const handleReconcilePayment = async () => {
+    if (!booking) return;
+    setActionError(null);
+    setPaymentMessage(null);
+    setIsReconcilingPayment(true);
+    try {
+      const res = await api.reconcileBookingPayment(booking.id);
+      setBooking(res.booking);
+      if (res.paid) {
+        setPaymentMessage('Payment confirmed from Razorpay gateway! QR pass issued.');
+      } else {
+        setPaymentMessage('Gateway has not recorded a captured payment for this booking yet. Please retry payment below.');
+      }
+      await fetchLiveBooking();
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Unable to check payment status with server.');
+    } finally {
+      setIsReconcilingPayment(false);
+    }
+  };
+
   const isCompleted = booking.bookingStatus === 'COMPLETED';
   const isCancelled = booking.bookingStatus === 'CANCELLED' || booking.bookingStatus === 'EXPIRED';
+  const needsPaymentRetry =
+    ['AWAITING_PAYMENT', 'HOLDING', 'INITIATED'].includes(booking.bookingStatus) &&
+    booking.paymentStatus !== 'PAID';
   const canMarkArrival = booking.bookingStatus === 'CONFIRMED' && booking.paymentStatus === 'PAID';
   const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${booking.pumpName} ${booking.pumpAddress || ''}`)}`;
 
@@ -187,6 +281,55 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
         <div className="lg:col-span-7 space-y-6">
           {!isCancelled ? (
             <div className="space-y-4">
+              {needsPaymentRetry && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 space-y-3 shadow-xs">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-amber-950">Payment Required to Issue QR Pass</h3>
+                      <p className="text-xs text-amber-900 mt-0.5">
+                        Your slot hold is reserved ({booking.timeSlot} on {booking.date}). Complete payment of ₹{booking.totalPaid} to generate your single-use QR pass.
+                      </p>
+                      {paymentInfo?.status === 'FAILED' && paymentInfo?.errorDescription && (
+                        <p className="text-xs text-red-700 font-semibold mt-1">
+                          Last attempt failed: {paymentInfo.errorDescription}
+                        </p>
+                      )}
+                      {paymentMessage && (
+                        <p className="text-xs text-blue-800 font-semibold mt-1">{paymentMessage}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {!paymentConfig.loaded ? null : !paymentConfig.gatewayConfigured ? (
+                    <div className="text-xs text-amber-900 bg-white/70 border border-amber-200 rounded-xl p-3">
+                      Razorpay credentials are not configured on the server; online payment retry is currently unavailable.
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <Button
+                        size="sm"
+                        isLoading={isRetryingPayment}
+                        disabled={isRetryingPayment || isReconcilingPayment}
+                        onClick={handleRetryPayment}
+                        leftIcon={<CreditCard className="w-4 h-4" />}
+                      >
+                        Retry / Complete Payment (₹{booking.totalPaid})
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        isLoading={isReconcilingPayment}
+                        disabled={isRetryingPayment || isReconcilingPayment}
+                        onClick={handleReconcilePayment}
+                        leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+                      >
+                        Already Paid? Sync Status
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <QRCodeTicket booking={booking} />
 
               {/* Pass Action Buttons */}
@@ -286,7 +429,7 @@ export const BookingDetailScreen: React.FC<BookingDetailScreenProps> = ({
               </div>
               <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Bay 1 Live
+                {booking.slotBay || 'Assigned Bay'} · Live
               </span>
             </div>
 

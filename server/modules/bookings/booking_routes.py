@@ -26,8 +26,8 @@ class CreateBookingRequest(BaseModel):
     customerPhone: Optional[str] = None
     vehicleNumber: Optional[str] = None
     vehicleType: Optional[str] = "four_wheeler"
-    slotBay: Optional[str] = "Bay 1"
-    paymentMethod: Optional[str] = "UPI"
+    slotBay: Optional[str] = None
+    paymentMethod: Optional[str] = "RAZORPAY"
 
 
 class VerifyQRRequest(BaseModel):

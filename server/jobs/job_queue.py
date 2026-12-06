@@ -26,13 +26,21 @@ def register_job(name: str, handler: Callable, interval_seconds: int) -> None:
 
 async def run_with_leader_lock(job_name: str, handler: Callable, lock_ttl: float = 30.0) -> bool:
     """
-    Execute a scheduled handler only if this worker acquires the distributed Redis lock.
-    Prevents duplicate job execution across multi-worker Gunicorn/Kubernetes replicas.
+    Execute a scheduled handler only if this worker acquires the distributed lock.
+    In production, Redis availability is mandatory for distributed leader election
+    so multi-worker instances never fall back to process-local locks.
     """
+    from server.config import config
+
     lock_key = f"leader:{job_name}"
-    token = redis_client.acquire_lock(lock_key, timeout_seconds=max(5.0, lock_ttl))
+    require_dist = bool(config.is_production)
+    token = redis_client.acquire_lock(
+        lock_key,
+        timeout_seconds=max(5.0, lock_ttl),
+        require_distributed=require_dist,
+    )
     if not token:
-        log.debug(f"Skipping job '{job_name}'; leader lock held by another worker")
+        log.debug(f"Skipping job '{job_name}'; distributed leader lock unavailable or held by another worker")
         return False
 
     try:
@@ -42,7 +50,7 @@ async def run_with_leader_lock(job_name: str, handler: Callable, lock_ttl: float
             handler()
         return True
     finally:
-        redis_client.release_lock(lock_key, token)
+        redis_client.release_lock(lock_key, token, require_distributed=require_dist)
 
 
 async def _run_job_loop(job: Job) -> None:

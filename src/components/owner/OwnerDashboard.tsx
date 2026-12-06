@@ -95,6 +95,16 @@ export const OwnerDashboard: React.FC = () => {
     } else {
       setSlots([]);
     }
+
+    if (
+      bRes.status === 'rejected' &&
+      sRes.status === 'rejected' &&
+      stRes.status === 'rejected' &&
+      slRes.status === 'rejected'
+    ) {
+      const reason = bRes.reason instanceof Error ? bRes.reason.message : 'Unable to load station operational data.';
+      setErrorMsg(reason);
+    }
   }, []);
 
   const loadDashboard = React.useCallback(async () => {

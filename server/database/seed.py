@@ -309,18 +309,33 @@ def seed_database(db: sqlite3.Connection) -> None:
 
 
 def ensure_super_admin_bootstrap(db: sqlite3.Connection) -> None:
-    """Provision initial platform Super Admin from environment variables if configured and absent."""
+    """Provision initial platform Super Admin safely without overwriting existing credentials."""
     from server.config import config
     from server.modules.auth.auth_service import hash_password
     from server.utils.helpers import generate_id
 
     email = config.SUPER_ADMIN_EMAIL
     password = config.SUPER_ADMIN_PASSWORD
-    if not email or not password or len(password) < 8:
+    if not email and not password:
+        return
+
+    if bool(email) != bool(password) or len(password) < 8:
+        msg = "Super Admin bootstrap misconfigured: both SUPER_ADMIN_EMAIL and a >=8 char SUPER_ADMIN_PASSWORD are required."
+        log.error(msg)
+        if config.is_production:
+            raise RuntimeError(msg)
         return
 
     existing = db.execute("SELECT id, role FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
     if existing:
+        existing_role = (existing["role"] or "").lower()
+        if existing_role not in ("super_admin", "platform_operator", "admin"):
+            log.warn(
+                "Super Admin bootstrap skipped: email already belongs to a non-admin account (account preserved unchanged)",
+                {"existingUserId": existing["id"], "role": existing_role},
+            )
+        else:
+            log.info("Super Admin bootstrap skipped: existing Super Admin preserved without credential overwrite")
         return
 
     uid = generate_id("sadm")
@@ -330,4 +345,4 @@ def ensure_super_admin_bootstrap(db: sqlite3.Connection) -> None:
         (uid, config.SUPER_ADMIN_NAME or "FuelSlot Super Admin", email, "", pw_hash),
     )
     db.commit()
-    log.info("Provisioned initial platform Super Admin account from environment")
+    log.info("Provisioned initial platform Super Admin account; rotate initial bootstrap password after first login", {"userId": uid})

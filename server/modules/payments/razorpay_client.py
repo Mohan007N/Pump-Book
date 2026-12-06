@@ -65,10 +65,10 @@ class RazorpayClientWrapper:
                 log.error(f"Live Razorpay order creation failed: {exc}")
                 raise
 
-        # Enforce that mock/demo payment can NEVER silently activate in production
-        if config.is_production or not config.demo_mode_allowed:
+        # Enforce that mock/demo payment can NEVER silently activate outside automated unit tests
+        if config.is_production or not config.demo_mode_allowed or not config.is_testing:
             raise PaymentConfigurationError(
-                "Live Razorpay credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are required in production. "
+                "Live Razorpay credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are required. "
                 "Mock/demo payment order creation is forbidden."
             )
 
@@ -116,18 +116,18 @@ class RazorpayClientWrapper:
                 log.error(f"Error during signature verification: {exc}")
                 return False
 
-        # In production or if demo mode is disabled, demo prefixes are strictly rejected
-        if config.is_production or not config.demo_mode_allowed:
+        # Reject demo prefixes outside automated tests
+        if config.is_production or not config.demo_mode_allowed or not config.is_testing:
             raise PaymentConfigurationError(
-                "Live Razorpay credentials are required in production to verify payments. "
+                "Live Razorpay credentials are required to verify payments. "
                 "Demo signatures are forbidden."
             )
 
-        # Non-production demo mode: Accept demo prefixes for local test automation
-        if razorpay_order_id.startswith("order_demo_") or razorpay_signature.startswith("demo_"):
+        # Non-production test runner fallback when no secret is configured (never ignore tampered signatures)
+        if not config.RAZORPAY_KEY_SECRET and razorpay_signature.startswith("demo_"):
             return True
 
-        # Non-production HMAC verification if secret is provided
+        # HMAC-SHA256 signature verification
         secret = config.RAZORPAY_KEY_SECRET or "demo_secret"
         payload = f"{razorpay_order_id}|{razorpay_payment_id}".encode("utf-8")
         expected_sig = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
@@ -193,8 +193,8 @@ class RazorpayClientWrapper:
                 log.error(f"Refund failed for payment {payment_id}: {exc}")
                 raise
 
-        if config.is_production or not config.demo_mode_allowed:
-            raise PaymentConfigurationError("Live Razorpay credentials required for refunds in production.")
+        if config.is_production or not config.demo_mode_allowed or not config.is_testing:
+            raise PaymentConfigurationError("Live Razorpay credentials required for refunds.")
 
         mock_refund_id = f"rfnd_demo_{uuid.uuid4().hex[:14]}"
         return {
@@ -207,6 +207,36 @@ class RazorpayClientWrapper:
             "notes": notes or {},
             "created_at": int(time.time()),
         }
+
+    def fetch_payment(self, payment_id: str) -> Optional[dict[str, Any]]:
+        """Fetch authoritative payment entity from Razorpay by payment_id."""
+        if not payment_id:
+            return None
+        if self.is_live and self._client:
+            return self._client.payment.fetch(payment_id)
+        return None
+
+    def fetch_order_payments(self, order_id: str) -> list[dict[str, Any]]:
+        """Fetch payments associated with a Razorpay order (for browser-refresh/webhook recovery)."""
+        if not order_id:
+            return []
+        if self.is_live and self._client:
+            resp = self._client.order.payments(order_id)
+            if isinstance(resp, dict):
+                return list(resp.get("items") or [])
+            return []
+        return []
+
+    def fetch_payment_refunds(self, payment_id: str) -> list[dict[str, Any]]:
+        """Query Razorpay for refunds already recorded against a captured payment (for crash recovery)."""
+        if not payment_id:
+            return []
+        if self.is_live and self._client:
+            resp = self._client.payment.fetch_multiple_refund(payment_id)
+            if isinstance(resp, dict):
+                return list(resp.get("items") or [])
+            return []
+        return []
 
 
 razorpay_client = RazorpayClientWrapper()

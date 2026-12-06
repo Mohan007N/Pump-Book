@@ -129,7 +129,7 @@ export interface TimeSlot {
   durationMin: number;
 }
 
-export type BookingStatus = 'INITIATED' | 'AWAITING_PAYMENT' | 'CONFIRMED' | 'ARRIVING' | 'ARRIVED' | 'QR_VALIDATED' | 'FUELING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED' | 'REFUND_PENDING' | 'REFUNDED' | 'NO_SHOW';
+export type BookingStatus = 'INITIATED' | 'HOLDING' | 'AWAITING_PAYMENT' | 'CONFIRMED' | 'ARRIVING' | 'ARRIVED' | 'QR_VALIDATED' | 'FUELING' | 'COMPLETED' | 'CANCELLED' | 'EXPIRED' | 'REFUND_PENDING' | 'REFUNDED' | 'NO_SHOW';
 
 export interface Booking {
   id: string;
@@ -150,7 +150,7 @@ export interface Booking {
   convenienceFee: number;
   totalPaid: number;
   paymentMethod: 'UPI' | 'CARD' | 'WALLET' | 'RAZORPAY';
-  paymentStatus: 'PAID' | 'REFUNDED' | 'FAILED' | 'AWAITING_PAYMENT' | 'CREATED' | 'EXPIRED' | 'CANCELLED';
+  paymentStatus: 'PAID' | 'REFUND_PENDING' | 'REFUNDED' | 'FAILED' | 'AWAITING_PAYMENT' | 'CREATED' | 'EXPIRED' | 'CANCELLED';
   bookingStatus: BookingStatus;
   razorpayOrderId?: string;
   qrPayload: string;

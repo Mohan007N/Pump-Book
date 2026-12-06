@@ -55,6 +55,12 @@ def _require_owned_booking(booking_id: str, user: dict[str, Any], allow_station_
     return booking
 
 
+@router.get("/config")
+async def get_payment_gateway_config() -> dict[str, Any]:
+    """Return server-authoritative Razorpay configuration availability without mock keys."""
+    return payment_service.get_payment_config()
+
+
 @router.post("/refund")
 async def refund_payment(
     req: RefundRequest,
@@ -139,6 +145,16 @@ async def get_booking_payment_history(
     return payment_service.get_payment_history(booking_id)
 
 
+@router.post("/booking/{booking_id}/reconcile")
+async def reconcile_booking_payment(
+    booking_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Check gateway order status to recover from interrupted checkout, refresh, or delayed webhooks."""
+    _require_owned_booking(booking_id, user, allow_station_staff=False)
+    return payment_service.reconcile_booking_payment_status(booking_id)
+
+
 @router.post("/webhook")
 async def razorpay_webhook(
     request: Request,
@@ -219,6 +235,7 @@ async def razorpay_webhook(
                 method=payment_entity.get("method", "RAZORPAY"),
                 webhook_verified=True,
                 captured_amount_paise=payment_entity.get("amount"),
+                captured_currency=payment_entity.get("currency"),
             )
         elif event_type == "payment.failed" and booking_id:
             payment_service.record_failure(
@@ -227,13 +244,14 @@ async def razorpay_webhook(
                 error_code=payment_entity.get("error_code") or "GATEWAY_FAILED",
                 error_description=payment_entity.get("error_description") or "Payment failed at gateway",
             )
-        elif event_type in ("refund.processed", "refund.created") and payment_id:
+        elif event_type in ("refund.processed", "refund.created", "refund.failed") and payment_id:
             refund_id = refund_entity.get("id") or f"rfnd_{dedup_event_id}"
+            fallback_status = "failed" if event_type == "refund.failed" else ("pending" if event_type == "refund.created" else "processed")
             payment_service.reconcile_webhook_refund(
                 payment_id=payment_id,
                 refund_id=refund_id,
                 refund_amount_paise=refund_entity.get("amount"),
-                refund_status=refund_entity.get("status", "processed"),
+                refund_status=refund_entity.get("status", fallback_status),
             )
 
         db.execute(

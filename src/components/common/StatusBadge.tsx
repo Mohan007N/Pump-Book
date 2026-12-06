@@ -21,11 +21,36 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
           icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
           styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
         };
+      case 'AWAITING_PAYMENT':
+        return {
+          label: 'Awaiting Payment',
+          icon: <Clock className="w-3.5 h-3.5 text-amber-600" />,
+          styles: 'bg-amber-50 text-amber-800 border-amber-300',
+        };
+      case 'HOLDING':
+      case 'INITIATED':
+        return {
+          label: 'Payment Pending',
+          icon: <Clock className="w-3.5 h-3.5 text-amber-600" />,
+          styles: 'bg-amber-50 text-amber-700 border-amber-200',
+        };
       case 'ARRIVING':
         return {
           label: 'Arriving',
           icon: <Clock className="w-3.5 h-3.5 text-amber-600" />,
           styles: 'bg-amber-50 text-amber-700 border-amber-200',
+        };
+      case 'ARRIVED':
+        return {
+          label: 'At Forecourt',
+          icon: <Clock className="w-3.5 h-3.5 text-blue-600" />,
+          styles: 'bg-blue-50 text-blue-700 border-blue-200',
+        };
+      case 'QR_VALIDATED':
+        return {
+          label: 'Pass Scanned',
+          icon: <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />,
+          styles: 'bg-blue-50 text-blue-700 border-blue-200',
         };
       case 'FUELING':
         return {
@@ -38,6 +63,24 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
           label: 'Completed',
           icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
           styles: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        };
+      case 'REFUND_PENDING':
+        return {
+          label: 'Refund Processing',
+          icon: <Clock className="w-3.5 h-3.5 text-amber-600" />,
+          styles: 'bg-amber-50 text-amber-700 border-amber-200',
+        };
+      case 'REFUNDED':
+        return {
+          label: 'Refunded',
+          icon: <CheckCircle2 className="w-3.5 h-3.5 text-slate-600" />,
+          styles: 'bg-slate-100 text-slate-700 border-slate-300',
+        };
+      case 'NO_SHOW':
+        return {
+          label: 'No Show',
+          icon: <AlertTriangle className="w-3.5 h-3.5 text-slate-500" />,
+          styles: 'bg-slate-100 text-slate-700 border-slate-200',
         };
       case 'CANCELLED':
         return {

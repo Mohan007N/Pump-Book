@@ -58,7 +58,13 @@ export const AttendantHomeScreen: React.FC<AttendantHomeScreenProps> = ({
         }
       }
       setBookings(Array.from(mergedMap.values()));
-      setFetchError(null);
+
+      if (queueData.status === 'rejected' && allData.status === 'rejected') {
+        const reason = queueData.reason instanceof Error ? queueData.reason.message : 'Unable to sync forecourt queue.';
+        setFetchError(reason);
+      } else {
+        setFetchError(null);
+      }
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : 'Unable to sync forecourt queue.');
     } finally {

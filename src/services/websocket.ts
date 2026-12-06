@@ -86,7 +86,8 @@ class WebSocketClient {
 
     let wsUrl: string;
     if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_WS_URL) {
-      wsUrl = `${import.meta.env.VITE_WS_URL.replace(/\/$/, '')}/ws`;
+      const baseWs = import.meta.env.VITE_WS_URL.replace(/\/$/, '').replace(/\/ws$/i, '');
+      wsUrl = `${baseWs}/ws`;
     } else {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       wsUrl = `${protocol}//${window.location.host}/ws`;

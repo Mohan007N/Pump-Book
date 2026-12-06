@@ -11,7 +11,14 @@ from server.config import config
 from server.utils.logger import create_logger
 
 # Database
-from server.database.connection import get_db, close_db
+from server.database.connection import (
+    begin_request_db_scope,
+    close_db,
+    end_request_db_scope,
+    get_db,
+    init_db_pool,
+    release_thread_db,
+)
 from server.database.migrations import run_all_migrations
 from server.database.seed import seed_database
 
@@ -71,20 +78,25 @@ async def lifespan(app: FastAPI):
     # ─── Production Configuration Validation ───────────────────
     config.validate_production_config()
 
-    # ─── Database Initialization & Migrations ───────────────────
+    # ─── Database Initialization & Controlled Migrations ────────
+    init_db_pool()
     db = get_db()
-    run_all_migrations(db)
+    if config.AUTO_MIGRATE_ON_STARTUP:
+        run_all_migrations(db)
 
-    # Seed reference fuel_products catalog always if missing; seed demo data ONLY when demo mode is allowed
-    from server.database.seed import ensure_super_admin_bootstrap, seed_fuel_products_catalog
-    cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
-    row = cursor.fetchone()
-    if not row or row["count"] == 0:
-        if config.demo_mode_allowed:
-            seed_database(db)
-        else:
-            seed_fuel_products_catalog(db)
-    ensure_super_admin_bootstrap(db)
+        # Seed reference fuel_products catalog always if missing; seed demo data ONLY when demo mode is allowed
+        from server.database.seed import ensure_super_admin_bootstrap, seed_fuel_products_catalog
+        cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
+        row = cursor.fetchone()
+        if not row or row["count"] == 0:
+            if config.demo_mode_allowed:
+                seed_database(db)
+            else:
+                seed_fuel_products_catalog(db)
+        ensure_super_admin_bootstrap(db)
+    else:
+        log.info("AUTO_MIGRATE_ON_STARTUP=false; skipping per-worker migrations and seeding")
+    release_thread_db()
 
     # ─── Event Handlers ─────────────────────────────────────────
     register_booking_created_handler()
@@ -147,11 +159,33 @@ else:
         allow_headers=["*"]
     )
 
-# 2. Observability & Idempotency Pipeline
+# 2. Observability, DB Pool Scope & Idempotency Pipeline
+class DbSessionCleanupMiddleware:
+    """ASGI middleware ensuring any pooled DB connection checked out during an HTTP request is returned."""
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        holder, token = begin_request_db_scope()
+        had_error = False
+        try:
+            await self.app(scope, receive, send)
+        except BaseException:
+            had_error = True
+            raise
+        finally:
+            end_request_db_scope(holder, token, error=had_error)
+
+
 app.add_middleware(PrometheusMetricsMiddleware)
 app.add_middleware(IdempotencyMiddleware)
 app.add_middleware(RateLimiterMiddleware)
 app.add_middleware(RequestLoggerMiddleware)
+# Registered last so it executes outermost, covering IdempotencyMiddleware, routes, streaming, and WS scopes.
+app.add_middleware(DbSessionCleanupMiddleware)
 register_error_handlers(app)
 
 # ─── API Routes (v1, default, and Observability) ─────────────

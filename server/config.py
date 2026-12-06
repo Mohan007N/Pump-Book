@@ -64,6 +64,7 @@ class Settings:
         )
 
     ENABLE_BACKGROUND_JOBS: bool = os.getenv("ENABLE_BACKGROUND_JOBS", "true").lower() not in ("false", "0", "no")
+    AUTO_MIGRATE_ON_STARTUP: bool = os.getenv("AUTO_MIGRATE_ON_STARTUP", "true").lower() not in ("false", "0", "no")
 
     @property
     def should_start_background_jobs(self) -> bool:
@@ -90,8 +91,12 @@ class Settings:
     # Connection Pool Settings
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "10"))
     DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "20"))
-    DB_POOL_TIMEOUT: int = int(os.getenv("DB_POOL_TIMEOUT", "30"))
-    DB_POOL_RECYCLE: int = int(os.getenv("DB_POOL_RECYCLE", "1800"))
+    DB_POOL_MIN_SIZE: int = int(os.getenv("DB_POOL_MIN_SIZE", str(min(4, max(1, int(os.getenv("DB_POOL_SIZE", "10")))))))
+    DB_POOL_MAX_SIZE: int = int(os.getenv("DB_POOL_MAX_SIZE", str(max(2, int(os.getenv("DB_POOL_SIZE", "10")) + int(os.getenv("DB_MAX_OVERFLOW", "20"))))))
+    DB_POOL_TIMEOUT: float = float(os.getenv("DB_POOL_TIMEOUT", "30"))
+    DB_POOL_RECYCLE: float = float(os.getenv("DB_POOL_RECYCLE", "1800"))
+    DB_POOL_MAX_IDLE: float = float(os.getenv("DB_POOL_MAX_IDLE", "300"))
+    DB_POOL_MAX_WAITING: int = int(os.getenv("DB_POOL_MAX_WAITING", "0"))
 
     @property
     def is_postgres(self) -> bool:
@@ -101,6 +106,8 @@ class Settings:
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0").strip()
     REDIS_ENABLED: bool = os.getenv("REDIS_ENABLED", "true").lower() not in ("false", "0", "no")
     REDIS_CONNECT_TIMEOUT: float = float(os.getenv("REDIS_CONNECT_TIMEOUT", "2.0"))
+    REDIS_SOCKET_TIMEOUT: float = float(os.getenv("REDIS_SOCKET_TIMEOUT", "2.0"))
+    REDIS_SSL_CERT_REQS: str = os.getenv("REDIS_SSL_CERT_REQS", "required").strip().lower()
 
     # ─── RabbitMQ Configuration ─────────────────────────────────
     RABBITMQ_URL: str = os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/").strip()
@@ -234,6 +241,15 @@ class Settings:
     ENFORCE_SINGLE_DEVICE: bool = os.getenv("ENFORCE_SINGLE_DEVICE", "true").lower() not in ("false", "0", "no")
     PRIVATE_UPLOAD_DIR: str = os.getenv("PRIVATE_UPLOAD_DIR", "server/private_uploads/station_docs").strip()
     MAX_DOCUMENT_BYTES: int = int(os.getenv("MAX_DOCUMENT_BYTES", str(5 * 1024 * 1024)))
+    DOCUMENT_STORAGE_BACKEND: str = os.getenv("DOCUMENT_STORAGE_BACKEND", "local").strip().lower()
+    S3_BUCKET_NAME: str = os.getenv("S3_BUCKET_NAME", "").strip()
+    S3_REGION: str = os.getenv("S3_REGION", "ap-south-1").strip()
+    S3_ENDPOINT_URL: str = os.getenv("S3_ENDPOINT_URL", "").strip()
+    S3_ACCESS_KEY_ID: str = os.getenv("S3_ACCESS_KEY_ID", "").strip()
+    S3_SECRET_ACCESS_KEY: str = os.getenv("S3_SECRET_ACCESS_KEY", "").strip()
+    S3_KEY_PREFIX: str = os.getenv("S3_KEY_PREFIX", "private/station-docs").strip().strip("/")
+    S3_PRESIGNED_URL_TTL_SECONDS: int = int(os.getenv("S3_PRESIGNED_URL_TTL_SECONDS", "300"))
+    S3_SSE_ALGORITHM: str = os.getenv("S3_SSE_ALGORITHM", "AES256").strip()
     SUPER_ADMIN_EMAIL: str = os.getenv("SUPER_ADMIN_EMAIL", "").strip().lower()
     SUPER_ADMIN_PASSWORD: str = os.getenv("SUPER_ADMIN_PASSWORD", "").strip()
     SUPER_ADMIN_NAME: str = os.getenv("SUPER_ADMIN_NAME", "FuelSlot Super Admin").strip()
@@ -286,6 +302,14 @@ class Settings:
         if not self.is_postgres:
             raise RuntimeError(
                 "CRITICAL DATABASE CONFIGURATION ERROR: Production requires PostgreSQL via DATABASE_URL."
+            )
+        if "*" in self.allowed_origins:
+            raise RuntimeError(
+                "CRITICAL SECURITY CONFIGURATION ERROR: Wildcard '*' is forbidden in CORS_ALLOWED_ORIGINS in production."
+            )
+        if self.DOCUMENT_STORAGE_BACKEND == "s3" and not self.S3_BUCKET_NAME:
+            raise RuntimeError(
+                "CRITICAL STORAGE CONFIGURATION ERROR: S3_BUCKET_NAME is required when DOCUMENT_STORAGE_BACKEND=s3."
             )
 
 

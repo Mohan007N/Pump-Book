@@ -66,7 +66,7 @@ export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _o
             <div className="text-xs font-bold text-slate-900 leading-none flex items-center gap-1.5">
               <span>FuelSlot Express Pass</span>
               <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200 font-semibold">
-                Bay 1 Reserved
+                {booking.slotBay || 'Express Bay'}
               </span>
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">Forecourt Priority Refueling Token</div>
@@ -179,7 +179,7 @@ export const QRCodeTicket: React.FC<QRCodeTicketProps> = ({ booking, onPrint: _o
           </div>
 
           <p className="text-[11px] text-slate-500 leading-tight">
-            Present this QR pass to the attendant at Express Bay 1.
+            Present this QR pass to the attendant at {booking.slotBay || 'Assigned Express Bay'}.
           </p>
 
           <div className="flex items-center gap-1 text-[10px] text-slate-400">

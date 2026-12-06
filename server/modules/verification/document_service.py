@@ -9,6 +9,7 @@ import uuid
 
 from server.config import config
 from server.database.connection import get_db, now_utc_iso
+from server.modules.verification.storage_provider import get_storage_backend
 from server.utils.errors import ForbiddenError, NotFoundError, ValidationError
 from server.utils.helpers import generate_id
 
@@ -88,20 +89,11 @@ class DocumentService:
         if not safe_app_dir:
             raise ValidationError("Invalid application ID.")
 
-        private_root = _get_private_root()
-        target_dir = (private_root / safe_app_dir).resolve()
-        if not str(target_dir).startswith(str(private_root)):
-            raise ValidationError("Invalid storage path.")
-        target_dir.mkdir(parents=True, exist_ok=True)
-
         stored_name = f"{uuid.uuid4().hex}{canonical_ext}"
-        file_path = (target_dir / stored_name).resolve()
-        if not str(file_path).startswith(str(target_dir)):
-            raise ValidationError("Invalid storage filename.")
-
         sha256_hex = hashlib.sha256(content_bytes).hexdigest()
-        with open(file_path, "wb") as fh:
-            fh.write(content_bytes)
+
+        storage = get_storage_backend()
+        stored_meta = storage.put_object(safe_app_dir, stored_name, content_bytes, mime)
 
         doc_id = generate_id("doc")
         now_iso = now_utc_iso()
@@ -110,8 +102,9 @@ class DocumentService:
             """
             INSERT INTO station_documents (
                 id, application_id, uploaded_by, doc_type, original_filename,
-                stored_filename, mime_type, file_size, sha256_hash, storage_path, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                stored_filename, mime_type, file_size, sha256_hash, storage_path,
+                storage_backend, object_key, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 doc_id,
@@ -123,7 +116,9 @@ class DocumentService:
                 mime,
                 len(content_bytes),
                 sha256_hex,
-                str(file_path),
+                stored_meta["storage_path"],
+                stored_meta["storage_backend"],
+                stored_meta["object_key"],
                 now_iso,
             ),
         )
@@ -137,6 +132,7 @@ class DocumentService:
             "mimeType": mime,
             "fileSize": len(content_bytes),
             "sha256Hash": sha256_hex,
+            "storageBackend": stored_meta["storage_backend"],
             "createdAt": now_iso,
         }
 
@@ -188,28 +184,58 @@ class DocumentService:
         if not is_platform_operator(actor_user) and str(app_row["applicant_user_id"]) != str(actor_id):
             raise ForbiddenError("Access denied: Private verification documents cannot be accessed by unauthorized users.")
 
-        doc = db.execute(
+        doc_row = db.execute(
             "SELECT * FROM station_documents WHERE id = ? AND application_id = ?",
             (safe_doc, safe_app),
         ).fetchone()
-        if not doc:
+        if not doc_row:
             raise NotFoundError("Verification document", safe_doc)
 
-        private_root = _get_private_root().resolve()
-        storage_path = Path(doc["storage_path"]).resolve()
-        try:
-            in_private_root = storage_path.is_relative_to(private_root)
-        except AttributeError:
-            in_private_root = str(storage_path).startswith(str(private_root))
-        if not in_private_root or not storage_path.is_file():
-            raise NotFoundError("Stored document file", safe_doc)
+        doc = dict(doc_row)
+        backend_name = (doc.get("storage_backend") or "local").strip().lower()
+        object_key = doc.get("object_key")
+        storage_path = doc.get("storage_path") or ""
 
+        if backend_name == "local":
+            local_storage = get_storage_backend("local")
+            resolved_path = local_storage.get_local_path(storage_path, object_key)
+            if not resolved_path:
+                raise NotFoundError("Stored document file", safe_doc)
+            return {
+                "id": doc["id"],
+                "originalFilename": doc["original_filename"],
+                "mimeType": doc["mime_type"],
+                "storageBackend": "local",
+                "storagePath": str(resolved_path),
+                "objectKey": object_key,
+            }
+
+        storage = get_storage_backend(backend_name)
+        if not object_key:
+            raise NotFoundError("Stored document object", safe_doc)
+        storage.verify_object_exists(storage_path, object_key)
         return {
             "id": doc["id"],
             "originalFilename": doc["original_filename"],
             "mimeType": doc["mime_type"],
-            "storagePath": str(storage_path),
+            "storageBackend": backend_name,
+            "storagePath": storage_path,
+            "objectKey": object_key,
+            "presignedUrl": storage.generate_presigned_url(
+                object_key=object_key,
+                original_filename=doc["original_filename"],
+                content_type=doc["mime_type"],
+            ),
         }
+
+    @staticmethod
+    def read_document_bytes(doc_info: dict[str, Any]) -> bytes:
+        backend_name = (doc_info.get("storageBackend") or "local").strip().lower()
+        storage = get_storage_backend(backend_name)
+        return storage.get_object_bytes(
+            storage_path=doc_info.get("storagePath") or "",
+            object_key=doc_info.get("objectKey"),
+        )
 
 
 document_service = DocumentService()

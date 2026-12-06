@@ -3,7 +3,7 @@ import signal
 import time
 from typing import Any
 from server.config import config
-from server.database.connection import get_db
+from server.database.connection import checkout_connection, close_db, get_db, init_db_pool
 from server.database.migrations import run_all_migrations
 from server.infrastructure.outbox_service import outbox_service
 from server.infrastructure.rabbitmq_client import rabbitmq_client
@@ -138,22 +138,38 @@ def run_outbox_worker_loop() -> None:
     signal.signal(signal.SIGTERM, _handle_stop)
 
     config.validate_production_config()
-    run_all_migrations(get_db())
+    init_db_pool()
+    if config.AUTO_MIGRATE_ON_STARTUP:
+        with checkout_connection() as db:
+            run_all_migrations(db)
+
     interval = max(0.5, float(config.OUTBOX_PROCESS_INTERVAL_SECONDS or 1.0))
     log.info("Outbox worker loop started", {"intervalSeconds": interval})
 
-    while running:
-        token = redis_client.acquire_lock("leader:outbox_processor", timeout_seconds=15.0)
-        if token:
-            try:
-                process_outbox_events()
-            except Exception as exc:
-                log.error("Outbox worker iteration error", {"error": str(exc)})
-            finally:
-                redis_client.release_lock("leader:outbox_processor", token)
-        time.sleep(interval)
-
-    log.info("Outbox worker loop stopped cleanly")
+    require_dist = bool(config.is_production)
+    try:
+        while running:
+            token = redis_client.acquire_lock(
+                "leader:outbox_processor",
+                timeout_seconds=15.0,
+                require_distributed=require_dist,
+            )
+            if token:
+                try:
+                    with checkout_connection():
+                        process_outbox_events()
+                except Exception as exc:
+                    log.error("Outbox worker iteration error", {"error": str(exc)})
+                finally:
+                    redis_client.release_lock(
+                        "leader:outbox_processor",
+                        token,
+                        require_distributed=require_dist,
+                    )
+            time.sleep(interval)
+    finally:
+        close_db()
+        log.info("Outbox worker loop stopped cleanly")
 
 
 if __name__ == "__main__":

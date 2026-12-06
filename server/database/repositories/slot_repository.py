@@ -1,6 +1,8 @@
+from contextlib import nullcontext
 import threading
 from typing import Any, Optional
 import uuid
+from server.config import config
 from server.database.connection import get_db
 from server.utils.helpers import generate_slot_windows, get_slot_group, normalize_date_iso
 
@@ -107,7 +109,8 @@ class SlotRepository:
         If expected_version is supplied, also enforces optimistic concurrency version match.
         Thread-safe across simultaneous booking attempts.
         """
-        with cls._slot_lock:
+        lock_ctx = nullcontext() if config.is_postgres else cls._slot_lock
+        with lock_ctx:
             db = get_db()
             if expected_version is not None:
                 cursor = db.execute("""
@@ -140,7 +143,8 @@ class SlotRepository:
     @classmethod
     def release_slot(cls, pump_id: str, date: str, time_window: str) -> bool:
         """Release a slot reservation on cancellation or expiration."""
-        with cls._slot_lock:
+        lock_ctx = nullcontext() if config.is_postgres else cls._slot_lock
+        with lock_ctx:
             db = get_db()
             cursor = db.execute("""
                 UPDATE slots

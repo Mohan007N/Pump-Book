@@ -132,11 +132,18 @@ class PaymentRepository:
         return PaymentRepository.update(existing["id"], updates)
 
     @staticmethod
-    def list_all(limit: int = 50) -> list[dict[str, Any]]:
+    def list_all(limit: int = 200) -> list[dict[str, Any]]:
         cursor = get_db().execute(
             "SELECT * FROM payment_transactions ORDER BY createdAt DESC LIMIT ?", (limit,)
         )
         return [deserialize_payment(row) for row in cursor.fetchall()]
+
+    @staticmethod
+    def count_by_status() -> dict[str, int]:
+        cursor = get_db().execute(
+            "SELECT status, COUNT(*) as count FROM payment_transactions GROUP BY status"
+        )
+        return {row["status"]: row["count"] for row in cursor.fetchall()}
 
 
 payment_repository = PaymentRepository()

@@ -230,137 +230,159 @@ class BookingService:
                 "Please ask the station owner to update fuel prices."
             )
 
-        # 4. Strict Atomic Concurrency Slot Locking
-        db = get_db()
+        # 4. Strict Atomic Transaction & Concurrency Slot Locking
+        from server.database.connection import transaction
+
         slot_capacity = int(db_pump.get("slotCapacity") or 4)
-        slot = slot_repository.find_slot(pump_id, date_str, time_slot)
-        if not slot:
-            slot_repository.generate_slots(pump_id, date_str, capacity=slot_capacity)
-            slot = slot_repository.find_slot(pump_id, date_str, time_slot)
-
-        if not slot:
-            from server.utils.helpers import generate_id, get_slot_group
-            db.execute("""
-                INSERT INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)
-                VALUES (?, ?, ?, ?, ?, ?, 0, 'AVAILABLE', 0)
-                ON CONFLICT(pumpId, date, timeWindow) DO NOTHING
-            """, (generate_id("slot"), pump_id, date_str, time_slot, get_slot_group(time_slot), slot_capacity))
-            db.commit()
-            slot = slot_repository.find_slot(pump_id, date_str, time_slot)
-
-        locked = slot_repository.lock_slot(pump_id, date_str, time_slot)
-        if not locked:
-            raise ConflictError("This slot is no longer available. Please choose another time.")
+        saved: Optional[dict[str, Any]] = None
+        remaining_slots = 0
 
         try:
-            # Server-side authoritative financial calculation in integer paise
-            estimated_paise = rupees_to_paise(estimated_amount)
-            convenience_fee_paise = rupees_to_paise(float(getattr(config, "BOOKING_FEE_RUPEES", 0.0) or 0.0))
-            total_paid_paise = estimated_paise + convenience_fee_paise
-            total_paid = paise_to_rupees(total_paid_paise)
-            estimated_litres = round(estimated_amount / fuel_rate, 2)
-            convenience_fee = paise_to_rupees(convenience_fee_paise)
+            with transaction(immediate=True) as db:
+                slot = slot_repository.find_slot(pump_id, date_str, time_slot)
+                if not slot:
+                    slot_repository.generate_slots(pump_id, date_str, capacity=slot_capacity)
+                    slot = slot_repository.find_slot(pump_id, date_str, time_slot)
 
-            date_time_str = format_date_time()
-            booking_id = generate_booking_id()
-            vehicle_number = (params.get("vehicleNumber") or "").strip().upper() or "UNSPECIFIED"
+                if not slot:
+                    from server.utils.helpers import generate_id, get_slot_group
+                    db.execute("""
+                        INSERT INTO slots (id, pumpId, date, timeWindow, slotGroup, capacity, bookedCount, status, version)
+                        VALUES (?, ?, ?, ?, ?, ?, 0, 'AVAILABLE', 0)
+                        ON CONFLICT(pumpId, date, timeWindow) DO NOTHING
+                    """, (generate_id("slot"), pump_id, date_str, time_slot, get_slot_group(time_slot), slot_capacity))
+                    slot = slot_repository.find_slot(pump_id, date_str, time_slot)
 
-            # Unpaid reservations expire after 15 minutes unless confirmed via Razorpay webhook/verification
-            is_razorpay = (params.get("paymentMethod") or "").upper() == "RAZORPAY" or config.is_production
-            payment_status = "AWAITING_PAYMENT" if is_razorpay else "PAID"
-            booking_status = "AWAITING_PAYMENT" if is_razorpay else "CONFIRMED"
-            expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ") if is_razorpay else None
+                locked = slot_repository.lock_slot(pump_id, date_str, time_slot)
+                if not locked:
+                    raise ConflictError("This slot is no longer available. Please choose another time.")
 
-            timeline = [
-                {
-                    "status": "Booked",
-                    "time": date_time_str,
-                    "completed": True,
-                    "description": "Slot hold created — awaiting payment" if is_razorpay else "Slot window reserved & prepaid",
-                },
-                {
-                    "status": "Payment Confirmed",
-                    "time": "—" if is_razorpay else date_time_str,
-                    "completed": not is_razorpay,
-                    "description": f"Amount ₹{total_paid:.2f} via {params.get('paymentMethod', 'RAZORPAY')}",
-                },
-                {
-                    "status": "QR Pass Generated",
-                    "time": "—" if is_razorpay else date_time_str,
-                    "completed": not is_razorpay,
-                    "description": "Issued upon payment confirmation" if is_razorpay else "Single-use cryptographic pass issued",
-                },
-                {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Proceed to forecourt during window"},
-                {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser fueling in progress"},
-                {"status": "Completed", "time": "—", "completed": False, "description": "Meter reconciled & invoice issued"},
-            ]
+                # Server-side authoritative financial calculation in integer paise
+                estimated_paise = rupees_to_paise(estimated_amount)
+                convenience_fee_paise = rupees_to_paise(float(getattr(config, "BOOKING_FEE_RUPEES", 0.0) or 0.0))
+                total_paid_paise = estimated_paise + convenience_fee_paise
+                total_paid = paise_to_rupees(total_paid_paise)
+                estimated_litres = round(estimated_amount / fuel_rate, 2)
+                convenience_fee = paise_to_rupees(convenience_fee_paise)
 
-            new_booking = {
-                "id": booking_id,
-                "pumpId": pump_id,
-                "pumpName": db_pump["name"],
-                "pumpBrand": db_pump.get("brand", ""),
-                "pumpAddress": db_pump.get("address", ""),
-                "customerId": customer_id,
-                "customerName": (params.get("customerName") or "").strip() or "Customer",
-                "customerPhone": (params.get("customerPhone") or "").strip() or "",
-                "vehicleNumber": vehicle_number,
-                "date": date_str,
-                "timeSlot": time_slot,
-                "fuelType": fuel_type,
-                "fuelRate": fuel_rate,
-                "estimatedAmount": estimated_amount,
-                "estimatedLitres": estimated_litres,
-                "convenienceFee": convenience_fee,
-                "totalPaid": total_paid,
-                "paymentMethod": "RAZORPAY" if is_razorpay else params.get("paymentMethod", "UPI"),
-                "paymentStatus": payment_status,
-                "bookingStatus": booking_status,
-                "slotBay": params.get("slotBay") or "Bay 1",
-                "vehicleType": params.get("vehicleType") or "four_wheeler",
-                "qrPayload": "",
-                "expiresAt": expires_at,
-                "createdAt": date_time_str,
-                "timeline": timeline,
-            }
+                date_time_str = format_date_time()
+                booking_id = generate_booking_id()
+                vehicle_number = (params.get("vehicleNumber") or "").strip().upper() or "UNSPECIFIED"
 
-            if not is_razorpay:
-                qr_payload, qr_hash = BookingService.issue_opaque_qr_token()
-                new_booking["qrPayload"] = qr_payload
-                new_booking["qrTokenHash"] = qr_hash
+                # Unpaid reservations expire after 15 minutes unless confirmed via Razorpay webhook/verification
+                is_razorpay = (params.get("paymentMethod") or "RAZORPAY").upper() == "RAZORPAY" or config.is_production or not config.is_testing
+                payment_status = "AWAITING_PAYMENT" if is_razorpay else "PAID"
+                booking_status = "AWAITING_PAYMENT" if is_razorpay else "CONFIRMED"
+                expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ") if is_razorpay else None
 
-            saved = booking_repository.create(new_booking)
+                vehicle_type = (params.get("vehicleType") or "four_wheeler").strip() or "four_wheeler"
+                bay_by_vehicle = {
+                    "two_wheeler": "Bay 2W-1 (Rapid Bike Lane)",
+                    "four_wheeler": "Bay 1 (Express Car Bay)",
+                    "auto_gas": "Bay G-1 (CNG Auto Dispenser)",
+                    "lorry_heavy": "Bay H-1 (Commercial Heavy Lane)",
+                }
+                resolved_bay = (params.get("slotBay") or "").strip() or bay_by_vehicle.get(vehicle_type, "Bay 1 (Express Car Bay)")
 
-            # Capture immutable price snapshot for auditability
-            fuel_price_repository.create_price_snapshot(
-                booking_id=booking_id,
-                fuel_product_id=chosen_product_id,
-                price_per_unit=fuel_rate,
-                currency="INR",
-                source=price_source,
-            )
+                timeline = [
+                    {
+                        "status": "Booked",
+                        "time": date_time_str,
+                        "completed": True,
+                        "description": "Slot hold created — awaiting payment" if is_razorpay else "Slot window reserved & prepaid",
+                    },
+                    {
+                        "status": "Payment Confirmed",
+                        "time": "—" if is_razorpay else date_time_str,
+                        "completed": not is_razorpay,
+                        "description": f"Amount ₹{total_paid:.2f} via {params.get('paymentMethod', 'RAZORPAY')}",
+                    },
+                    {
+                        "status": "QR Pass Generated",
+                        "time": "—" if is_razorpay else date_time_str,
+                        "completed": not is_razorpay,
+                        "description": "Issued upon payment confirmation" if is_razorpay else "Single-use cryptographic pass issued",
+                    },
+                    {"status": "Arriving at Station", "time": "—", "completed": False, "description": "Proceed to forecourt during window"},
+                    {"status": "Fueling", "time": "—", "completed": False, "description": "Dispenser fueling in progress"},
+                    {"status": "Completed", "time": "—", "completed": False, "description": "Meter reconciled & invoice issued"},
+                ]
 
-            from server.infrastructure.outbox_service import outbox_service
-            outbox_service.record_event(
-                db=db,
-                event_type="booking.created",
-                aggregate_type="booking",
-                aggregate_id=booking_id,
-                payload={"booking": saved, "pumpId": pump_id},
-            )
+                new_booking = {
+                    "id": booking_id,
+                    "pumpId": pump_id,
+                    "pumpName": db_pump["name"],
+                    "pumpBrand": db_pump.get("brand", ""),
+                    "pumpAddress": db_pump.get("address", ""),
+                    "customerId": customer_id,
+                    "customerName": (params.get("customerName") or "").strip() or "Customer",
+                    "customerPhone": (params.get("customerPhone") or "").strip() or "",
+                    "vehicleNumber": vehicle_number,
+                    "date": date_str,
+                    "timeSlot": time_slot,
+                    "fuelType": fuel_type,
+                    "fuelRate": fuel_rate,
+                    "estimatedAmount": estimated_amount,
+                    "estimatedLitres": estimated_litres,
+                    "convenienceFee": convenience_fee,
+                    "totalPaid": total_paid,
+                    "paymentMethod": "RAZORPAY" if is_razorpay else params.get("paymentMethod", "UPI"),
+                    "paymentStatus": payment_status,
+                    "bookingStatus": booking_status,
+                    "slotBay": resolved_bay,
+                    "vehicleType": vehicle_type,
+                    "qrPayload": "",
+                    "expiresAt": expires_at,
+                    "createdAt": date_time_str,
+                    "timeline": timeline,
+                }
 
-            event_bus.emit("booking.created", {"booking": saved, "pumpId": pump_id})
-            event_bus.emit("slot.updated", {
-                "pumpId": pump_id,
-                "date": date_str,
-                "timeWindow": time_slot,
-                "slotsAvailable": max(0, (slot.get("capacity", slot_capacity) if slot else slot_capacity) - ((slot.get("bookedCount", 0) if slot else 0) + 1)),
-            })
-            log.info("Booking created", {"bookingId": booking_id, "pumpId": pump_id, "amount": total_paid})
-            return saved
-        except Exception:
-            slot_repository.release_slot(pump_id, date_str, time_slot)
+                if not is_razorpay:
+                    qr_payload, qr_hash = BookingService.issue_opaque_qr_token()
+                    new_booking["qrPayload"] = qr_payload
+                    new_booking["qrTokenHash"] = qr_hash
+
+                saved = booking_repository.create(new_booking)
+
+                # Capture immutable price snapshot for auditability
+                fuel_price_repository.create_price_snapshot(
+                    booking_id=booking_id,
+                    fuel_product_id=chosen_product_id,
+                    price_per_unit=fuel_rate,
+                    currency="INR",
+                    source=price_source,
+                )
+
+                from server.infrastructure.outbox_service import outbox_service
+                outbox_service.record_event(
+                    db=db,
+                    event_type="booking.created",
+                    aggregate_type="booking",
+                    aggregate_id=booking_id,
+                    payload={"booking": saved, "pumpId": pump_id},
+                )
+                remaining_slots = max(
+                    0,
+                    (slot.get("capacity", slot_capacity) if slot else slot_capacity)
+                    - ((slot.get("bookedCount", 0) if slot else 0) + 1),
+                )
+        except Exception as exc:
+            err_lower = str(exc).lower()
+            if "idx_bookings_unique_active_customer_slot" in err_lower or "unique constraint" in err_lower or "duplicate key" in err_lower:
+                raise ConflictError(
+                    f"You already have an active reservation for {db_pump['name']} at {time_slot} on {date_str}."
+                ) from exc
             raise
+
+        event_bus.emit("booking.created", {"booking": saved, "pumpId": pump_id})
+        event_bus.emit("slot.updated", {
+            "pumpId": pump_id,
+            "date": date_str,
+            "timeWindow": time_slot,
+            "slotsAvailable": remaining_slots,
+        })
+        log.info("Booking created", {"bookingId": saved["id"], "pumpId": pump_id, "amount": saved["totalPaid"]})
+        return saved
 
     @staticmethod
     def issue_opaque_qr_token() -> tuple[str, str]:
@@ -418,9 +440,17 @@ class BookingService:
 
         # 2. Attendant & Station Authorization Check
         if verifier_user:
+            from server.middleware.authorization import get_owner_pump_ids
             role = (verifier_user.get("role") or "").lower()
             assigned_pump = verifier_user.get("pumpId")
             if role == "attendant" and assigned_pump != pump_id:
+                return {
+                    "verified": False,
+                    "reason": "UNAUTHORIZED_ATTENDANT",
+                    "message": "You are not authorized to redeem passes for this petrol station.",
+                    "booking": booking,
+                }
+            if role == "owner" and pump_id not in get_owner_pump_ids(verifier_user):
                 return {
                     "verified": False,
                     "reason": "UNAUTHORIZED_ATTENDANT",
@@ -461,27 +491,29 @@ class BookingService:
                 "booking": booking,
             }
 
-        # 4. Day & Time-Window Validity Check (IST UTC+5:30)
-        now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        today_ist_str = now_ist.strftime("%Y-%m-%d")
+        # 4. Station-Timezone Day & Time-Window Validity Check
+        from server.utils.helpers import today_iso
+        pump_row = pump_repository.find_by_id(pump_id) if pump_id else None
+        pump_tz = (pump_row or {}).get("timezone") or config.DEFAULT_TIMEZONE
+        today_local_str = today_iso(pump_tz)
 
         if booking_date:
             b_date = booking_date.strip()
-            if b_date < today_ist_str:
+            if b_date < today_local_str:
                 return {
                     "verified": False,
                     "reason": "EXPIRED_DAY",
                     "message": f"QR Pass has expired. Valid only on {b_date}.",
                     "booking": booking,
                 }
-            elif b_date > today_ist_str:
+            elif b_date > today_local_str:
                 return {
                     "verified": False,
                     "reason": "FUTURE_DATE",
                     "message": f"QR Pass is reserved for {b_date} and cannot be redeemed today.",
                     "booking": booking,
                 }
-            elif is_slot_expired(booking.get("timeSlot", ""), b_date):
+            elif is_slot_expired(booking.get("timeSlot", ""), b_date, tz_name=pump_tz):
                 return {
                     "verified": False,
                     "reason": "EXPIRED_WINDOW",
@@ -597,74 +629,78 @@ class BookingService:
         completed_at = format_date_time()
         invoice_number = f"INV-{booking_id}"
 
-        updated = booking_repository.update_status(booking_id, "COMPLETED", {
-            "actualAmount": actual,
-            "actualLitres": actual_litres,
-            "refundAmount": refund_amount,
-            "completedAt": completed_at,
-            "attendantName": attendant_name or "Forecourt Attendant",
-            "invoiceNumber": invoice_number,
-            "paymentStatus": "REFUNDED" if refund_amount > 0 else "PAID"
-        })
+        # Mark REFUND_PENDING initially for Razorpay refunds so REFUNDED is set only after gateway confirmation
+        is_razorpay_refund = refund_amount > 0 and booking.get("paymentMethod") == "RAZORPAY"
+        initial_payment_status = "REFUND_PENDING" if is_razorpay_refund else ("REFUNDED" if refund_amount > 0 else "PAID")
 
-        # ─── Financial Ledger Entries (Immutable Audit Trail) ────────
         from server.database.repositories.financial_ledger_repository import financial_ledger_repository
         from server.infrastructure.outbox_service import outbox_service
-        from server.database.connection import get_db
-        db = get_db()
-        pump_id = booking.get("pumpId", "unknown-pump")
+        from server.database.connection import transaction
 
-        # 1. Pump Forecourt Payable
-        financial_ledger_repository.record_entry(
-            transaction_id=f"tx-{booking_id}",
-            entry_type="PUMP_PAYABLE",
-            account_from="CUSTOMER_ESCROW",
-            account_to=f"PUMP_{pump_id}",
-            amount_rupees=actual,
-            booking_id=booking_id,
-            pump_id=pump_id,
-            description=f"Dispenser meter fuel delivered: {actual_litres}L @ Rs.{fuel_rate}",
-            db=db
-        )
-        # 2. Platform Commission Fee (if applicable)
-        fee = float(booking.get("convenienceFee", 0.0) or 0.0)
-        if fee > 0:
+        with transaction(immediate=True) as db:
+            updated = booking_repository.update_status(booking_id, "COMPLETED", {
+                "actualAmount": actual,
+                "actualLitres": actual_litres,
+                "refundAmount": refund_amount,
+                "completedAt": completed_at,
+                "attendantName": attendant_name or "Forecourt Attendant",
+                "invoiceNumber": invoice_number,
+                "paymentStatus": initial_payment_status,
+            })
+
+            pump_id = booking.get("pumpId", "unknown-pump")
+
+            # 1. Pump Forecourt Payable
             financial_ledger_repository.record_entry(
                 transaction_id=f"tx-{booking_id}",
-                entry_type="PLATFORM_FEE",
+                entry_type="PUMP_PAYABLE",
                 account_from="CUSTOMER_ESCROW",
-                account_to="FUELSLOT_COMMISSION",
-                amount_rupees=fee,
+                account_to=f"PUMP_{pump_id}",
+                amount_rupees=actual,
                 booking_id=booking_id,
                 pump_id=pump_id,
-                description="FuelSlot Express Forecourt Platform Reservation Fee",
+                description=f"Dispenser meter fuel delivered: {actual_litres}L @ Rs.{fuel_rate}",
                 db=db
             )
-        # 3. Unspent Fuel Refund Entry
-        if refund_amount > 0:
-            financial_ledger_repository.record_entry(
-                transaction_id=f"tx-{booking_id}",
-                entry_type="REFUND_DEBIT",
-                account_from="CUSTOMER_ESCROW",
-                account_to="CUSTOMER_ACCOUNT",
-                amount_rupees=refund_amount,
-                booking_id=booking_id,
-                pump_id=pump_id,
-                description=f"Unspent pre-authorization refund ({refund_amount} INR)",
-                db=db
+            # 2. Platform Commission Fee (if applicable)
+            fee = float(booking.get("convenienceFee", 0.0) or 0.0)
+            if fee > 0:
+                financial_ledger_repository.record_entry(
+                    transaction_id=f"tx-{booking_id}",
+                    entry_type="PLATFORM_FEE",
+                    account_from="CUSTOMER_ESCROW",
+                    account_to="FUELSLOT_COMMISSION",
+                    amount_rupees=fee,
+                    booking_id=booking_id,
+                    pump_id=pump_id,
+                    description="FuelSlot Express Forecourt Platform Reservation Fee",
+                    db=db
+                )
+            # 3. Unspent Fuel Refund Entry
+            if refund_amount > 0:
+                financial_ledger_repository.record_entry(
+                    transaction_id=f"tx-{booking_id}",
+                    entry_type="REFUND_DEBIT",
+                    account_from="CUSTOMER_ESCROW",
+                    account_to="CUSTOMER_ACCOUNT",
+                    amount_rupees=refund_amount,
+                    booking_id=booking_id,
+                    pump_id=pump_id,
+                    description=f"Unspent pre-authorization refund ({refund_amount} INR)",
+                    db=db
+                )
+
+            # Record Outbox Event for zero message loss
+            outbox_service.record_event(
+                db=db,
+                event_type="fuel.completed",
+                aggregate_type="booking",
+                aggregate_id=booking_id,
+                payload={"booking": updated, "actual": actual, "refundAmount": refund_amount}
             )
 
-        # Record Outbox Event for zero message loss
-        outbox_service.record_event(
-            db=db,
-            event_type="fuel.completed",
-            aggregate_type="booking",
-            aggregate_id=booking_id,
-            payload={"booking": updated, "actual": actual, "refundAmount": refund_amount}
-        )
-
-        # Process refund via Razorpay if unspent balance exists and payment was captured
-        if refund_amount > 0 and booking.get("paymentMethod") == "RAZORPAY":
+        # Process refund via Razorpay OUTSIDE transaction; updates paymentStatus -> REFUNDED only upon confirmation
+        if is_razorpay_refund:
             from server.modules.payments.payment_service import payment_service
             try:
                 payment_service.refund_booking(
@@ -672,6 +708,7 @@ class BookingService:
                     refund_amount=refund_amount,
                     reason="Forecourt dispenser meter reading variance"
                 )
+                updated = booking_repository.find_by_id(booking_id) or updated
             except Exception as exc:
                 log.error(f"Automatic refund failed during fueling completion for {booking_id}: {exc}")
 
@@ -691,42 +728,44 @@ class BookingService:
 
         was_paid = (booking.get("paymentStatus") or "").upper() == "PAID"
         total_paid = float(booking.get("totalPaid", 0.0)) if was_paid else 0.0
-        updated = booking_repository.update_status(booking_id, "CANCELLED", {
-            "paymentStatus": "REFUNDED" if was_paid and total_paid > 0 else "CANCELLED",
-            "refundAmount": total_paid
-        })
-
-        slot_repository.release_slot(booking["pumpId"], booking["date"], booking["timeSlot"])
+        is_razorpay_refund = was_paid and total_paid > 0 and booking.get("paymentMethod") == "RAZORPAY"
 
         from server.database.repositories.financial_ledger_repository import financial_ledger_repository
         from server.infrastructure.outbox_service import outbox_service
-        from server.database.connection import get_db
-        db = get_db()
+        from server.database.connection import transaction
 
-        if was_paid and total_paid > 0:
-            financial_ledger_repository.record_entry(
-                transaction_id=f"tx-cancel-{booking_id}",
-                entry_type="REFUND_DEBIT",
-                account_from="CUSTOMER_ESCROW",
-                account_to="CUSTOMER_ACCOUNT",
-                amount_rupees=total_paid,
-                booking_id=booking_id,
-                pump_id=booking.get("pumpId"),
-                description="Full cancellation refund",
-                db=db
+        with transaction(immediate=True) as db:
+            updated = booking_repository.update_status(booking_id, "CANCELLED", {
+                "paymentStatus": "REFUND_PENDING" if is_razorpay_refund else ("REFUNDED" if was_paid and total_paid > 0 else "CANCELLED"),
+                "refundAmount": total_paid
+            })
+
+            slot_repository.release_slot(booking["pumpId"], booking["date"], booking["timeSlot"])
+
+            if was_paid and total_paid > 0:
+                financial_ledger_repository.record_entry(
+                    transaction_id=f"tx-cancel-{booking_id}",
+                    entry_type="REFUND_DEBIT",
+                    account_from="CUSTOMER_ESCROW",
+                    account_to="CUSTOMER_ACCOUNT",
+                    amount_rupees=total_paid,
+                    booking_id=booking_id,
+                    pump_id=booking.get("pumpId"),
+                    description="Full cancellation refund",
+                    db=db
+                )
+
+            # Record Outbox Event for zero message loss
+            outbox_service.record_event(
+                db=db,
+                event_type="booking.cancelled",
+                aggregate_type="booking",
+                aggregate_id=booking_id,
+                payload={"booking": updated}
             )
 
-        # Record Outbox Event for zero message loss
-        outbox_service.record_event(
-            db=db,
-            event_type="booking.cancelled",
-            aggregate_type="booking",
-            aggregate_id=booking_id,
-            payload={"booking": updated}
-        )
-
-        # Issue full refund if payment was already captured
-        if booking.get("paymentStatus") == "PAID" and booking.get("paymentMethod") == "RAZORPAY":
+        # Issue full refund outside DB transaction; transitions paymentStatus -> REFUNDED only on confirmation
+        if is_razorpay_refund:
             from server.modules.payments.payment_service import payment_service
             try:
                 payment_service.refund_booking(
@@ -734,6 +773,7 @@ class BookingService:
                     refund_amount=total_paid,
                     reason="Customer booking cancellation"
                 )
+                updated = booking_repository.find_by_id(booking_id) or updated
             except Exception as exc:
                 log.error(f"Automatic cancellation refund failed for {booking_id}: {exc}")
 

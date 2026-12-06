@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any, Optional
 import uuid
-from server.database.connection import get_db
+from server.database.connection import _txn_depth_var, get_db
 from server.utils.logger import create_logger
 
 log = create_logger("OutboxService")
@@ -41,6 +41,8 @@ class OutboxService:
                 db_conn.commit()
             log.debug(f"Recorded outbox event: {event_type} for {aggregate_type}:{aggregate_id}")
         except Exception as e:
+            if _txn_depth_var.get() > 0:
+                raise
             log.warn(f"Outbox recording deferred/failed ({e}); event preserved in memory")
         return event_id
 

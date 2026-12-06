@@ -63,35 +63,54 @@ class BookingRepository:
         timeline = booking.get("timeline", [])
         timeline_json = json.dumps(timeline) if not isinstance(timeline, str) else timeline
 
+        from server.database.connection import _txn_depth_var
+        in_txn = _txn_depth_var.get() > 0
+
         for attempt in range(5):
             try:
+                if in_txn:
+                    db.execute("SAVEPOINT bk_insert_sp")
                 db.execute("""
                     INSERT INTO bookings (
                       id, pumpId, pumpName, pumpBrand, pumpAddress, customerId, customerName,
-                      customerPhone, vehicleNumber, date, timeSlot, fuelType, fuelRate,
+                      customerPhone, vehicleNumber, vehicleType, slotBay, date, timeSlot, fuelType, fuelRate,
                       estimatedAmount, estimatedLitres, convenienceFee, totalPaid, paymentMethod,
                       paymentStatus, bookingStatus, qrPayload, qrTokenHash, expiresAt, createdAt,
                       actualAmount, actualLitres, refundAmount, completedAt, attendantName, timeline
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     booking["id"], booking["pumpId"], booking["pumpName"], booking["pumpBrand"],
                     booking["pumpAddress"], booking.get("customerId"), booking["customerName"],
-                    booking["customerPhone"], booking["vehicleNumber"], booking["date"],
+                    booking["customerPhone"], booking["vehicleNumber"],
+                    booking.get("vehicleType") or "four_wheeler",
+                    booking.get("slotBay") or "Bay 1 (Express Car Bay)",
+                    booking["date"],
                     booking["timeSlot"], booking["fuelType"], booking["fuelRate"],
                     booking["estimatedAmount"], booking["estimatedLitres"], booking["convenienceFee"],
-                    booking["totalPaid"], booking.get("paymentMethod", "UPI"),
-                    booking.get("paymentStatus", "PENDING"), booking.get("bookingStatus", "AWAITING_PAYMENT"),
+                    booking["totalPaid"], booking.get("paymentMethod", "RAZORPAY"),
+                    booking.get("paymentStatus", "AWAITING_PAYMENT"), booking.get("bookingStatus", "AWAITING_PAYMENT"),
                     booking.get("qrPayload", ""), booking.get("qrTokenHash"),
                     booking.get("expiresAt"), booking["createdAt"],
                     booking.get("actualAmount"), booking.get("actualLitres"),
                     booking.get("refundAmount"), booking.get("completedAt"),
                     booking.get("attendantName"), timeline_json
                 ))
+                if in_txn:
+                    db.execute("RELEASE SAVEPOINT bk_insert_sp")
                 db.commit()
                 return booking
             except Exception as err:
+                if in_txn:
+                    try:
+                        db.execute("ROLLBACK TO SAVEPOINT bk_insert_sp")
+                    except Exception:
+                        pass
                 err_lower = str(err).lower()
-                is_pk_collision = ("bookings.id" in err_lower or "duplicate key" in err_lower or "unique constraint" in err_lower)
+                is_pk_collision = (
+                    "bookings.id" in err_lower
+                    or "bookings_pkey" in err_lower
+                    or "primary key" in err_lower
+                )
                 if is_pk_collision and attempt < 4:
                     new_id = generate_booking_id()
                     booking["id"] = new_id
