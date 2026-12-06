@@ -43,6 +43,7 @@ def seed_database(db: sqlite3.Connection) -> None:
         ("user-attendant-demo", "Ramesh Babu", "attendant@fuelslot.in", "+91 98400 12345", demo_password, "attendant"),
         ("user-owner-demo", "Suresh Kumar", "owner@fuelslot.in", "+91 99000 11223", demo_password, "owner"),
         ("user-admin-demo", "FuelSlot Admin", "admin@fuelslot.in", "+91 90000 00001", demo_password, "admin"),
+        ("user-superadmin-demo", "FuelSlot Super Admin", "superadmin@fuelslot.in", "+91 90000 00000", demo_password, "super_admin"),
     ]
     db.executemany(
         "INSERT OR IGNORE INTO users (id, name, email, phone, passwordHash, role) VALUES (?, ?, ?, ?, ?, ?)",
@@ -305,3 +306,28 @@ def seed_database(db: sqlite3.Connection) -> None:
 
     db.commit()
     log.info("Seeding completed successfully")
+
+
+def ensure_super_admin_bootstrap(db: sqlite3.Connection) -> None:
+    """Provision initial platform Super Admin from environment variables if configured and absent."""
+    from server.config import config
+    from server.modules.auth.auth_service import hash_password
+    from server.utils.helpers import generate_id
+
+    email = config.SUPER_ADMIN_EMAIL
+    password = config.SUPER_ADMIN_PASSWORD
+    if not email or not password or len(password) < 8:
+        return
+
+    existing = db.execute("SELECT id, role FROM users WHERE LOWER(email) = LOWER(?)", (email,)).fetchone()
+    if existing:
+        return
+
+    uid = generate_id("sadm")
+    pw_hash = hash_password(password)
+    db.execute(
+        "INSERT INTO users (id, name, email, phone, passwordHash, role, isActive) VALUES (?, ?, ?, ?, ?, 'super_admin', 1)",
+        (uid, config.SUPER_ADMIN_NAME or "FuelSlot Super Admin", email, "", pw_hash),
+    )
+    db.commit()
+    log.info("Provisioned initial platform Super Admin account from environment")

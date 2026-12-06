@@ -276,7 +276,7 @@ class OtpService:
         if user:
             existing_role = (user.get("role") or "customer").lower()
 
-            if existing_role in ("admin", "platform_operator", "operator"):
+            if existing_role in ("admin", "platform_operator", "operator", "super_admin"):
                 raise ForbiddenError("Platform operator accounts cannot log in through public portals.")
 
             if portal_norm == "owner" and existing_role != "owner":

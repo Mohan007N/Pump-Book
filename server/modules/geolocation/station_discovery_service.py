@@ -420,6 +420,7 @@ class StationDiscoveryService:
             place_id = r.get("id") or f"{int(float(plat) * 10000)}_{int(float(plng) * 10000)}"
             pumps.append({
                 "id": f"place-{place_id}",
+                "googlePlaceId": r.get("id") or None,
                 "name": name,
                 "brand": brand,
                 "area": short_addr,
@@ -509,6 +510,161 @@ class StationDiscoveryService:
                     "availabilityNote": "External station — FuelSlot booking unavailable",
                 })
             return pumps
+
+    @staticmethod
+    def search_external_stations_by_text(
+        query: str,
+        lat: Optional[float] = None,
+        lng: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Search external fuel stations by name/area via Google Places API (New) SearchText or OSM."""
+        clean_query = (query or "").strip()
+        if len(clean_query) < 2:
+            return {"stations": [], "diagnostics": {"status": "QUERY_TOO_SHORT", "message": "Enter at least 2 characters."}}
+
+        stations: list[dict[str, Any]] = []
+        gp_status = "API_KEY_MISSING"
+        gp_msg = ""
+
+        if (config.GOOGLE_MAPS_API_KEY or "").strip():
+            url = "https://places.googleapis.com/v1/places:searchText"
+            payload: dict[str, Any] = {
+                "textQuery": clean_query if "petrol" in clean_query.lower() or "fuel" in clean_query.lower() or "gas" in clean_query.lower() else f"{clean_query} petrol pump fuel station",
+                "includedType": "gas_station",
+                "maxResultCount": 12,
+            }
+            if lat is not None and lng is not None:
+                payload["locationBias"] = {
+                    "circle": {
+                        "center": {"latitude": float(lat), "longitude": float(lng)},
+                        "radius": 25000.0,
+                    }
+                }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Goog-Api-Key": config.GOOGLE_MAPS_API_KEY,
+                    "X-Goog-FieldMask": ",".join([
+                        "places.id",
+                        "places.displayName",
+                        "places.formattedAddress",
+                        "places.shortFormattedAddress",
+                        "places.location",
+                        "places.rating",
+                        "places.userRatingCount",
+                        "places.currentOpeningHours.openNow",
+                        "places.regularOpeningHours.weekdayDescriptions",
+                        "places.nationalPhoneNumber",
+                        "places.googleMapsUri",
+                    ]),
+                    "User-Agent": "FuelSlot/2.0",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                for r in data.get("places", []) or []:
+                    loc = r.get("location") or {}
+                    plat = loc.get("latitude")
+                    plng = loc.get("longitude")
+                    if plat is None or plng is None:
+                        continue
+                    display_name = r.get("displayName") or {}
+                    name = (display_name.get("text") if isinstance(display_name, dict) else str(display_name)) or "Fuel Station"
+                    formatted_addr = r.get("formattedAddress") or r.get("shortFormattedAddress") or ""
+                    short_addr = r.get("shortFormattedAddress") or (formatted_addr.split(",")[0].strip() if formatted_addr else "Nearby")
+                    open_now = (r.get("currentOpeningHours") or {}).get("openNow")
+                    place_id = r.get("id")
+                    dist = haversine_km(float(lat), float(lng), float(plat), float(plng)) if (lat is not None and lng is not None) else None
+                    stations.append({
+                        "id": f"place-{place_id}" if place_id else f"place-{int(float(plat)*10000)}_{int(float(plng)*10000)}",
+                        "googlePlaceId": place_id,
+                        "name": name,
+                        "brand": detect_brand(name),
+                        "area": short_addr,
+                        "address": formatted_addr,
+                        "latitude": float(plat),
+                        "longitude": float(plng),
+                        "distanceKm": dist,
+                        "isOpen": open_now if isinstance(open_now, bool) else None,
+                        "openHours": "Open now (Google Places)" if open_now is True else ("Closed now (Google Places)" if open_now is False else "Hours unavailable"),
+                        "rating": r.get("rating"),
+                        "totalReviews": r.get("userRatingCount"),
+                        "phone": r.get("nationalPhoneNumber") or "",
+                        "googleMapsUri": r.get("googleMapsUri") or "",
+                        "fuels": [],
+                        "prices": {},
+                        "fuelPrices": [],
+                        "isPartner": False,
+                        "bookingAvailable": False,
+                        "sourceType": "GOOGLE_PLACES",
+                        "approvalStatus": "EXTERNAL",
+                        "availabilityNote": "External station — FuelSlot booking unavailable",
+                    })
+                gp_status = "OK"
+                gp_msg = f"Found {len(stations)} station(s) via Google Places search."
+            except urllib.error.HTTPError as he:
+                raw_err = he.read().decode("utf-8", errors="ignore") if he else ""
+                dpe = _classify_google_http_error(he.code, raw_err)
+                gp_status = dpe.code
+                gp_msg = dpe.message
+            except Exception:
+                gp_status = "PROVIDER_UNAVAILABLE"
+                gp_msg = "Unable to search Google Places right now."
+
+        if not stations:
+            try:
+                params = urllib.parse.urlencode({
+                    "q": f"{clean_query} fuel",
+                    "amenity": "fuel",
+                    "format": "json",
+                    "limit": 10,
+                })
+                req = urllib.request.Request(
+                    f"https://nominatim.openstreetmap.org/search?{params}",
+                    headers={"User-Agent": "FuelSlotRealtimeApp/2.0 (contact@fuelslot.in)"},
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    osm_data = json.loads(resp.read().decode("utf-8"))
+                for el in osm_data:
+                    display_name = el.get("display_name", "")
+                    parts = [p.strip() for p in display_name.split(",") if p.strip()]
+                    plat = float(el.get("lat"))
+                    plng = float(el.get("lon"))
+                    dist = haversine_km(float(lat), float(lng), plat, plng) if (lat is not None and lng is not None) else None
+                    stations.append({
+                        "id": f"osm-{el.get('osm_id', str(int(plat * 10000)))}",
+                        "googlePlaceId": None,
+                        "name": parts[0] if parts else "Fuel Station",
+                        "brand": detect_brand(parts[0] if parts else ""),
+                        "area": ", ".join(parts[1:3]) if len(parts) > 2 else "Nearby",
+                        "address": display_name,
+                        "latitude": plat,
+                        "longitude": plng,
+                        "distanceKm": dist,
+                        "isOpen": None,
+                        "openHours": "Hours unavailable",
+                        "rating": None,
+                        "totalReviews": None,
+                        "fuels": [],
+                        "prices": {},
+                        "fuelPrices": [],
+                        "isPartner": False,
+                        "bookingAvailable": False,
+                        "sourceType": "OPENSTREETMAP",
+                        "approvalStatus": "EXTERNAL",
+                        "availabilityNote": "External station — FuelSlot booking unavailable",
+                    })
+            except Exception as e:
+                log.warn(f"OSM text search fallback failed: {e}")
+
+        return {
+            "stations": stations,
+            "diagnostics": {"status": gp_status, "message": gp_msg},
+        }
 
 
 station_discovery_service = StationDiscoveryService()

@@ -6,6 +6,7 @@ import { Button } from '../common/Button';
 import { PumpRadarMap, RadiusFilterOption, StationDiscoveryDiagnostics } from './PumpRadarMap';
 import { FuelPriceDisplay } from '../fuel-prices/FuelPriceDisplay';
 import { calculateDistance, Coordinates } from '../../services/geolocation';
+import { StationVerificationModal } from '../owner/StationVerificationModal';
 
 interface PumpListScreenProps {
   onBack: () => void;
@@ -36,6 +37,8 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
   const [isLoadingStations, setIsLoadingStations] = React.useState<boolean>(true);
   const [discoveryError, setDiscoveryError] = React.useState<string | null>(null);
   const [discoveryDiagnostics, setDiscoveryDiagnostics] = React.useState<StationDiscoveryDiagnostics | null>(null);
+  const [claimTarget, setClaimTarget] = React.useState<PumpStation | null>(null);
+  const isOwnerAccount = api.getStoredUser()?.role === 'owner';
 
   const activeCoords = userCoords;
 
@@ -358,6 +361,7 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
           discoveryError={discoveryError}
           isLoadingStations={isLoadingStations}
           onRefreshStations={loadStations}
+          onClaimStation={isOwnerAccount ? (pump) => setClaimTarget(pump) : undefined}
         />
       ) : (
         /* List View */
@@ -500,10 +504,35 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
                   {/* Prices & Action Button */}
                   <div className="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between">
                     {isExternal ? (
-                      <>
-                        <span className="text-[11px] text-slate-500">Live prices unavailable</span>
-                        <span className="text-[11px] font-semibold text-slate-400">Discovery Only</span>
-                      </>
+                      isOwnerAccount ? (
+                        pump.claimStatus && pump.claimStatus !== 'UNCLAIMED' ? (
+                          <div className="w-full flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">Verification Status</span>
+                            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                              Claim: {pump.claimStatus.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="w-full flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">Unclaimed Station</span>
+                            <Button
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setClaimTarget(pump);
+                              }}
+                              rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                            >
+                              Claim This Petrol Bunk
+                            </Button>
+                          </div>
+                        )
+                      ) : (
+                        <>
+                          <span className="text-[11px] text-slate-500">Live prices unavailable</span>
+                          <span className="text-[11px] font-semibold text-slate-400">Discovery Only</span>
+                        </>
+                      )
                     ) : (
                       <>
                         <FuelPriceDisplay
@@ -522,6 +551,19 @@ export const PumpListScreen: React.FC<PumpListScreenProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {isOwnerAccount && (
+        <StationVerificationModal
+          isOpen={!!claimTarget}
+          initialMode="claim"
+          initialExternalStation={claimTarget}
+          onClose={() => setClaimTarget(null)}
+          onSuccess={() => {
+            setClaimTarget(null);
+            loadStations();
+          }}
+        />
       )}
     </div>
   );

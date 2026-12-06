@@ -21,7 +21,8 @@ def deserialize_pump(row: Any) -> dict[str, Any]:
         except Exception:
             pass
     status = (data.get("approvalStatus") or "PENDING").upper()
-    data["isPartner"] = True
+    is_verified = bool(data.get("isVerifiedPartner", 1)) and status == "APPROVED"
+    data["isPartner"] = is_verified
     data["bookingAvailable"] = status == "APPROVED"
     data["sourceType"] = "PARTNER"
     return data
@@ -136,6 +137,20 @@ class PumpRepository:
         return [deserialize_pump(row) for row in cursor.fetchall()]
 
     @staticmethod
+    def find_by_google_place_id(place_id: str) -> Optional[dict[str, Any]]:
+        clean = (place_id or "").strip()
+        if clean.startswith("place-"):
+            clean = clean[6:]
+        if not clean:
+            return None
+        cursor = get_db().execute(
+            "SELECT * FROM pumps WHERE googlePlaceId = ? OR googlePlaceId = ?",
+            (clean, f"place-{clean}"),
+        )
+        row = cursor.fetchone()
+        return deserialize_pump(row) if row else None
+
+    @staticmethod
     def create(p: dict[str, Any]) -> dict[str, Any]:
         db = get_db()
         pump_id = p.get("id") or f"pump-{int(time.time() * 1000)}"
@@ -182,6 +197,23 @@ class PumpRepository:
             col_values.append(("submittedAt", now))
         if "slotCapacity" in columns:
             col_values.append(("slotCapacity", int(p.get("slotCapacity") or 4)))
+        if "googlePlaceId" in columns and p.get("googlePlaceId") is not None:
+            col_values.append(("googlePlaceId", p.get("googlePlaceId")))
+        if "district" in columns and p.get("district") is not None:
+            col_values.append(("district", p.get("district")))
+        if "pincode" in columns and p.get("pincode") is not None:
+            col_values.append(("pincode", p.get("pincode")))
+        if "contactEmail" in columns and p.get("contactEmail") is not None:
+            col_values.append(("contactEmail", p.get("contactEmail")))
+        if "ownerName" in columns and p.get("ownerName") is not None:
+            col_values.append(("ownerName", p.get("ownerName")))
+        if "ownerPhone" in columns and p.get("ownerPhone") is not None:
+            col_values.append(("ownerPhone", p.get("ownerPhone")))
+        if "applicationId" in columns and p.get("applicationId") is not None:
+            col_values.append(("applicationId", p.get("applicationId")))
+        if "isVerifiedPartner" in columns:
+            status_val = str(p.get("approvalStatus") or "PENDING").upper()
+            col_values.append(("isVerifiedPartner", 1 if status_val == "APPROVED" else 0))
 
         cols_sql = ", ".join(c for c, _ in col_values)
         placeholders = ", ".join("?" for _ in col_values)
@@ -199,12 +231,29 @@ class PumpRepository:
 
         set_parts = ["approvalStatus = ?", "updatedAt = ?"]
         params: list[Any] = [status, now]
+        if "isVerifiedPartner" in columns:
+            set_parts.append("isVerifiedPartner = ?")
+            params.append(1 if str(status).upper() == "APPROVED" else 0)
         if "reviewedAt" in columns:
             set_parts.append("reviewedAt = ?")
             params.append(now)
         if "rejectionReason" in columns and reason is not None:
             set_parts.append("rejectionReason = ?")
             params.append(reason)
+        if "suspendedAt" in columns:
+            if str(status).upper() == "SUSPENDED":
+                set_parts.append("suspendedAt = ?")
+                params.append(now)
+            elif str(status).upper() == "APPROVED":
+                set_parts.append("suspendedAt = ?")
+                params.append(None)
+        if "suspensionReason" in columns:
+            if str(status).upper() == "SUSPENDED":
+                set_parts.append("suspensionReason = ?")
+                params.append(reason or "Suspended by Super Admin")
+            elif str(status).upper() == "APPROVED":
+                set_parts.append("suspensionReason = ?")
+                params.append(None)
         params.append(pump_id)
 
         cur = db.execute(f"UPDATE pumps SET {', '.join(set_parts)} WHERE id = ?", tuple(params))

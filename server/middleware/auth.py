@@ -87,11 +87,10 @@ def require_roles(*roles: Any) -> Callable:
         else:
             allowed_roles.add(str(r).lower())
 
-    # Allow platform_operator wherever admin is accepted internally
-    if "admin" in allowed_roles:
-        allowed_roles.add("platform_operator")
-    if "platform_operator" in allowed_roles:
-        allowed_roles.add("admin")
+    # Allow internal super_admin / platform_operator / admin aliases equivalently
+    internal_admin_aliases = {"super_admin", "platform_operator", "admin"}
+    if allowed_roles & internal_admin_aliases:
+        allowed_roles.update(internal_admin_aliases)
 
     async def role_checker(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         user_role = (user.get("role") or "").lower()

@@ -129,6 +129,30 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             </nav>
           )}
+          {currentRole === 'owner' && (
+            <nav className="hidden md:flex items-center gap-6 text-sm font-semibold">
+              <button
+                onClick={() => onNavigate('/owner')}
+                className={`transition-colors cursor-pointer py-1 border-b-2 ${
+                  currentRoute === '/owner'
+                    ? 'text-blue-700 border-blue-700 font-bold'
+                    : 'text-slate-600 hover:text-slate-900 border-transparent'
+                }`}
+              >
+                Owner Console
+              </button>
+              <button
+                onClick={() => onNavigate('/owner/discover')}
+                className={`transition-colors cursor-pointer py-1 border-b-2 ${
+                  currentRoute === '/owner/discover'
+                    ? 'text-blue-700 border-blue-700 font-bold'
+                    : 'text-slate-600 hover:text-slate-900 border-transparent'
+                }`}
+              >
+                Discover &amp; Claim Map
+              </button>
+            </nav>
+          )}
         </div>
 
         {/* Right: Realtime status, Location, Role Switcher, Notifications, Persona Profile */}
@@ -157,7 +181,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
 
           {/* Location Selector Pill */}
-          {currentRole === 'customer' && (
+          {(currentRole === 'customer' || currentRole === 'owner') && (
             <button
               onClick={onChangeLocation}
               className="flex items-center gap-2 h-10 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-xs font-semibold text-slate-700 max-w-[170px] sm:max-w-xs truncate transition-all shadow-2xs cursor-pointer active:scale-95"
@@ -219,9 +243,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
 
           {/* Notifications Button */}
-          {currentRole === 'customer' && (
+          {(currentRole === 'customer' || currentRole === 'owner') && (
             <button
-              onClick={() => onNavigate('/customer/notifications')}
+              onClick={() => onNavigate(currentRole === 'owner' ? '/owner/notifications' : '/customer/notifications')}
               className="relative h-10 w-10 p-0 flex items-center justify-center rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition-all cursor-pointer border border-slate-200/90 shadow-2xs active:scale-95"
               aria-label="Notifications"
             >

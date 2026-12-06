@@ -1,4 +1,21 @@
-import { PumpStation, Booking, StaffMember, NotificationItem, SettlementRecord, FuelType, BookingStatus, VehicleCategory, ForecourtBay, ForecourtKPIs, OutboxEvent, OutboxStats } from '../types';
+import {
+  PumpStation,
+  Booking,
+  StaffMember,
+  NotificationItem,
+  SettlementRecord,
+  FuelType,
+  BookingStatus,
+  VehicleCategory,
+  ForecourtBay,
+  ForecourtKPIs,
+  OutboxEvent,
+  OutboxStats,
+  StationApplication,
+  StationDocumentItem,
+  DuplicateMatchWarning,
+  SuperAdminVerificationSummary,
+} from '../types';
 
 const API_BASE = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL)
   ? `${import.meta.env.VITE_API_URL.replace(/\/$/, '')}/api`
@@ -23,8 +40,11 @@ function clearTokens() {
   localStorage.removeItem('fuelslot_user');
 }
 
-function authHeaders(): HeadersInit {
-  const headers: HeadersInit = { 'Content-Type': 'application/json' };
+function authHeaders(isFormData: boolean = false): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json';
+  }
   if (accessToken) {
     headers['Authorization'] = `Bearer ${accessToken}`;
   }
@@ -32,9 +52,10 @@ function authHeaders(): HeadersInit {
 }
 
 async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const res = await fetch(url, {
     ...options,
-    headers: { ...authHeaders(), ...(options.headers || {}) },
+    headers: { ...authHeaders(isFormData), ...(options.headers || {}) },
   });
 
   // If 401, check if session was superseded by another device
@@ -67,7 +88,7 @@ async function authFetch(url: string, options: RequestInit = {}): Promise<Respon
           // Retry original request with new token
           return fetch(url, {
             ...options,
-            headers: { ...authHeaders(), ...(options.headers || {}) },
+            headers: { ...authHeaders(isFormData), ...(options.headers || {}) },
           });
         }
       } catch {
@@ -828,6 +849,255 @@ export const api = {
   async searchPlaces(q: string, limit = 6) {
     const res = await fetch(`${API_BASE}/geolocation/search?q=${encodeURIComponent(q)}&limit=${limit}`);
     if (!res.ok) return [];
+    return res.json();
+  },
+
+  // ─── STATION REGISTRATION, CLAIMS & SUPER ADMIN VERIFICATION ───────
+  async checkStationDuplicates(payload: {
+    stationName: string;
+    address: string;
+    latitude: number;
+    longitude: number;
+    googlePlaceId?: string | null;
+  }): Promise<{
+    hasBlockingDuplicate: boolean;
+    blockingReason?: string | null;
+    warnings: DuplicateMatchWarning[];
+  }> {
+    const res = await authFetch(`${API_BASE}/station-applications/check-duplicates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Duplicate check failed');
+    }
+    return res.json();
+  },
+
+  async searchDiscoverableStations(
+    query: string,
+    lat?: number,
+    lng?: number
+  ): Promise<{ stations: PumpStation[]; diagnostics?: { status: string; message: string } }> {
+    const q = new URLSearchParams();
+    q.set('q', query);
+    if (lat !== undefined) q.set('lat', String(lat));
+    if (lng !== undefined) q.set('lng', String(lng));
+    const res = await authFetch(`${API_BASE}/station-applications/discover-search?${q}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Station search failed');
+    }
+    return res.json();
+  },
+
+  async submitNewStationRegistration(payload: Record<string, any>): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/station-applications/register`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to submit station registration');
+    }
+    return res.json();
+  },
+
+  async submitExistingStationClaim(payload: Record<string, any>): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/station-applications/claim`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to submit station claim');
+    }
+    return res.json();
+  },
+
+  async getMyStationApplications(): Promise<StationApplication[]> {
+    const res = await authFetch(`${API_BASE}/station-applications/my`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to fetch station applications');
+    }
+    return res.json();
+  },
+
+  async uploadStationDocument(
+    applicationId: string,
+    docType: string,
+    file: File
+  ): Promise<StationDocumentItem> {
+    const form = new FormData();
+    form.append('docType', docType);
+    form.append('file', file);
+    const res = await authFetch(`${API_BASE}/station-applications/${encodeURIComponent(applicationId)}/documents`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to upload document');
+    }
+    return res.json();
+  },
+
+  async fetchPrivateDocumentBlobUrl(applicationId: string, docId: string): Promise<string> {
+    const res = await authFetch(
+      `${API_BASE}/station-applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(docId)}`
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Unable to download document');
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+
+  async getStationApplication(applicationId: string): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/station-applications/${encodeURIComponent(applicationId)}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to load station application details');
+    }
+    return res.json();
+  },
+
+  async resubmitStationApplication(
+    applicationId: string,
+    payload: Record<string, any>
+  ): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/station-applications/${encodeURIComponent(applicationId)}/resubmit`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to resubmit application');
+    }
+    return res.json();
+  },
+
+  async withdrawStationApplication(applicationId: string, reason?: string): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/station-applications/${encodeURIComponent(applicationId)}/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify(reason ? { reason } : {}),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to withdraw application');
+    }
+    return res.json();
+  },
+
+  async getSuperAdminVerificationSummary(): Promise<SuperAdminVerificationSummary> {
+    const res = await authFetch(`${API_BASE}/super-admin/summary`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to load verification metrics');
+    }
+    return res.json();
+  },
+
+  async listVerificationApplications(params?: {
+    status?: string;
+    type?: string;
+    search?: string;
+  }): Promise<StationApplication[]> {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.type) q.set('type', params.type);
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString();
+    const res = await authFetch(`${API_BASE}/super-admin/applications${qs ? `?${qs}` : ''}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to load verification applications');
+    }
+    return res.json();
+  },
+
+  async startApplicationReview(applicationId: string, notes?: string): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/super-admin/applications/${encodeURIComponent(applicationId)}/start-review`, {
+      method: 'POST',
+      body: JSON.stringify(notes ? { notes } : {}),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to start review');
+    }
+    return res.json();
+  },
+
+  async requestApplicationInfo(applicationId: string, reason: string): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/super-admin/applications/${encodeURIComponent(applicationId)}/request-info`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to request additional information');
+    }
+    return res.json();
+  },
+
+  async approveApplication(applicationId: string, notes?: string): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/super-admin/applications/${encodeURIComponent(applicationId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(notes ? { notes } : {}),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to approve application');
+    }
+    return res.json();
+  },
+
+  async rejectApplication(applicationId: string, reason: string): Promise<StationApplication> {
+    const res = await authFetch(`${API_BASE}/super-admin/applications/${encodeURIComponent(applicationId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to reject application');
+    }
+    return res.json();
+  },
+
+  async listAdminStations(status?: string): Promise<PumpStation[]> {
+    const q = status ? `?status=${encodeURIComponent(status)}` : '';
+    const res = await authFetch(`${API_BASE}/super-admin/stations${q}`);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to load partner stations');
+    }
+    return res.json();
+  },
+
+  async suspendStation(stationId: string, reason: string): Promise<PumpStation> {
+    const res = await authFetch(`${API_BASE}/super-admin/stations/${encodeURIComponent(stationId)}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to suspend station');
+    }
+    return res.json();
+  },
+
+  async reinstateStation(stationId: string, notes?: string): Promise<PumpStation> {
+    const res = await authFetch(`${API_BASE}/super-admin/stations/${encodeURIComponent(stationId)}/reinstate`, {
+      method: 'POST',
+      body: JSON.stringify(notes ? { notes } : {}),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error?.message || err.detail || 'Failed to reinstate station');
+    }
     return res.json();
   },
 };

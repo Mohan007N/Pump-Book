@@ -15,13 +15,14 @@ import {
   RefreshCw,
   ShieldAlert,
 } from 'lucide-react';
-import { Booking, PumpStation, StaffMember, SettlementRecord, TimeSlot } from '../../types';
+import { Booking, PumpStation, StaffMember, SettlementRecord, TimeSlot, StationApplication } from '../../types';
 import { api } from '../../services/api';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 import { OwnerFuelPrices } from './OwnerFuelPrices';
 import { ForecourtBayDispatcher } from './ForecourtBayDispatcher';
-import { PumpRegistrationModal } from './PumpRegistrationModal';
+import { StationVerificationModal } from './StationVerificationModal';
+import { MyPetrolBunksPanel } from './MyPetrolBunksPanel';
 
 function buildDateTabs(): Array<{ iso: string; label: string }> {
   const out: Array<{ iso: string; label: string }> = [];
@@ -37,9 +38,10 @@ function buildDateTabs(): Array<{ iso: string; label: string }> {
 
 export const OwnerDashboard: React.FC = () => {
   const dateTabs = React.useMemo(() => buildDateTabs(), []);
-  const [activeTab, setActiveTab] = React.useState<'overview' | 'prices' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = React.useState<'overview' | 'my-bunks' | 'prices' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
   const [bookings, setBookings] = React.useState<Booking[]>([]);
   const [pumps, setPumps] = React.useState<PumpStation[]>([]);
+  const [applications, setApplications] = React.useState<StationApplication[]>([]);
   const [selectedPumpId, setSelectedPumpId] = React.useState<string>('');
   const [staff, setStaff] = React.useState<StaffMember[]>([]);
   const [settlements, setSettlements] = React.useState<SettlementRecord[]>([]);
@@ -47,6 +49,7 @@ export const OwnerDashboard: React.FC = () => {
   const [isLoading, setIsLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [showRegisterModal, setShowRegisterModal] = React.useState(false);
+  const [modalMode, setModalMode] = React.useState<'new' | 'claim'>('new');
 
   // Slot management state
   const [selectedSlotDate, setSelectedSlotDate] = React.useState<string>(dateTabs[0].iso);
@@ -98,9 +101,13 @@ export const OwnerDashboard: React.FC = () => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const myPumps = await api.getMyPumps();
+      const [myPumps, myApps] = await Promise.all([
+        api.getMyPumps(),
+        api.getMyStationApplications().catch(() => [] as StationApplication[]),
+      ]);
       const list = Array.isArray(myPumps) ? myPumps : [];
       setPumps(list);
+      setApplications(Array.isArray(myApps) ? myApps : []);
       const targetPump = list.find(p => p.id === selectedPumpId) || list[0];
       if (targetPump) {
         if (targetPump.id !== selectedPumpId) {
@@ -196,30 +203,33 @@ export const OwnerDashboard: React.FC = () => {
 
   if (!currentPump) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="bg-white p-8 rounded-2xl border border-slate-200 max-w-lg w-full text-center space-y-4 shadow-xs">
-          <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-            <Building2 className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold text-slate-900">Register Your Petrol Station</h1>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            No petrol station ownership profile is linked to your account yet. Submit your station coordinates, business details, and PESO license for platform review.
-          </p>
+      <div className="min-h-screen bg-slate-50 p-5 sm:p-8">
+        <div className="max-w-5xl mx-auto space-y-6">
           {errorMsg && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+            <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
               {errorMsg}
             </div>
           )}
-          <div className="flex items-center justify-center gap-3 pt-2">
-            <Button size="md" onClick={() => setShowRegisterModal(true)} leftIcon={<Plus className="w-4 h-4" />}>
-              Apply to Register Petrol Pump
-            </Button>
-          </div>
+          <MyPetrolBunksPanel
+            applications={applications}
+            stations={pumps}
+            isLoading={isLoading}
+            onRefresh={loadDashboard}
+            onOpenNewRegistration={() => {
+              setModalMode('new');
+              setShowRegisterModal(true);
+            }}
+            onOpenClaimExisting={() => {
+              setModalMode('claim');
+              setShowRegisterModal(true);
+            }}
+          />
         </div>
-        <PumpRegistrationModal
+        <StationVerificationModal
           isOpen={showRegisterModal}
+          initialMode={modalMode}
           onClose={() => setShowRegisterModal(false)}
-          onSuccess={loadDashboard}
+          onSuccess={() => loadDashboard()}
         />
       </div>
     );
@@ -260,14 +270,39 @@ export const OwnerDashboard: React.FC = () => {
                 ))}
               </select>
             )}
-            <Button size="sm" variant="secondary" fullWidth onClick={() => setShowRegisterModal(true)}>
+            <Button
+              size="sm"
+              variant="secondary"
+              fullWidth
+              onClick={() => {
+                setModalMode('new');
+                setShowRegisterModal(true);
+              }}
+            >
               + Register Another Pump
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              fullWidth
+              onClick={() => {
+                setModalMode('claim');
+                setShowRegisterModal(true);
+              }}
+            >
+              Claim Existing Bunk
             </Button>
           </div>
 
           <nav className="space-y-1">
             {[
               { id: 'overview', label: 'Overview & KPIs', icon: <LayoutDashboard className="w-4 h-4" /> },
+              {
+                id: 'my-bunks',
+                label: 'My Petrol Bunks',
+                icon: <Building2 className="w-4 h-4" />,
+                badge: applications.filter(a => ['PENDING_REVIEW', 'UNDER_REVIEW', 'ADDITIONAL_INFORMATION_REQUIRED'].includes(a.status)).length || undefined,
+              },
               { id: 'prices', label: 'Fuel Prices', icon: <Fuel className="w-4 h-4" /> },
               { id: 'bays', label: 'Live Forecourt Bays', icon: <Radio className="w-4 h-4" /> },
               { id: 'slots', label: 'Slot Capacity', icon: <Clock className="w-4 h-4" /> },
@@ -278,14 +313,21 @@ export const OwnerDashboard: React.FC = () => {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id as any)}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   activeTab === item.id
                     ? 'bg-blue-50 text-blue-700 font-bold'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                 }`}
               >
-                {item.icon}
-                <span>{item.label}</span>
+                <div className="flex items-center gap-3">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </div>
+                {item.badge && (
+                  <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-1.5 py-0.2 rounded-full">
+                    {item.badge}
+                  </span>
+                )}
               </button>
             ))}
           </nav>
@@ -783,6 +825,27 @@ export const OwnerDashboard: React.FC = () => {
         )}
 
         {/* TAB 6: SETTINGS */}
+        {activeTab === 'my-bunks' && (
+          <MyPetrolBunksPanel
+            applications={applications}
+            stations={pumps}
+            isLoading={isLoading}
+            onRefresh={loadDashboard}
+            onOpenNewRegistration={() => {
+              setModalMode('new');
+              setShowRegisterModal(true);
+            }}
+            onOpenClaimExisting={() => {
+              setModalMode('claim');
+              setShowRegisterModal(true);
+            }}
+            onSelectStation={(pid) => {
+              setSelectedPumpId(pid);
+              setActiveTab('overview');
+            }}
+          />
+        )}
+
         {activeTab === 'settings' && (
           <div className="bg-white p-6 sm:p-8 rounded-xl border border-slate-200 shadow-xs space-y-6 max-w-3xl">
             <div>
@@ -853,10 +916,11 @@ export const OwnerDashboard: React.FC = () => {
         )}
       </main>
 
-      <PumpRegistrationModal
+      <StationVerificationModal
         isOpen={showRegisterModal}
+        initialMode={modalMode}
         onClose={() => setShowRegisterModal(false)}
-        onSuccess={loadDashboard}
+        onSuccess={() => loadDashboard()}
       />
     </div>
   );

@@ -9,6 +9,7 @@ from server.database.migrations.migration_007_role_simplification import up as m
 from server.database.migrations.migration_008_single_device_sessions import up as migration_008
 from server.database.migrations.migration_009_production_hardening import up as migration_009
 from server.database.migrations.migration_010_password_auth import up as migration_010
+from server.database.migrations.migration_011_station_verification_claims import up as migration_011
 
 
 def run_all_migrations(db) -> None:
@@ -22,5 +23,6 @@ def run_all_migrations(db) -> None:
     migration_008(db)
     migration_009(db)
     migration_010(db)
+    migration_011(db)
     if hasattr(db, "commit"):
         db.commit()

@@ -190,11 +190,42 @@ class PumpService:
                     is_open_filter=is_open,
                 )
 
+            db = get_db()
+            approved_place_ids: set[str] = set()
+            for p in db_pumps:
+                gpid = (p.get("googlePlaceId") or "").strip()
+                if gpid:
+                    approved_place_ids.add(gpid.replace("place-", ""))
+
+            claim_status_by_place: dict[str, str] = {}
+            try:
+                claim_rows = db.execute(
+                    """
+                    SELECT google_place_id, status
+                    FROM station_applications
+                    WHERE google_place_id IS NOT NULL AND google_place_id != ''
+                      AND status IN ('PENDING_REVIEW', 'UNDER_REVIEW', 'ADDITIONAL_INFORMATION_REQUIRED', 'APPROVED')
+                    """
+                ).fetchall()
+                for crow in claim_rows:
+                    gp = str(crow["google_place_id"] or "").replace("place-", "").strip()
+                    if gp:
+                        claim_status_by_place[gp] = str(crow["status"] or "")
+            except Exception:
+                pass
+
             for d in discovered:
+                raw_place = str(d.get("googlePlaceId") or d.get("id") or "").replace("place-", "").strip()
+                if raw_place and raw_place in approved_place_ids:
+                    continue
                 if not is_duplicate_station(d, db_pumps, proximity_km=0.25):
                     d["isPartner"] = False
                     d["bookingAvailable"] = False
                     d["approvalStatus"] = "EXTERNAL"
+                    if raw_place and d.get("sourceType") == "GOOGLE_PLACES" and not d.get("googlePlaceId"):
+                        d["googlePlaceId"] = raw_place
+                    active_claim = claim_status_by_place.get(raw_place) if raw_place else None
+                    d["claimStatus"] = active_claim or "UNCLAIMED"
                     merged.append(d)
 
         merged.sort(key=lambda x: x.get("distanceKm", 999.0))

@@ -4,12 +4,15 @@ from server.database.connection import get_db
 from server.utils.errors import ForbiddenError
 
 
+INTERNAL_ADMIN_ROLES = {"super_admin", "platform_operator", "admin"}
+
+
 def get_normalized_role(user: dict[str, Any]) -> str:
     return (user.get("role") or "").strip().lower()
 
 
 def is_platform_operator(user: dict[str, Any]) -> bool:
-    return get_normalized_role(user) in ("platform_operator", "admin")
+    return get_normalized_role(user) in INTERNAL_ADMIN_ROLES
 
 
 def get_owner_pump_ids(user: dict[str, Any]) -> list[str]:
@@ -37,7 +40,7 @@ def assert_pump_access(user: dict[str, Any], pump_id: str, allow_operator: bool 
         raise ForbiddenError("Station identifier is required for authorization.")
 
     role = get_normalized_role(user)
-    if allow_operator and role in ("platform_operator", "admin"):
+    if allow_operator and role in INTERNAL_ADMIN_ROLES:
         return
 
     if role == "owner":
@@ -62,7 +65,7 @@ def assert_booking_access(
 ) -> None:
     """Enforces booking visibility and mutation ownership."""
     role = get_normalized_role(user)
-    if role in ("platform_operator", "admin"):
+    if role in INTERNAL_ADMIN_ROLES:
         return
 
     user_id = user.get("userId") or user.get("id")

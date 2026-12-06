@@ -1,4 +1,4 @@
-export type UserRole = 'customer' | 'attendant' | 'owner';
+export type UserRole = 'customer' | 'attendant' | 'owner' | 'super_admin' | 'platform_operator' | 'admin';
 
 export type FuelType = 'petrol' | 'diesel' | 'premium' | 'cng';
 
@@ -99,8 +99,13 @@ export interface PumpStation {
   isPartner?: boolean;
   bookingAvailable?: boolean;
   sourceType?: 'PARTNER' | 'GOOGLE_PLACES' | 'OPENSTREETMAP' | 'EXTERNAL';
+  googlePlaceId?: string;
+  claimStatus?: string;
   availabilityNote?: string;
   rejectionReason?: string;
+  suspensionReason?: string;
+  applicationId?: string;
+  ownerId?: string;
   slotCapacity?: number;
   businessDetails?: {
     businessName?: string;
@@ -301,4 +306,121 @@ export interface OutboxStats {
   published: number;
   failed: number;
   total: number;
+}
+
+export type StationApplicationType = 'NEW_REGISTRATION' | 'EXISTING_STATION_CLAIM';
+
+export type StationApplicationStatus =
+  | 'PENDING_REVIEW'
+  | 'UNDER_REVIEW'
+  | 'ADDITIONAL_INFORMATION_REQUIRED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'WITHDRAWN';
+
+export interface StationDocumentItem {
+  id: string;
+  applicationId: string;
+  uploadedBy: string;
+  docType: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: number;
+  sha256Hash: string;
+  createdAt: string;
+}
+
+export interface StationVerificationAuditItem {
+  id: string;
+  applicationId: string;
+  stationId?: string | null;
+  actorUserId: string;
+  actorRole: string;
+  action: string;
+  previousStatus?: string | null;
+  newStatus: string;
+  notes: string;
+  metadata?: any;
+  createdAt: string;
+}
+
+export interface DuplicateMatchWarning {
+  severity: 'BLOCKING' | 'WARNING';
+  matchType: string;
+  source: string;
+  stationId?: string | null;
+  applicationId?: string | null;
+  googlePlaceId?: string | null;
+  name: string;
+  brand: string;
+  address: string;
+  distanceKm?: number | null;
+  status: string;
+  canClaimExisting?: boolean;
+  message: string;
+}
+
+export interface StationApplication {
+  id: string;
+  applicationType: StationApplicationType;
+  applicantUserId: string;
+  stationId?: string | null;
+  googlePlaceId?: string | null;
+  externalStationId?: string | null;
+  externalSource?: string | null;
+  stationName: string;
+  brand: string;
+  address: string;
+  area: string;
+  city: string;
+  district: string;
+  state: string;
+  pincode: string;
+  latitude: number;
+  longitude: number;
+  contactNumber: string;
+  officialEmail: string;
+  ownerName: string;
+  ownerPhone: string;
+  ownerEmail: string;
+  openHours: string;
+  fuels: string[];
+  slotCapacity: number;
+  businessDetails: {
+    businessName?: string;
+    gstin?: string;
+    licenseNumber?: string;
+    dealershipCode?: string;
+    bankAccountLast4?: string;
+    ifscCode?: string;
+    upiId?: string;
+  };
+  authorityConfirmed: boolean;
+  correctionNotes: string;
+  originalExternalSnapshot?: any;
+  duplicateWarnings: DuplicateMatchWarning[];
+  status: StationApplicationStatus;
+  submittedAt: string;
+  updatedAt: string;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  reviewNotes: string;
+  rejectionReason: string;
+  additionalInfoRequest: string;
+  documents: StationDocumentItem[];
+  documentCount: number;
+  auditHistory?: StationVerificationAuditItem[];
+  linkedStation?: PumpStation | null;
+}
+
+export interface SuperAdminVerificationSummary {
+  totalApplications: number;
+  pendingReview: number;
+  underReview: number;
+  additionalInfoRequired: number;
+  approved: number;
+  rejected: number;
+  withdrawn: number;
+  activePartnerStations: number;
+  suspendedStations: number;
 }

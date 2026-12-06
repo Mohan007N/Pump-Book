@@ -138,7 +138,7 @@ class AuthService:
         role = (data.get("role") or "customer").lower().strip()
         invite_code = (data.get("inviteCode") or "").strip()
 
-        if role in ("admin", "platform_operator", "operator"):
+        if role in ("admin", "platform_operator", "operator", "super_admin"):
             raise ForbiddenError("Public registration for platform administration is not permitted.")
         if role not in PUBLIC_REGISTER_ROLES:
             raise ForbiddenError("Invalid role. Allowed public roles: customer, owner, attendant.")
@@ -279,7 +279,7 @@ class AuthService:
         if not identifier or not password:
             raise ValidationError("Email or username and password are required")
 
-        if portal and portal not in PUBLIC_REGISTER_ROLES:
+        if portal and portal != "super_admin" and portal not in PUBLIC_REGISTER_ROLES:
             raise ForbiddenError("Invalid login portal. Allowed portals: customer, owner, attendant.")
 
         # Login brute-force protection
@@ -305,19 +305,23 @@ class AuthService:
 
         user_role = str(user.get("role") or "customer").lower().strip()
         if portal:
-            if user_role in ("admin", "platform_operator", "operator"):
-                raise ForbiddenError("Administrative accounts cannot sign in via public portals.")
-            if portal == "customer" and user_role != "customer":
-                raise ForbiddenError(f"This account belongs to the '{user_role}' portal, not Customer Login.")
-            if portal == "owner" and user_role != "owner":
-                raise ForbiddenError(
-                    "Only Pump Owner accounts can sign in here. Customers must create an owner account and apply for pump approval."
-                )
-            if portal == "attendant":
-                if user_role != "attendant":
-                    raise ForbiddenError(f"This account belongs to the '{user_role}' portal, not Attendant Terminal.")
-                if not user.get("pumpId"):
-                    raise ForbiddenError("Attendant account is not linked to an approved station invitation.")
+            if portal == "super_admin":
+                if user_role not in ("super_admin", "platform_operator", "admin"):
+                    raise ForbiddenError("Super Admin console access requires an authorized platform administrator account.")
+            else:
+                if user_role in ("admin", "platform_operator", "operator", "super_admin"):
+                    raise ForbiddenError("Administrative accounts cannot sign in via public portals.")
+                if portal == "customer" and user_role != "customer":
+                    raise ForbiddenError(f"This account belongs to the '{user_role}' portal, not Customer Login.")
+                if portal == "owner" and user_role != "owner":
+                    raise ForbiddenError(
+                        "Only Pump Owner accounts can sign in here. Customers must create an owner account and apply for pump approval."
+                    )
+                if portal == "attendant":
+                    if user_role != "attendant":
+                        raise ForbiddenError(f"This account belongs to the '{user_role}' portal, not Attendant Terminal.")
+                    if not user.get("pumpId"):
+                        raise ForbiddenError("Attendant account is not linked to an approved station invitation.")
 
         redis_client.delete(fail_key)
         user_repository.update_last_login(user["id"])

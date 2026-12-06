@@ -39,6 +39,10 @@ import { CompleteFuelingScreen } from './components/attendant/CompleteFuelingScr
 import { OwnerDashboard } from './components/owner/OwnerDashboard';
 import { PumpRegistrationModal } from './components/owner/PumpRegistrationModal';
 
+// Internal Super Admin Screens (no public navigation link)
+import { SuperAdminLoginPage } from './components/admin/SuperAdminLoginPage';
+import { StationVerificationDashboard } from './components/admin/StationVerificationDashboard';
+
 // Helper to determine initial path from browser URL
 const getInitialRoute = (): string => {
   if (typeof window !== 'undefined' && window.location.pathname) {
@@ -130,6 +134,17 @@ export const App: React.FC = () => {
       if (!isAuth || !stored || stored.role !== 'attendant') {
         navigate('/login/attendant', true);
       }
+    } else if (
+      currentRoute === '/internal/station-verification' ||
+      currentRoute === '/internal/super-admin' ||
+      currentRoute === '/super-admin'
+    ) {
+      const stored = api.getStoredUser();
+      const isAuth = api.isAuthenticated();
+      const isAdminRole = !!stored && ['super_admin', 'platform_operator', 'admin'].includes(stored.role);
+      if (!isAuth || !isAdminRole) {
+        navigate('/internal/super-admin/login', true);
+      }
     } else if (isOwnerRoute) {
       const stored = api.getStoredUser();
       const isAuth = api.isAuthenticated();
@@ -208,9 +223,29 @@ export const App: React.FC = () => {
       setActiveBookingsCount(active.length);
     };
 
+    const syncRemoteNotifications = async () => {
+      if (!api.isAuthenticated()) return;
+      try {
+        const list = await api.getNotifications();
+        if (Array.isArray(list)) {
+          setUnreadCount(list.filter(n => !n.read).length);
+        }
+      } catch {
+        // Keep local badge count on transient failures
+      }
+    };
+
     updateBadges();
-    return storageService.subscribe(updateBadges);
-  }, []);
+    void syncRemoteNotifications();
+    const timer = window.setInterval(() => {
+      void syncRemoteNotifications();
+    }, 30000);
+    const unsub = storageService.subscribe(updateBadges);
+    return () => {
+      window.clearInterval(timer);
+      unsub();
+    };
+  }, [currentRoute]);
 
   const handleRoleChange = (newRole: UserRole) => {
     setCurrentRole(newRole);
@@ -300,8 +335,17 @@ export const App: React.FC = () => {
     currentRoute === '/login/owner' ||
     currentRoute === '/owner/login';
 
+  const isSuperAdminLoginRoute =
+    currentRoute === '/internal/super-admin/login' ||
+    currentRoute === '/super-admin/login';
+
+  const isSuperAdminConsoleRoute =
+    currentRoute === '/internal/station-verification' ||
+    currentRoute === '/internal/super-admin' ||
+    currentRoute === '/super-admin';
+
   const isLandingRoute = currentRoute === '/';
-  const hideChrome = isLandingRoute || isAuthRoute;
+  const hideChrome = isLandingRoute || isAuthRoute || isSuperAdminLoginRoute || isSuperAdminConsoleRoute;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col selection:bg-blue-600 selection:text-white">
@@ -597,8 +641,46 @@ export const App: React.FC = () => {
         {/* 8. AUTHENTICATED PUMP OWNER CONSOLE */}
         {currentRole === 'owner' && !hideChrome && (
           <div className="animate-in fade-in duration-200">
-            <OwnerDashboard />
+            {currentRoute === '/owner/discover' ? (
+              <PumpListScreen
+                onBack={() => navigate('/owner')}
+                initialViewMode="radar"
+                currentLocation={currentLocation}
+                userCoords={userCoords}
+                onLocationChange={(loc, coords) => {
+                  setCurrentLocation(loc);
+                  if (coords) setUserCoords(coords);
+                }}
+                onSelectPump={() => navigate('/owner')}
+              />
+            ) : currentRoute === '/owner/notifications' ? (
+              <NotificationsScreen />
+            ) : (
+              <OwnerDashboard />
+            )}
           </div>
+        )}
+
+        {/* 9. INTERNAL SUPER ADMIN VERIFICATION PORTAL (NOT PUBLICLY LINKED) */}
+        {isSuperAdminLoginRoute && (
+          <SuperAdminLoginPage
+            onSuccess={() => {
+              const stored = api.getStoredUser();
+              setCurrentUser(stored);
+              if (stored) setCurrentRole(stored.role);
+              navigate('/internal/station-verification');
+            }}
+            onBackPublic={() => navigate('/')}
+          />
+        )}
+
+        {isSuperAdminConsoleRoute && (
+          <StationVerificationDashboard
+            onLogout={() => {
+              setCurrentUser(null);
+              navigate('/internal/super-admin/login', true);
+            }}
+          />
         )}
       </div>
 

@@ -58,6 +58,7 @@ interface PumpRadarMapProps {
   discoveryError?: string | null;
   isLoadingStations?: boolean;
   onRefreshStations?: () => void;
+  onClaimStation?: (pump: PumpStation) => void;
 }
 
 // Brand color themes for stations
@@ -140,6 +141,7 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   discoveryError,
   isLoadingStations = false,
   onRefreshStations,
+  onClaimStation,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   
@@ -220,6 +222,18 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isSimulatingDrive, setIsSimulatingDrive] = useState(false);
   const [selectedHub, setSelectedHub] = useState<string>('');
+  const isOwnerAccount = api.getStoredUser()?.role === 'owner';
+
+  useEffect(() => {
+    if (!isOwnerAccount || !onClaimStation) return;
+    const handleClaimEvent = (e: Event) => {
+      const pumpId = (e as CustomEvent<string>).detail;
+      const target = pumps.find((p) => p.id === pumpId);
+      if (target) onClaimStation(target);
+    };
+    window.addEventListener('fs-claim-pump', handleClaimEvent as EventListener);
+    return () => window.removeEventListener('fs-claim-pump', handleClaimEvent as EventListener);
+  }, [isOwnerAccount, onClaimStation, pumps]);
 
   useEffect(() => {
     if (propUserCoords) {
@@ -731,8 +745,13 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
           const badgeHtml = isExternal
             ? '<span style="background: #F1F5F9; color: #475569; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid #CBD5E1;">External Station</span>'
             : (isNear5km ? '<span style="background: #ECFDF5; color: #059669; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid #A7F3D0;">Partner · ≤5km</span>' : '<span style="background: #EFF6FF; color: #1D4ED8; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px;">FuelSlot Partner</span>');
+          const claimActionHtml = isOwnerAccount && onClaimStation
+            ? (pump.claimStatus && pump.claimStatus !== 'UNCLAIMED'
+                ? `<div style="background:#EFF6FF;color:#1D4ED8;padding:6px 8px;border-radius:6px;font-size:11px;font-weight:700;text-align:center;">Claim Status: ${pump.claimStatus.replace(/_/g, ' ')}</div>`
+                : `<button onclick="window.dispatchEvent(new CustomEvent('fs-claim-pump', { detail: '${pump.id}' }))" style="width: 100%; background: #0F172A; color: #FFF; font-weight: 700; font-size: 11px; padding: 7px; border-radius: 6px; border: none; cursor: pointer;">Claim This Petrol Bunk →</button>`)
+            : '';
           const detailsHtml = isExternal
-            ? `<div style="background: #FEF3C7; color: #92400E; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;">FuelSlot booking unavailable · ${statusLabel}</div>`
+            ? `<div style="background: #FEF3C7; color: #92400E; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;">FuelSlot booking unavailable · ${statusLabel}</div>${claimActionHtml}`
             : `<div style="background: #F1F5F9; padding: 6px 8px; border-radius: 6px; font-size: 11px; margin-bottom: 8px;"><b style="color: #059669;">⚡ ${pump.availableSlotsCount} Express Bays</b> · ${statusLabel}</div>
                <button onclick="window.dispatchEvent(new CustomEvent('fs-reserve-pump', { detail: '${pump.id}' }))" style="width: 100%; background: #2563EB; color: #FFF; font-weight: 700; font-size: 11px; padding: 7px; border-radius: 6px; border: none; cursor: pointer;">Reserve Express Bay →</button>`;
 
@@ -1484,9 +1503,26 @@ export const PumpRadarMap: React.FC<PumpRadarMapProps> = ({
             {/* Action Buttons: Reserve Slot (Partner only) + Google Maps Directions */}
             <div className="mt-3.5 flex items-center gap-2">
               {selectedPump.isPartner === false || selectedPump.bookingAvailable === false || selectedPump.approvalStatus === 'EXTERNAL' ? (
-                <div className="flex-1 px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold text-center">
-                  FuelSlot booking unavailable (External station)
-                </div>
+                isOwnerAccount && onClaimStation ? (
+                  selectedPump.claimStatus && selectedPump.claimStatus !== 'UNCLAIMED' ? (
+                    <div className="flex-1 px-3 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs font-bold text-center">
+                      Claim Status: {selectedPump.claimStatus.replace(/_/g, ' ')}
+                    </div>
+                  ) : (
+                    <Button
+                      size="md"
+                      className="flex-1 font-bold text-xs shadow-md bg-slate-900 hover:bg-slate-800"
+                      onClick={() => onClaimStation(selectedPump)}
+                      rightIcon={<ChevronRight className="w-4 h-4" />}
+                    >
+                      Claim This Petrol Bunk
+                    </Button>
+                  )
+                ) : (
+                  <div className="flex-1 px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold text-center">
+                    FuelSlot booking unavailable (External station)
+                  </div>
+                )
               ) : (
                 <Button
                   size="md"

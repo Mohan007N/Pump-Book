@@ -230,8 +230,13 @@ class Settings:
     # ─── Maps & Geolocation ────────────────────────────────────
     OVERPASS_API_URL: str = os.getenv("OVERPASS_API_URL", "https://overpass-api.de/api/interpreter").strip()
 
-    # ─── Single Device Session Policy ──────────────────────────
+    # ─── Single Device Session Policy & Admin Provisioning ──────
     ENFORCE_SINGLE_DEVICE: bool = os.getenv("ENFORCE_SINGLE_DEVICE", "true").lower() not in ("false", "0", "no")
+    PRIVATE_UPLOAD_DIR: str = os.getenv("PRIVATE_UPLOAD_DIR", "server/private_uploads/station_docs").strip()
+    MAX_DOCUMENT_BYTES: int = int(os.getenv("MAX_DOCUMENT_BYTES", str(5 * 1024 * 1024)))
+    SUPER_ADMIN_EMAIL: str = os.getenv("SUPER_ADMIN_EMAIL", "").strip().lower()
+    SUPER_ADMIN_PASSWORD: str = os.getenv("SUPER_ADMIN_PASSWORD", "").strip()
+    SUPER_ADMIN_NAME: str = os.getenv("SUPER_ADMIN_NAME", "FuelSlot Super Admin").strip()
 
     def validate_gateway_for_production(self) -> None:
         """Fail fast if production environment lacks valid Razorpay credentials."""

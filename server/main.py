@@ -37,6 +37,10 @@ from server.modules.fuel_prices.fuel_price_routes import router as fuel_price_ro
 from server.modules.fuel_prices.fuel_price_sync_service import fuel_price_sync_service
 from server.modules.geolocation.geolocation_routes import router as geolocation_router
 from server.modules.forecourt.forecourt_routes import router as forecourt_router
+from server.modules.verification.verification_routes import (
+    owner_router as station_applications_router,
+    admin_router as super_admin_router,
+)
 
 # Events
 from server.events.handlers.on_booking_created import register_booking_created_handler
@@ -72,14 +76,15 @@ async def lifespan(app: FastAPI):
     run_all_migrations(db)
 
     # Seed reference fuel_products catalog always if missing; seed demo data ONLY when demo mode is allowed
+    from server.database.seed import ensure_super_admin_bootstrap, seed_fuel_products_catalog
     cursor = db.execute("SELECT COUNT(*) as count FROM fuel_products")
     row = cursor.fetchone()
     if not row or row["count"] == 0:
         if config.demo_mode_allowed:
             seed_database(db)
         else:
-            from server.database.seed import seed_fuel_products_catalog
             seed_fuel_products_catalog(db)
+    ensure_super_admin_bootstrap(db)
 
     # ─── Event Handlers ─────────────────────────────────────────
     register_booking_created_handler()
@@ -168,6 +173,8 @@ app.include_router(settlement_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(geolocation_router, prefix="/api")
 app.include_router(forecourt_router, prefix="/api")
+app.include_router(station_applications_router, prefix="/api")
+app.include_router(super_admin_router, prefix="/api")
 
 # ─── WebSocket Routes ───────────────────────────────────────
 app.include_router(ws_router)
