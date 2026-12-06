@@ -17,7 +17,32 @@ class WebSocketClient {
 
   constructor() {
     if (typeof window !== 'undefined') {
+      window.addEventListener('fuelslot-auth-changed', () => {
+        this.reconnectWithAuth();
+      });
       this.connect();
+    }
+  }
+
+  public reconnectWithAuth() {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('fuelslot_access_token') : null;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempts = 0;
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+    this.cleanup();
+    if (token) {
+      this.connect();
+    } else {
+      this.setState('DISCONNECTED');
     }
   }
 
@@ -51,6 +76,12 @@ class WebSocketClient {
       return;
     }
 
+    const token = typeof window !== 'undefined' ? localStorage.getItem('fuelslot_access_token') : null;
+    if (!token) {
+      this.setState('DISCONNECTED');
+      return;
+    }
+
     this.setState(this.reconnectAttempts > 0 ? 'RECONNECTING' : 'CONNECTING');
 
     let wsUrl: string;
@@ -60,9 +91,11 @@ class WebSocketClient {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       wsUrl = `${protocol}//${window.location.host}/ws`;
     }
+    const sep = wsUrl.includes('?') ? '&' : '?';
+    const authedWsUrl = `${wsUrl}${sep}token=${encodeURIComponent(token)}`;
 
     try {
-      this.ws = new WebSocket(wsUrl);
+      this.ws = new WebSocket(authedWsUrl);
 
       this.ws.onopen = () => {
         this.setState('CONNECTED');
@@ -88,10 +121,12 @@ class WebSocketClient {
         }
       };
 
-      this.ws.onclose = () => {
+      this.ws.onclose = (event) => {
         this.setState('DISCONNECTED');
         this.cleanup();
-        this.scheduleReconnect();
+        if (event.code !== 1008 && localStorage.getItem('fuelslot_access_token')) {
+          this.scheduleReconnect();
+        }
       };
 
       this.ws.onerror = () => {

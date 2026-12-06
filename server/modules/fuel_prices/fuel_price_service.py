@@ -166,10 +166,10 @@ class FuelPriceService:
         currency: str = "INR",
         source_reference: Optional[str] = None
     ) -> dict[str, Any]:
-        # Authorization check (owner of this pump or platform_operator)
-        from server.middleware.authorization import assert_pump_access, get_normalized_role
+        # Authorization check (owner of this pump or platform_operator / super_admin)
+        from server.middleware.authorization import assert_pump_access, get_normalized_role, is_platform_operator
         user_role = get_normalized_role(user)
-        if user_role not in ("owner", "admin", "platform_operator"):
+        if user_role != "owner" and not is_platform_operator(user):
             raise ForbiddenError("Only station owners or platform operators can update fuel prices")
         if user_role == "owner":
             assert_pump_access(user, pump_id, allow_operator=False)

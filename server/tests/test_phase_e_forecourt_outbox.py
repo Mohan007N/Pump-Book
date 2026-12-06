@@ -44,7 +44,7 @@ class TestPhaseEForecourtOutbox(unittest.TestCase):
 
     # ─── 1. WebSocket Subscriptions & Handshake ───────────────────
     def test_websocket_forecourt_subscriptions(self):
-        with self.client.websocket_connect("/ws") as ws:
+        with self.client.websocket_connect("/ws", headers=self.operator_headers) as ws:
             # Welcome handshake
             welcome = ws.receive_json()
             self.assertEqual(welcome["type"], "CONNECTED")

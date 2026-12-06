@@ -58,18 +58,33 @@ async def get_current_user(authorization: Optional[str] = Header(None)) -> dict[
 
 
 async def get_optional_user(authorization: Optional[str] = Header(None)) -> Optional[dict[str, Any]]:
-    """Optional user dependency — does not reject request if unauthenticated."""
+    """Optional user dependency — validates Bearer JWT strictly if supplied; never falls back to demo on invalid JWT."""
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
+        if not token:
+            return None
         try:
             user = dict(auth_service.verify_access_token(token))
             if "userId" in user and "id" not in user:
                 user["id"] = user["userId"]
             elif "id" in user and "userId" not in user:
                 user["userId"] = user["id"]
+
+            user_id = user.get("id") or user.get("userId")
+            db_user = user_repository.find_by_id(user_id) if user_id else None
+            if db_user:
+                if not db_user.get("isActive", 1):
+                    return None
+                user["role"] = db_user.get("role", user.get("role", "customer"))
+                user["pumpId"] = db_user.get("pumpId")
+                if config.ENFORCE_SINGLE_DEVICE:
+                    token_session_id = user.get("sessionId")
+                    active_session_id = db_user.get("current_session_id")
+                    if (token_session_id or active_session_id) and token_session_id != active_session_id:
+                        return None
             return user
         except UnauthorizedError:
-            pass
+            return None
 
     if config.demo_mode_allowed:
         return dict(DEMO_USER)

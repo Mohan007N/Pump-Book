@@ -160,11 +160,26 @@ async def verify_qr(
 async def update_status(
     booking_id: str,
     req: UpdateStatusRequest,
-    user: dict[str, Any] = Depends(require_roles("attendant", "owner", "admin", "platform_operator"))
+    user: dict[str, Any] = Depends(get_current_user)
 ) -> dict[str, Any]:
     existing = booking_service.get_booking_by_id(booking_id)
-    assert_booking_access(user, existing, allow_station_staff=True)
-    return booking_service.update_status(booking_id, req.status)
+    target = (req.status or "").strip().upper()
+    role = get_normalized_role(user)
+
+    if is_platform_operator(user):
+        return booking_service.update_status(booking_id, req.status)
+
+    if role == "customer":
+        assert_booking_access(user, existing, allow_station_staff=False)
+        if target != "ARRIVING":
+            raise ForbiddenError("Customers can only mark their own confirmed booking as ARRIVING.")
+        return booking_service.update_status(booking_id, "ARRIVING")
+
+    if role in ("owner", "attendant"):
+        assert_booking_access(user, existing, allow_station_staff=True)
+        return booking_service.update_status(booking_id, req.status)
+
+    raise ForbiddenError("Access denied: Insufficient privileges to update booking status.")
 
 
 @router.post("/{booking_id}/complete")

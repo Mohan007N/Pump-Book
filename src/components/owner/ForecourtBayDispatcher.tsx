@@ -132,13 +132,6 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
       api.getForecourtQueue(pumpId).then(setQueue).catch(() => {});
     });
 
-    // Subscribe to global forecourt channel
-    const unsubAll = wsClient.subscribe('forecourt:all', (msg: any) => {
-      if (msg.pumpId === pumpId) {
-        setLivePingsCount(prev => prev + 1);
-      }
-    });
-
     // Periodic safety sync every 8 seconds
     const interval = setInterval(() => {
       loadForecourtState();
@@ -148,7 +141,6 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
       unsubWsState();
       unsubForecourt();
       unsubQueue();
-      unsubAll();
       clearInterval(interval);
     };
   }, [pumpId, loadForecourtState]);

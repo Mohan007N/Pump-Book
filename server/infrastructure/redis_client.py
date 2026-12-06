@@ -2,6 +2,7 @@
 import json
 import threading
 import time
+import uuid
 from typing import Any, Callable, Optional
 from server.config import config
 from server.utils.logger import create_logger
@@ -253,18 +254,19 @@ class RedisClient:
 
         if self._is_connected and self._client:
             try:
+                member = f"{now}:{uuid.uuid4().hex[:8]}"
                 pipe = self._client.pipeline()
                 window_start = now - window_seconds
                 pipe.zremrangebyscore(redis_key, "-inf", window_start)
                 pipe.zcard(redis_key)
-                pipe.zadd(redis_key, {str(now): now})
-                pipe.expire(redis_key, window_seconds)
+                pipe.zadd(redis_key, {member: now})
+                pipe.expire(redis_key, int(window_seconds))
                 results = pipe.execute()
 
-                current_count = results[1]
+                current_count = int(results[1])
                 if current_count >= max_requests:
-                    # Exceeded limit
-                    return True, float(window_seconds)
+                    # Exceeded limit; estimate retry time cleanly
+                    return True, float(max(1, int(window_seconds)))
                 return False, 0.0
             except Exception as e:
                 log.debug(f"Redis rate limit failed: {e}")

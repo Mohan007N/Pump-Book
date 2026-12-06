@@ -105,8 +105,8 @@ def update_pump_fuel_price(
         assert_pump_access(user, pump_id, allow_operator=False)
 
     price_record = fuel_price_repository.get_price_by_id(price_id)
-    if not price_record:
-        raise NotFoundError(f"Fuel price record '{price_id}' not found")
+    if not price_record or str(price_record.get("pumpId")) != str(pump_id):
+        raise NotFoundError(f"Fuel price record '{price_id}' not found for station '{pump_id}'")
 
     return fuel_price_service.update_pump_price(
         pump_id=pump_id,

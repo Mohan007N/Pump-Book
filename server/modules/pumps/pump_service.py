@@ -15,7 +15,7 @@ class PumpService:
     @staticmethod
     def list_pumps(status: Optional[str] = None, user: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
         role = ((user or {}).get("role") or "").lower()
-        is_operator = role in ("platform_operator", "admin")
+        is_operator = role in ("super_admin", "platform_operator", "admin")
 
         # Public/customer/attendant callers ONLY ever see APPROVED stations
         if not is_operator:
@@ -35,7 +35,7 @@ class PumpService:
         if (pump.get("approvalStatus") or "").upper() != "APPROVED":
             role = ((user or {}).get("role") or "").lower()
             uid = (user or {}).get("userId") or (user or {}).get("id")
-            is_operator = role in ("platform_operator", "admin")
+            is_operator = role in ("super_admin", "platform_operator", "admin")
             is_owner = role == "owner" and uid and (pump.get("ownerId") == uid or (user or {}).get("pumpId") == pump_id)
             if not (is_operator or is_owner):
                 raise ForbiddenError("Station is not approved for public listing yet.")

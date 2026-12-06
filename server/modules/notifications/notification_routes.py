@@ -33,8 +33,10 @@ async def mark_read(
     if not notif:
         raise NotFoundError("Notification", notif_id)
     owner_uid = notif.get("userId")
-    if owner_uid and owner_uid != user.get("userId") and not is_platform_operator(user):
-        raise ForbiddenError("Access denied: Cannot modify another user's notification.")
+    requester_uid = str(user.get("userId") or user.get("id") or "")
+    if not is_platform_operator(user):
+        if not owner_uid or str(owner_uid) != requester_uid:
+            raise ForbiddenError("Access denied: Cannot modify another user's or system notification.")
     notification_service.mark_as_read(notif_id)
     return {"message": "Notification marked as read"}
 

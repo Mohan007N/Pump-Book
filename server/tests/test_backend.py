@@ -291,7 +291,14 @@ class TestFuelSlotBackend(unittest.TestCase):
 
     # ─── Phase 7: WebSocket Test ───────────────────────────────
     def test_websocket(self):
-        with self.client.websocket_connect("/ws") as ws:
+        # Unauthenticated WebSocket connection must be rejected
+        with self.assertRaises(Exception):
+            with self.client.websocket_connect("/ws"):
+                pass
+
+        cust_login = self.client.post("/api/auth/demo-login", json={"role": "customer"}).json()
+        token = cust_login["accessToken"]
+        with self.client.websocket_connect(f"/ws?token={token}") as ws:
             # 1. Welcome handshake
             welcome = ws.receive_json()
             self.assertEqual(welcome["type"], "CONNECTED")
@@ -301,8 +308,10 @@ class TestFuelSlotBackend(unittest.TestCase):
             pong = ws.receive_json()
             self.assertEqual(pong["type"], "pong")
 
-            # 3. Channel subscribe
+            # 3. Approved station channel subscribe
             ws.send_json({"type": "subscribe", "channel": "slots:pump-hp-annanagar"})
+            sub = ws.receive_json()
+            self.assertEqual(sub["type"], "SUBSCRIBED")
 
 
 if __name__ == "__main__":

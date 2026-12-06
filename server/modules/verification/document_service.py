@@ -171,13 +171,18 @@ class DocumentService:
     def get_document_file(application_id: str, doc_id: str, actor_user: dict[str, Any]) -> dict[str, Any]:
         from server.middleware.authorization import is_platform_operator
 
+        safe_app = (application_id or "").strip()
+        safe_doc = (doc_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{3,80}", safe_app) or not re.fullmatch(r"[A-Za-z0-9_-]{3,80}", safe_doc):
+            raise ValidationError("Invalid document or application identifier.")
+
         db = get_db()
         app_row = db.execute(
             "SELECT id, applicant_user_id FROM station_applications WHERE id = ?",
-            (application_id,),
+            (safe_app,),
         ).fetchone()
         if not app_row:
-            raise NotFoundError("Station application", application_id)
+            raise NotFoundError("Station application", safe_app)
 
         actor_id = actor_user.get("userId") or actor_user.get("id")
         if not is_platform_operator(actor_user) and str(app_row["applicant_user_id"]) != str(actor_id):
@@ -185,14 +190,19 @@ class DocumentService:
 
         doc = db.execute(
             "SELECT * FROM station_documents WHERE id = ? AND application_id = ?",
-            (doc_id, application_id),
+            (safe_doc, safe_app),
         ).fetchone()
         if not doc:
-            raise NotFoundError("Verification document", doc_id)
+            raise NotFoundError("Verification document", safe_doc)
 
+        private_root = _get_private_root().resolve()
         storage_path = Path(doc["storage_path"]).resolve()
-        if not storage_path.is_file():
-            raise NotFoundError("Stored document file", doc_id)
+        try:
+            in_private_root = storage_path.is_relative_to(private_root)
+        except AttributeError:
+            in_private_root = str(storage_path).startswith(str(private_root))
+        if not in_private_root or not storage_path.is_file():
+            raise NotFoundError("Stored document file", safe_doc)
 
         return {
             "id": doc["id"],

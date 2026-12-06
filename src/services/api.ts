@@ -30,6 +30,9 @@ function setTokens(access: string, refresh: string) {
   refreshToken = refresh;
   localStorage.setItem('fuelslot_access_token', access);
   localStorage.setItem('fuelslot_refresh_token', refresh);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('fuelslot-auth-changed'));
+  }
 }
 
 function clearTokens() {
@@ -38,6 +41,9 @@ function clearTokens() {
   localStorage.removeItem('fuelslot_access_token');
   localStorage.removeItem('fuelslot_refresh_token');
   localStorage.removeItem('fuelslot_user');
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('fuelslot-auth-changed'));
+  }
 }
 
 function authHeaders(isFormData: boolean = false): HeadersInit {

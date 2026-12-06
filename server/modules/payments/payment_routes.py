@@ -10,11 +10,11 @@ from server.config import config
 from server.database.connection import get_db, now_utc_iso
 from server.database.repositories.booking_repository import booking_repository
 from server.database.repositories.payment_repository import payment_repository
-from server.middleware.auth import get_current_user
-from server.middleware.authorization import assert_booking_access
+from server.middleware.auth import get_current_user, require_roles
+from server.middleware.authorization import assert_booking_access, get_normalized_role, is_platform_operator
 from server.modules.payments.payment_service import payment_service
 from server.modules.payments.razorpay_client import razorpay_client
-from server.utils.errors import NotFoundError
+from server.utils.errors import ForbiddenError, NotFoundError
 from server.utils.logger import create_logger
 
 log = create_logger("PaymentRoutes")
@@ -58,10 +58,13 @@ def _require_owned_booking(booking_id: str, user: dict[str, Any], allow_station_
 @router.post("/refund")
 async def refund_payment(
     req: RefundRequest,
-    user: dict[str, Any] = Depends(get_current_user),
+    user: dict[str, Any] = Depends(require_roles("owner", "attendant", "super_admin", "platform_operator", "admin")),
 ) -> dict[str, Any]:
-    """Process a thread-safe refund for an owned booking with duplicate prevention and financial validation."""
-    _require_owned_booking(req.bookingId, user, allow_station_staff=True)
+    """Process a thread-safe refund for a station-owned/admin-authorized booking with duplicate prevention."""
+    booking = booking_repository.find_by_id(req.bookingId)
+    if not booking:
+        raise NotFoundError("Booking", req.bookingId)
+    assert_booking_access(user, booking, allow_station_staff=True)
     return payment_service.refund_booking(
         booking_id=req.bookingId,
         refund_amount=req.refundAmount,
@@ -75,10 +78,13 @@ async def create_payment_order(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Create a new Razorpay payment order for an owned awaiting-payment booking."""
-    _require_owned_booking(req.bookingId, user, allow_station_staff=False)
+    booking = _require_owned_booking(req.bookingId, user, allow_station_staff=False)
+    role = get_normalized_role(user)
+    if role not in ("customer",) and not is_platform_operator(user):
+        raise ForbiddenError("Only the booking customer can initiate payment for this reservation.")
     return payment_service.create_order(
         booking_id=req.bookingId,
-        customer_id=user.get("userId"),
+        customer_id=booking.get("customerId") or user.get("userId"),
     )
 
 

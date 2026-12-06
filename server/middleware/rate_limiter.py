@@ -1,4 +1,5 @@
 # server/middleware/rate_limiter.py — Distributed & Thread-Safe Sliding Window Rate Limiter
+import hashlib
 import threading
 import time
 from typing import Callable
@@ -14,43 +15,109 @@ log = create_logger("RateLimiter")
 
 
 class RateLimitStore:
-    """In-memory sliding window fallback store."""
+    """In-memory sliding window fallback store (used when Redis is disabled/offline)."""
     def __init__(self):
-        self.stores: dict[str, dict[str, tuple[int, float]]] = {}
+        self.stores: dict[str, dict[str, list[float]]] = {}
         self._lock = threading.Lock()
         self._last_cleanup = time.time()
 
-    def _cleanup_expired(self, now: float) -> None:
-        """Prune expired entries periodically to prevent memory leaks in production."""
+    def _cleanup_expired(self, now: float, window_seconds: float) -> None:
+        """Prune expired entries periodically to prevent memory leaks."""
         if now - self._last_cleanup < 60.0:
             return
         self._last_cleanup = now
+        cutoff = now - window_seconds
         for cat, entries in self.stores.items():
-            expired_keys = [k for k, v in entries.items() if v[1] < now]
-            for k in expired_keys:
+            empty_keys = []
+            for k, timestamps in entries.items():
+                fresh = [t for t in timestamps if t > cutoff]
+                if fresh:
+                    entries[k] = fresh
+                else:
+                    empty_keys.append(k)
+            for k in empty_keys:
                 entries.pop(k, None)
 
     def is_rate_limited(self, category: str, key: str, max_requests: int, window_seconds: float) -> tuple[bool, float]:
         now = time.time()
+        cutoff = now - window_seconds
         with self._lock:
-            self._cleanup_expired(now)
+            self._cleanup_expired(now, window_seconds)
             cat_store = self.stores.setdefault(category, {})
+            timestamps = [t for t in cat_store.get(key, []) if t > cutoff]
 
-            # Clean old entry
-            entry = cat_store.get(key)
-            if not entry or entry[1] < now:
-                cat_store[key] = (1, now + window_seconds)
-                return False, 0.0
+            if len(timestamps) >= max_requests:
+                oldest = timestamps[0]
+                retry_after = max(1.0, (oldest + window_seconds) - now)
+                cat_store[key] = timestamps
+                return True, retry_after
 
-            count, reset_at = entry
-            if count >= max_requests:
-                return True, max(1.0, reset_at - now)
-
-            cat_store[key] = (count + 1, reset_at)
+            timestamps.append(now)
+            cat_store[key] = timestamps
             return False, 0.0
 
 
 store = RateLimitStore()
+
+
+def resolve_rate_limit_identity(request: Request) -> str:
+    """
+    Resolve a safe, isolated rate-limit key without logging or truncating raw JWT strings.
+    - Verified active JWT -> stable user key `user:<userId>` (falls back to SHA-256 token digest if userId absent).
+    - Missing / invalid / expired / revoked token -> unauthenticated client IP key `ip:<client_ip>`.
+    """
+    client_ip = (request.client.host if request.client else "") or "unknown"
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return f"ip:{client_ip}"
+
+    token = auth_header[7:].strip()
+    if not token:
+        return f"ip:{client_ip}"
+
+    try:
+        from server.modules.auth.auth_service import auth_service
+        from server.database.repositories.user_repository import user_repository
+
+        claims = auth_service.verify_access_token(token)
+        user_id = claims.get("userId") or claims.get("id")
+        if user_id:
+            db_user = user_repository.find_by_id(str(user_id))
+            if db_user:
+                if not db_user.get("isActive", 1):
+                    return f"ip:{client_ip}"
+                if config.ENFORCE_SINGLE_DEVICE:
+                    token_sid = claims.get("sessionId")
+                    active_sid = db_user.get("current_session_id")
+                    if (token_sid or active_sid) and token_sid != active_sid:
+                        return f"ip:{client_ip}"
+            return f"user:{user_id}"
+
+        # Safe fallback digest (never raw prefix) only if token cryptographically verified
+        token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
+        return f"tok:{token_digest}"
+    except Exception:
+        # Invalid, malformed, or expired token never receives an authenticated user bucket
+        return f"ip:{client_ip}"
+
+
+def _classify_request(path: str, method: str) -> tuple[str, int] | None:
+    """Map endpoint path (including /api/v1/ aliases) to rate-limit category and ceiling."""
+    norm_path = path.replace("/api/v1/", "/api/", 1) if path.startswith("/api/v1/") else path
+
+    if norm_path.startswith("/api/auth"):
+        return "auth", config.RATE_LIMIT_MAX_AUTH
+    if norm_path.startswith("/api/payments") or norm_path.startswith("/api/refunds"):
+        return "payment", config.RATE_LIMIT_MAX_PAYMENT
+    if norm_path == "/api/bookings/verify" or "verify-qr" in norm_path or "/qr" in norm_path:
+        return "qr", config.RATE_LIMIT_MAX_QR
+    if norm_path.startswith("/api/admin") or norm_path.startswith("/api/super-admin"):
+        return "admin", config.RATE_LIMIT_MAX_ADMIN
+    if norm_path == "/api/bookings" and method == "POST":
+        return "booking", config.RATE_LIMIT_MAX_BOOKING
+    if norm_path.startswith("/api/"):
+        return "general", config.RATE_LIMIT_MAX_GENERAL
+    return None
 
 
 class RateLimiterMiddleware(BaseHTTPMiddleware):
@@ -58,43 +125,26 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         if not config.RATE_LIMIT_ENABLED:
             return await call_next(request)
 
-        path = request.url.path
-
-        # Determine category and max limits
-        if path.startswith("/api/auth"):
-            category = "auth"
-            max_reqs = config.RATE_LIMIT_MAX_AUTH
-        elif path.startswith("/api/payments"):
-            category = "payment"
-            max_reqs = config.RATE_LIMIT_MAX_PAYMENT
-        elif "verify-qr" in path or "qr" in path:
-            category = "qr"
-            max_reqs = config.RATE_LIMIT_MAX_QR
-        elif path.startswith("/api/admin"):
-            category = "admin"
-            max_reqs = config.RATE_LIMIT_MAX_ADMIN
-        elif path.startswith("/api/bookings") and request.method == "POST":
-            category = "booking"
-            max_reqs = config.RATE_LIMIT_MAX_BOOKING
-        elif path.startswith("/api/"):
-            category = "general"
-            max_reqs = config.RATE_LIMIT_MAX_GENERAL
-        else:
+        classification = _classify_request(request.url.path, request.method.upper())
+        if not classification:
             return await call_next(request)
+        category, max_reqs = classification
 
-        # Identifier: IP or Authorization header prefix
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = (request.client.host if request.client else "") or "unknown"
         if client_ip == "testclient" and config.NODE_ENV != "production":
             return await call_next(request)
 
-        auth_header = request.headers.get("Authorization", "")
-        key = auth_header[:30] if auth_header else client_ip
+        key = resolve_rate_limit_identity(request)
 
-        # Distributed Redis check if online; fallback to in-memory store
-        if redis_client.is_connected:
-            limited, retry_after = redis_client.rate_limit(f"{category}:{key}", max_reqs, config.RATE_LIMIT_WINDOW_SECONDS)
+        # Distributed Redis sliding-window rate limit when Redis is enabled & connected
+        if redis_client._is_connected and redis_client._client and config.REDIS_ENABLED:
+            limited, retry_after = redis_client.rate_limit(
+                f"{category}:{key}", max_reqs, config.RATE_LIMIT_WINDOW_SECONDS
+            )
         else:
-            limited, retry_after = store.is_rate_limited(category, key, max_reqs, config.RATE_LIMIT_WINDOW_SECONDS)
+            limited, retry_after = store.is_rate_limited(
+                category, key, max_reqs, config.RATE_LIMIT_WINDOW_SECONDS
+            )
 
         if limited:
             return JSONResponse(
@@ -102,10 +152,10 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
                 content={
                     "error": {
                         "code": "RATE_LIMITED",
-                        "message": f"Too many requests for category '{category}'. Please retry after {int(retry_after)} seconds."
+                        "message": f"Too many requests for category '{category}'. Please retry after {int(retry_after)} seconds.",
                     }
                 },
-                headers={"Retry-After": str(int(retry_after))}
+                headers={"Retry-After": str(int(retry_after))},
             )
 
         return await call_next(request)
