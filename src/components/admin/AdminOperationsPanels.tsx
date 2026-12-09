@@ -138,6 +138,11 @@ export const AdminOverviewPanel: React.FC<{
   const paymentStats: Record<string, number> = metrics?.payments || {};
   const refundStats: Record<string, number> = metrics?.refunds || {};
   const userStats: Record<string, number> = metrics?.users || {};
+  const pendingDirectCount = stations.filter(
+    (s) => s.approvalStatus === 'PENDING' && !s.applicationId
+  ).length;
+  const totalPendingReviewCount = (summary?.pendingReview ?? 0) + pendingDirectCount;
+  const paidTransactionsCount = (paymentStats.CAPTURED || 0) + (paymentStats.PAID || 0);
 
   return (
     <div className="space-y-6">
@@ -203,14 +208,14 @@ export const AdminOverviewPanel: React.FC<{
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
-            <span>Partner Stations</span>
+            <span>Registered Stations</span>
             <Building2 className="w-4 h-4 text-blue-600" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-slate-900">
             {loading ? '—' : platform.totalPumps ?? stations.length}
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            Approved: {summary?.activePartnerStations ?? metrics?.pumps?.APPROVED ?? 0} • Pending Queue: {(summary?.pendingReview ?? 0) + (summary?.underReview ?? 0)}
+            Approved: {summary?.activePartnerStations ?? metrics?.pumps?.APPROVED ?? 0} • Pending: {totalPendingReviewCount + (summary?.underReview ?? 0)}
           </p>
         </div>
 
@@ -246,7 +251,7 @@ export const AdminOverviewPanel: React.FC<{
               className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-left hover:bg-amber-100/70 cursor-pointer"
             >
               <div className="text-amber-700 font-semibold">Pending Review</div>
-              <div className="text-lg font-extrabold text-amber-900 mt-0.5">{summary?.pendingReview ?? 0}</div>
+              <div className="text-lg font-extrabold text-amber-900 mt-0.5">{totalPendingReviewCount}</div>
             </button>
             <button
               onClick={() => onNavigateTab('existing_claims')}
@@ -293,7 +298,7 @@ export const AdminOverviewPanel: React.FC<{
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100">
               <span className="text-slate-600">Paid Transactions</span>
-              <span className="font-bold text-emerald-700">{paymentStats.PAID || 0}</span>
+              <span className="font-bold text-emerald-700">{paidTransactionsCount}</span>
             </div>
             <div className="flex justify-between py-1.5">
               <span className="text-slate-600">Refunds (Completed / Pending / Failed)</span>
@@ -465,10 +470,15 @@ export const AdminUsersStaffPanel: React.FC = () => {
               className="px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50 font-semibold text-slate-700"
             >
               <option value="">All Roles</option>
-              <option value="customer">Customer</option>
-              <option value="owner">Owner</option>
-              <option value="attendant">Attendant</option>
-              <option value="super_admin">Super Admin</option>
+              {Array.from(
+                new Set(users.map((u) => (u.role || '').toLowerCase()).filter(Boolean))
+              )
+                .sort()
+                .map((role) => (
+                  <option key={role} value={role}>
+                    {role.replace(/_/g, ' ').replace(/\b\w/g, (ch: string) => ch.toUpperCase())}
+                  </option>
+                ))}
             </select>
           )}
           <button
@@ -586,10 +596,10 @@ export const AdminUsersStaffPanel: React.FC = () => {
                       <td className="py-3 px-4 font-semibold text-slate-700">{s.pumpName || s.pumpId}</td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-800">{s.role}</div>
-                        <div className="text-[11px] text-slate-400">{s.shift || 'Standard Shift'}</div>
+                        <div className="text-[11px] text-slate-400">{s.shift || '—'}</div>
                       </td>
                       <td className="py-3 px-4 font-medium text-slate-700">
-                        {s.assignedDispenser || 'All Bays'}
+                        {s.assignedDispenser || '—'}
                       </td>
                       <td className="py-3 px-4">
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -658,7 +668,7 @@ export const AdminBookingsPaymentsPanel: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
-  const [refundReason, setRefundReason] = useState('Admin initiated refund');
+  const [refundReason, setRefundReason] = useState('');
   const [isRefunding, setIsRefunding] = useState(false);
   const pageSize = 12;
 
@@ -689,16 +699,21 @@ export const AdminBookingsPaymentsPanel: React.FC = () => {
 
   const handleAdminRefund = async () => {
     if (!selectedBooking) return;
+    if (!refundReason.trim()) {
+      setError('Please enter a refund reason.');
+      return;
+    }
     setIsRefunding(true);
     setError(null);
     setSuccess(null);
     try {
       await api.refundPayment({
         bookingId: selectedBooking.id,
-        reason: refundReason || 'Admin initiated refund',
+        reason: refundReason.trim(),
       });
       setSuccess(`Refund processed/queued for booking ${selectedBooking.id}.`);
       setSelectedBooking(null);
+      setRefundReason('');
       await loadData();
     } catch (err: any) {
       setError(err.message || 'Failed to process refund');
@@ -814,39 +829,24 @@ export const AdminBookingsPaymentsPanel: React.FC = () => {
             className="px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-slate-50 font-semibold text-slate-700"
           >
             <option value="">All Statuses</option>
-            {subTab === 'bookings' && (
-              <>
-                <option value="AWAITING_PAYMENT">AWAITING_PAYMENT</option>
-                <option value="CONFIRMED">CONFIRMED</option>
-                <option value="COMPLETED">COMPLETED</option>
-                <option value="CANCELLED">CANCELLED</option>
-                <option value="REFUND_PENDING">REFUND_PENDING</option>
-                <option value="REFUNDED">REFUNDED</option>
-              </>
-            )}
-            {subTab === 'payments' && (
-              <>
-                <option value="CREATED">CREATED</option>
-                <option value="PAID">PAID</option>
-                <option value="FAILED">FAILED</option>
-                <option value="REFUNDED">REFUNDED</option>
-              </>
-            )}
-            {subTab === 'refunds' && (
-              <>
-                <option value="REFUND_PENDING">REFUND_PENDING</option>
-                <option value="REFUND_PROCESSING">REFUND_PROCESSING</option>
-                <option value="REFUNDED">REFUNDED</option>
-                <option value="REFUND_FAILED">REFUND_FAILED</option>
-              </>
-            )}
-            {subTab === 'settlements' && (
-              <>
-                <option value="PENDING">PENDING</option>
-                <option value="PROCESSING">PROCESSING</option>
-                <option value="SETTLED">SETTLED</option>
-              </>
-            )}
+            {Array.from(
+              new Set(
+                (subTab === 'bookings'
+                  ? bookings.map((b) => b.bookingStatus)
+                  : subTab === 'payments'
+                  ? payments.map((p) => p.status)
+                  : subTab === 'refunds'
+                  ? refunds.map((r) => r.status)
+                  : settlements.map((s) => s.status)
+                ).filter(Boolean)
+              )
+            )
+              .sort()
+              .map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
           </select>
           <button
             onClick={loadData}
@@ -1086,6 +1086,8 @@ export const AdminBookingsPaymentsPanel: React.FC = () => {
                   type="text"
                   value={refundReason}
                   onChange={(e) => setRefundReason(e.target.value)}
+                  placeholder="Enter reason for administrative refund..."
+                  required
                   className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-xl"
                 />
                 <button
@@ -1269,7 +1271,7 @@ export const AdminNotificationsProfilePanel: React.FC = () => {
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
                 <span className="text-slate-400 block">Role</span>
-                <strong className="text-slate-900 uppercase">{profile?.role || 'super_admin'}</strong>
+                <strong className="text-slate-900 uppercase">{profile?.role || '—'}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">Email / ID</span>

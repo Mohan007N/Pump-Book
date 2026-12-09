@@ -116,7 +116,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
       });
       setNewPriceInput(item.pricePerLitre.toString());
       setNewSource(item.source || 'PUMP_VERIFIED');
-      setSourceRef(item.sourceReference || 'Daily Morning Dipstick Calibration');
+      setSourceRef(item.sourceReference || '');
     } else {
       // New product addition
       const availableProd = products[0];
@@ -129,7 +129,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
         });
         setNewPriceInput('');
         setNewSource('PUMP_VERIFIED');
-        setSourceRef('Forecourt Price Notice Board');
+        setSourceRef('');
       }
     }
     setShowModal(true);
@@ -160,7 +160,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
         await api.updatePumpFuelPrice(pumpId, editingItem.priceId, {
           pricePerUnit: priceNum,
           source: newSource,
-          sourceReference: sourceRef || 'Pump Owner Terminal',
+          sourceReference: sourceRef.trim() || undefined,
         });
       } else {
         // Create new price
@@ -168,7 +168,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
           fuelProductId: editingItem.fuelProductId,
           pricePerUnit: priceNum,
           source: newSource,
-          sourceReference: sourceRef || 'Pump Owner Terminal',
+          sourceReference: sourceRef.trim() || undefined,
         });
       }
 
@@ -381,7 +381,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
                         {formatPriceSource(record.source)}
                       </span>
                     </td>
-                    <td className="py-3 px-3 text-slate-600">{record.changedBy || 'Owner'}</td>
+                    <td className="py-3 px-3 text-slate-600">{record.changedBy || '—'}</td>
                     <td className="py-3 px-3 text-slate-500 max-w-xs truncate" title={record.sourceReference}>
                       {record.sourceReference || '—'}
                     </td>
@@ -460,7 +460,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
                     required
                     value={newPriceInput}
                     onChange={(e) => setNewPriceInput(e.target.value)}
-                    placeholder="e.g. 100.75"
+                    placeholder="0.00"
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-4 py-2.5 text-base font-extrabold font-mono-nums text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white"
                   />
                 </div>
@@ -481,8 +481,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
                   onChange={(e) => setNewSource(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 font-medium focus:outline-none focus:border-blue-600"
                 >
-                  <option value="PUMP_VERIFIED">Pump Verified (Owner Daily Calibration)</option>
-                  <option value="ADMIN_VERIFIED">Admin Verified</option>
+                  <option value="PUMP_VERIFIED">Pump Verified</option>
                   <option value="AREA_INDICATIVE">Indicative Area Price</option>
                 </select>
               </div>
@@ -496,7 +495,7 @@ export const OwnerFuelPrices: React.FC<OwnerFuelPricesProps> = ({ pumpId, pumpNa
                   type="text"
                   value={sourceRef}
                   onChange={(e) => setSourceRef(e.target.value)}
-                  placeholder="e.g. Daily Forecourt Price Totem display check"
+                  placeholder="Optional reference or calibration note"
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
                 />
               </div>

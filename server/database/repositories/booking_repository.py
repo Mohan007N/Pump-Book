@@ -209,8 +209,27 @@ class BookingRepository:
 
     @staticmethod
     def total_gmv() -> float:
-        cursor = get_db().execute("SELECT COALESCE(SUM(totalPaid), 0) as total FROM bookings")
+        cursor = get_db().execute(
+            """
+            SELECT COALESCE(SUM(COALESCE(actualAmount, totalPaid)), 0) as total
+            FROM bookings
+            WHERE paymentStatus IN ('PAID', 'CAPTURED', 'PARTIAL_REFUNDED')
+               OR bookingStatus IN ('CONFIRMED', 'ARRIVING', 'ARRIVED', 'QR_VALIDATED', 'FUELING', 'COMPLETED')
+            """
+        )
         return float(cursor.fetchone()["total"])
+
+    @staticmethod
+    def paid_order_count() -> int:
+        cursor = get_db().execute(
+            """
+            SELECT COUNT(*) as count
+            FROM bookings
+            WHERE paymentStatus IN ('PAID', 'CAPTURED', 'PARTIAL_REFUNDED')
+               OR bookingStatus IN ('CONFIRMED', 'ARRIVING', 'ARRIVED', 'QR_VALIDATED', 'FUELING', 'COMPLETED')
+            """
+        )
+        return int(cursor.fetchone()["count"])
 
     @staticmethod
     def count() -> int:

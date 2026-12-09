@@ -60,21 +60,21 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
 
   // Form fields
   const [stationName, setStationName] = React.useState('');
-  const [brand, setBrand] = React.useState('HP');
+  const [brand, setBrand] = React.useState('');
   const [address, setAddress] = React.useState('');
   const [area, setArea] = React.useState('');
   const [city, setCity] = React.useState('');
   const [district, setDistrict] = React.useState('');
   const [stateName, setStateName] = React.useState('');
   const [pincode, setPincode] = React.useState('');
-  const [latitude, setLatitude] = React.useState('13.0827');
-  const [longitude, setLongitude] = React.useState('80.2707');
+  const [latitude, setLatitude] = React.useState('');
+  const [longitude, setLongitude] = React.useState('');
   const [contactNumber, setContactNumber] = React.useState(user?.phone || '');
   const [officialEmail, setOfficialEmail] = React.useState('');
   const [ownerName, setOwnerName] = React.useState(user?.name || '');
   const [ownerPhone, setOwnerPhone] = React.useState(user?.phone || '');
   const [ownerEmail, setOwnerEmail] = React.useState(user?.email || '');
-  const [openHours, setOpenHours] = React.useState('06:00 AM - 11:00 PM');
+  const [openHours, setOpenHours] = React.useState('');
   const [fuels, setFuels] = React.useState<FuelType[]>(['petrol', 'diesel']);
   const [slotCapacity, setSlotCapacity] = React.useState(4);
   const [businessName, setBusinessName] = React.useState('');
@@ -111,12 +111,34 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
     setBrand(BRAND_OPTIONS.includes(st.brand) ? st.brand : 'Independent');
     setAddress(st.address || st.area || '');
     setArea(st.area || '');
-    const parts = (st.address || st.area || '').split(',').map(s => s.trim()).filter(Boolean);
-    setCity(st.city || (parts.length >= 2 ? parts[parts.length - 2] : parts[0]) || 'Chennai');
-    setDistrict(parts.length >= 3 ? parts[parts.length - 3] : '');
-    setStateName(st.state || '');
+    const rawParts = (st.address || st.area || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    const cleanedParts = [...rawParts];
+    if (cleanedParts.length > 1 && /^(india|in)$/i.test(cleanedParts[cleanedParts.length - 1])) {
+      cleanedParts.pop();
+    }
+    let parsedState = st.state || '';
     const pinMatch = (st.address || '').match(/\b\d{6}\b/);
-    setPincode(pinMatch ? pinMatch[0] : '');
+    const parsedPincode = (st as any).pincode || (pinMatch ? pinMatch[0] : '');
+    if (cleanedParts.length > 0 && /\d{6}/.test(cleanedParts[cleanedParts.length - 1])) {
+      const stateSegment = cleanedParts.pop()!.replace(/\b\d{6}\b/g, '').trim();
+      if (!parsedState && stateSegment) parsedState = stateSegment;
+    }
+    let parsedCity = st.city || '';
+    if (!parsedCity && cleanedParts.length > 0) {
+      const lastSeg = cleanedParts[cleanedParts.length - 1];
+      const earlierSet = new Set(cleanedParts.slice(0, -1).map(x => x.toLowerCase()));
+      parsedCity =
+        cleanedParts.length >= 2 && earlierSet.has(lastSeg.toLowerCase())
+          ? cleanedParts[cleanedParts.length - 2]
+          : lastSeg;
+    }
+    setCity(parsedCity);
+    setDistrict((st as any).district || '');
+    setStateName(parsedState);
+    setPincode(parsedPincode);
     if (st.latitude !== undefined) setLatitude(String(st.latitude));
     if (st.longitude !== undefined) setLongitude(String(st.longitude));
     if (st.phone) setContactNumber(st.phone);
@@ -150,15 +172,13 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
     if (typeof google === 'undefined' || !google.maps) return;
     const latNum = parseFloat(latitude);
     const lngNum = parseFloat(longitude);
-    const center = {
-      lat: Number.isFinite(latNum) ? latNum : 13.0827,
-      lng: Number.isFinite(lngNum) ? lngNum : 80.2707,
-    };
+    const hasCoords = Number.isFinite(latNum) && Number.isFinite(lngNum);
+    const center = hasCoords ? { lat: latNum, lng: lngNum } : { lat: 20.5937, lng: 78.9629 };
 
     if (!googleMapRef.current) {
       const map = new google.maps.Map(mapContainerRef.current, {
         center,
-        zoom: 15,
+        zoom: hasCoords ? 15 : 5,
         mapTypeControl: false,
         streetViewControl: false,
         fullscreenControl: false,
@@ -297,8 +317,8 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
 
     const latNum = parseFloat(latitude);
     const lngNum = parseFloat(longitude);
-    if (!stationName.trim() || !address.trim() || !city.trim() || !contactNumber.trim() || !ownerName.trim() || !ownerPhone.trim()) {
-      setSubmitError('Please complete all required station and owner contact fields.');
+    if (!stationName.trim() || !brand.trim() || !address.trim() || !city.trim() || !contactNumber.trim() || !ownerName.trim() || !ownerPhone.trim()) {
+      setSubmitError('Please complete all required station, brand, and owner contact fields.');
       return;
     }
     if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
@@ -580,10 +600,12 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">Brand / OMC *</label>
                   <select
+                    required
                     value={brand}
                     onChange={e => setBrand(e.target.value)}
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs bg-white focus:outline-none focus:border-blue-600"
                   >
+                    <option value="">Select Brand / OMC</option>
                     {BRAND_OPTIONS.map(b => (
                       <option key={b} value={b}>{b}</option>
                     ))}
@@ -607,7 +629,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                     required
                     value={city}
                     onChange={e => setCity(e.target.value)}
-                    placeholder="Chennai"
+                    placeholder="City"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -616,7 +638,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                   <input
                     value={district}
                     onChange={e => setDistrict(e.target.value)}
-                    placeholder="Chennai District"
+                    placeholder="District"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -626,7 +648,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                     required
                     value={stateName}
                     onChange={e => setStateName(e.target.value)}
-                    placeholder="Tamil Nadu"
+                    placeholder="State"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -636,7 +658,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                     required
                     value={pincode}
                     onChange={e => setPincode(e.target.value)}
-                    placeholder="600040"
+                    placeholder="6-digit PIN code"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-600"
                   />
                 </div>
@@ -725,7 +747,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                     required
                     value={contactNumber}
                     onChange={e => setContactNumber(e.target.value)}
-                    placeholder="+91 98400 12345"
+                    placeholder="Enter station phone number"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
                   />
                 </div>
@@ -816,7 +838,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                   <input
                     value={licenseNumber}
                     onChange={e => setLicenseNumber(e.target.value)}
-                    placeholder="e.g. P/SC/TN/14/XXXX"
+                    placeholder="Optional license number"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
                   />
                 </div>
@@ -825,7 +847,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                   <input
                     value={gstin}
                     onChange={e => setGstin(e.target.value)}
-                    placeholder="33XXXXX0000X1Z5"
+                    placeholder="Optional 15-character GSTIN"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
                   />
                 </div>
@@ -834,7 +856,7 @@ export const StationVerificationModal: React.FC<StationVerificationModalProps> =
                   <input
                     value={dealershipCode}
                     onChange={e => setDealershipCode(e.target.value)}
-                    placeholder="e.g. IOCL-20419"
+                    placeholder="Optional dealership / SAP code"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs"
                   />
                 </div>

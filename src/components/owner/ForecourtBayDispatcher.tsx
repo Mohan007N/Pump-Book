@@ -15,7 +15,6 @@ import {
   Send,
   Loader2,
   Check,
-  Flame,
 } from 'lucide-react';
 import { ForecourtBay, ForecourtKPIs, OutboxEvent, OutboxStats, Booking } from '../../types';
 import { api } from '../../services/api';
@@ -33,13 +32,13 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
   const [bays, setBays] = React.useState<ForecourtBay[]>([]);
   const [kpis, setKpis] = React.useState<ForecourtKPIs | null>(null);
   const [outboxStats, setOutboxStats] = React.useState<OutboxStats>({ pending: 0, published: 0, failed: 0, total: 0 });
+  const [outboxWorkerInfo, setOutboxWorkerInfo] = React.useState<{ workerStatus: string; intervalSeconds: number } | null>(null);
   const [outboxEvents, setOutboxEvents] = React.useState<OutboxEvent[]>([]);
   const [queue, setQueue] = React.useState<Booking[]>([]);
   const [wsState, setWsState] = React.useState<WsConnectionState>(wsClient.getState());
   const [livePingsCount, setLivePingsCount] = React.useState<number>(0);
   const [isFlushingOutbox, setIsFlushingOutbox] = React.useState<boolean>(false);
   const [lastFlushMessage, setLastFlushMessage] = React.useState<string>('');
-  const [isSimulatingFlow, setIsSimulatingFlow] = React.useState<boolean>(false);
 
   // 1. Initial Data Fetching
   const loadForecourtState = React.useCallback(async () => {
@@ -47,12 +46,12 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
       const [fetchedBays, fetchedKpis, outboxStatus, recentEvents, queueData] = await Promise.all([
         api.getForecourtBays(pumpId).catch(() => []),
         api.getForecourtKPIs(pumpId).catch(() => null),
-        api.getOutboxStatus().catch(() => ({ stats: { pending: 0, published: 0, failed: 0, total: 0 } })),
+        api.getOutboxStatus().catch(() => null),
         api.getRecentOutboxEvents(15).catch(() => []),
         api.getForecourtQueue(pumpId).catch(() => []),
       ]);
 
-      if (Array.isArray(fetchedBays) && fetchedBays.length > 0) {
+      if (Array.isArray(fetchedBays)) {
         setBays(fetchedBays);
       }
       if (fetchedKpis) {
@@ -60,6 +59,10 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
       }
       if (outboxStatus?.stats) {
         setOutboxStats(outboxStatus.stats);
+        setOutboxWorkerInfo({
+          workerStatus: outboxStatus.workerStatus || 'UNKNOWN',
+          intervalSeconds: outboxStatus.intervalSeconds ?? 0,
+        });
       }
       if (Array.isArray(recentEvents)) {
         setOutboxEvents(recentEvents);
@@ -175,39 +178,7 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // 4. Live Dispenser Flow Simulation (Streams realistic fuel pulses)
-  React.useEffect(() => {
-    if (!isSimulatingFlow) return;
-
-    const flowInterval = setInterval(async () => {
-      // Find any dispensing or active bay
-      const activeBay = bays.find(b => b.status === 'DISPENSING') || bays[0];
-      if (!activeBay) return;
-
-      const rate = 18.5 + (Math.random() * 2 - 1);
-      const incL = Number(((rate / 60) * 0.5).toFixed(2));
-      const fuelPrice = 100.75;
-      const incRs = Number((incL * fuelPrice).toFixed(2));
-
-      const newLitres = Number((activeBay.telemetry.dispensedLitres + incL).toFixed(2));
-      const newAmount = Number((activeBay.telemetry.dispensedAmount + incRs).toFixed(2));
-
-      try {
-        await api.updateBayTelemetry(pumpId, activeBay.id, {
-          flowRate: Number(rate.toFixed(1)),
-          dispensedLitres: newLitres,
-          dispensedAmount: newAmount,
-          nozzleStatus: 'DISPENSING',
-        });
-      } catch (e) {
-        console.warn('Flow simulation update failed', e);
-      }
-    }, 500);
-
-    return () => clearInterval(flowInterval);
-  }, [isSimulatingFlow, bays, pumpId]);
-
-  // 5. Actions Handlers
+  // 4. Actions Handlers
   const handleBayAction = async (bayId: string, action: string, bookingId?: string) => {
     try {
       await api.dispatchBayAction(pumpId, bayId, action, { bookingId });
@@ -270,47 +241,26 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
 
         {/* Dispatcher Quick Controls */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Simulated Flow Toggle */}
-          <button
-            onClick={() => setIsSimulatingFlow(!isSimulatingFlow)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer border ${
-              isSimulatingFlow
-                ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-            title="Simulate active fuel pulses over WebSocket"
-          >
-            {isSimulatingFlow ? (
-              <>
-                <Flame className="w-3.5 h-3.5 animate-bounce text-yellow-200" />
-                <span>Simulating Flow (18.5 L/m)</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 text-blue-600" />
-                <span>Simulate Flow Pulses</span>
-              </>
-            )}
-          </button>
-
-          {/* Flush Outbox Worker Button */}
-          <button
-            onClick={handleFlushOutbox}
-            disabled={isFlushingOutbox}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-          >
-            {isFlushingOutbox ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Send className="w-3.5 h-3.5" />
-            )}
-            <span>Flush Outbox ({outboxStats.pending} pending)</span>
-          </button>
+          {outboxWorkerInfo && (
+            <button
+              onClick={handleFlushOutbox}
+              disabled={isFlushingOutbox}
+              className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+            >
+              {isFlushingOutbox ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              <span>Flush Outbox ({outboxStats.pending} pending)</span>
+            </button>
+          )}
 
           {/* Master Emergency Stop */}
           <button
-            onClick={() => handleBayAction('bay-1', 'EMERGENCY_STOP')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 flex items-center gap-1.5 cursor-pointer transition-all"
+            onClick={() => bays[0] && handleBayAction(bays[0].id, 'EMERGENCY_STOP')}
+            disabled={bays.length === 0}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 disabled:opacity-40 text-red-700 border border-red-200 flex items-center gap-1.5 cursor-pointer transition-all"
             title="Engage emergency safety interlock"
           >
             <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
@@ -335,13 +285,13 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
             <Radio className="w-4 h-4 text-blue-600 animate-pulse" />
           </div>
           <div className="text-2xl font-bold text-slate-900 font-mono-nums mt-1.5">
-            {bays.filter(b => b.status === 'OCCUPIED' || b.status === 'DISPENSING').length} / {bays.length || 4} Active
+            {bays.filter(b => b.status === 'OCCUPIED' || b.status === 'DISPENSING').length} / {bays.length} Active
           </div>
           <div className="w-full bg-slate-100 rounded-full h-1.5 mt-2.5 overflow-hidden">
             <div
               className="bg-blue-600 h-1.5 rounded-full transition-all duration-500"
               style={{
-                width: `${((bays.filter(b => b.status === 'OCCUPIED' || b.status === 'DISPENSING').length) / (bays.length || 4)) * 100}%`,
+                width: `${bays.length > 0 ? ((bays.filter(b => b.status === 'OCCUPIED' || b.status === 'DISPENSING').length) / bays.length) * 100 : 0}%`,
               }}
             />
           </div>
@@ -370,9 +320,13 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
             <Clock className="w-4 h-4 text-purple-600" />
           </div>
           <div className="text-2xl font-bold text-purple-700 font-mono-nums mt-1.5">
-            {kpis?.avgTurnaroundMinutes || 5.4} <span className="text-sm font-normal text-slate-500">mins</span>
+            {kpis ? kpis.avgTurnaroundMinutes.toFixed(1) : '0.0'} <span className="text-sm font-normal text-slate-500">mins</span>
           </div>
-          <span className="text-[11px] text-emerald-600 font-medium mt-1 block">94.2% within 6.0 min SLA</span>
+          <span className="text-[11px] text-emerald-600 font-medium mt-1 block">
+            {kpis && kpis.occupiedBays > 0
+              ? `${kpis.slaCompliancePercent ?? 100}% within ${(kpis.targetSlaMinutes ?? 6).toFixed(1)} min SLA`
+              : 'No active bay turnaround'}
+          </span>
         </div>
 
         {/* Queue Backlog */}
@@ -569,7 +523,7 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
                           : 'text-emerald-700'
                       }`}
                     >
-                      {formatSeconds(bay.turnaround.elapsedSeconds)} / 06:00
+                      {formatSeconds(bay.turnaround.elapsedSeconds)} / {formatSeconds(bay.turnaround.targetDurationSeconds || 360)}
                     </span>
                   </div>
 
@@ -694,7 +648,7 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
                 <span>Forecourt queue is empty. Arriving vehicles will appear here in real-time.</span>
               </div>
             ) : (
-              queue.map((booking, idx) => (
+              queue.map((booking) => (
                 <div
                   key={booking.id}
                   className="p-3 bg-slate-50 hover:bg-slate-100/80 rounded-xl border border-slate-200 flex items-center justify-between gap-3 text-xs transition-colors"
@@ -702,7 +656,7 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-slate-900 font-mono">
-                        {booking.vehicleNumber || `TN 09 Q ${idx + 1}00`}
+                        {booking.vehicleNumber || '—'}
                       </span>
                       <span className="text-[10px] bg-white px-1.5 py-0.2 rounded border border-slate-200 text-slate-600">
                         {booking.fuelType}
@@ -744,10 +698,12 @@ export const ForecourtBayDispatcher: React.FC<ForecourtBayDispatcherProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Cron 5s Active
-              </span>
+              {outboxWorkerInfo && (
+                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  {outboxWorkerInfo.workerStatus} ({outboxWorkerInfo.intervalSeconds}s)
+                </span>
+              )}
               <span className="text-xs font-mono text-slate-500">
                 {outboxStats.published} published
               </span>

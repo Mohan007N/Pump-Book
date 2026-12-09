@@ -79,7 +79,7 @@ export const SuperAdminLoginPage: React.FC<SuperAdminLoginPageProps> = ({
                 autoComplete="username"
                 value={identifier}
                 onChange={e => setIdentifier(e.target.value)}
-                placeholder="superadmin@fuelslot.in"
+                placeholder="admin@domain"
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
             </div>

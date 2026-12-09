@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Booking, PumpStation, StaffMember, SettlementRecord, TimeSlot, StationApplication } from '../../types';
 import { api } from '../../services/api';
+import { wsClient } from '../../services/websocket';
 import { StatusBadge } from '../common/StatusBadge';
 import { Button } from '../common/Button';
 import { OwnerFuelPrices } from './OwnerFuelPrices';
@@ -37,6 +38,7 @@ function buildDateTabs(): Array<{ iso: string; label: string }> {
 }
 
 export const OwnerDashboard: React.FC = () => {
+  const storedUser = api.getStoredUser();
   const dateTabs = React.useMemo(() => buildDateTabs(), []);
   const [activeTab, setActiveTab] = React.useState<'overview' | 'my-bunks' | 'prices' | 'bays' | 'slots' | 'staff' | 'earnings' | 'settings'>('overview');
   const [bookings, setBookings] = React.useState<Booking[]>([]);
@@ -61,8 +63,9 @@ export const OwnerDashboard: React.FC = () => {
   const [newStaffUsername, setNewStaffUsername] = React.useState('');
   const [newStaffPhone, setNewStaffPhone] = React.useState('');
   const [newStaffPassword, setNewStaffPassword] = React.useState('');
-  const [newStaffRole, setNewStaffRole] = React.useState<'Senior Attendant' | 'Forecourt Cashier' | 'Dispenser Master'>('Senior Attendant');
-  const [newStaffBay, setNewStaffBay] = React.useState('Bay 1 (Express)');
+  const [newStaffRole, setNewStaffRole] = React.useState('Senior Attendant');
+  const [newStaffBay, setNewStaffBay] = React.useState('');
+  const [newStaffShift, setNewStaffShift] = React.useState('');
   const [staffError, setStaffError] = React.useState<string | null>(null);
   const [staffInviteNotice, setStaffInviteNotice] = React.useState<string | null>(null);
   const [isSavingStaff, setIsSavingStaff] = React.useState(false);
@@ -141,6 +144,19 @@ export const OwnerDashboard: React.FC = () => {
     loadDashboard();
   }, [loadDashboard]);
 
+  React.useEffect(() => {
+    const uid = storedUser?.id || storedUser?.userId;
+    const unsubUser = uid ? wsClient.subscribe(`user:${uid}`, () => { void loadDashboard(); }) : () => {};
+    const unsubPump = selectedPumpId ? wsClient.subscribe(`pump:${selectedPumpId}`, () => { void loadDashboard(); }) : () => {};
+    const handleFocus = () => { void loadDashboard(); };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      unsubUser();
+      unsubPump();
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [loadDashboard, selectedPumpId, storedUser?.id, storedUser?.userId]);
+
   const currentPump = pumps.find(p => p.id === selectedPumpId) || pumps[0];
 
   const handleAddStaff = async (e: React.FormEvent) => {
@@ -160,10 +176,9 @@ export const OwnerDashboard: React.FC = () => {
         phone: newStaffPhone.trim(),
         password: newStaffPassword.trim() || undefined,
         role: newStaffRole,
-        assignedDispenser: newStaffBay.trim() || 'Bay 1',
-        shift: 'Morning (06:00 AM – 02:00 PM)',
+        assignedDispenser: newStaffBay.trim() || undefined,
+        shift: newStaffShift.trim() || undefined,
         status: 'ACTIVE',
-        ratings: 5.0,
         pumpId: currentPump.id,
       });
       if (created?.inviteCode) {
@@ -180,6 +195,8 @@ export const OwnerDashboard: React.FC = () => {
       setNewStaffUsername('');
       setNewStaffPhone('');
       setNewStaffPassword('');
+      setNewStaffBay('');
+      setNewStaffShift('');
       setShowAddStaff(false);
       await loadStationData(currentPump.id, selectedSlotDate);
     } catch (err) {
@@ -267,6 +284,9 @@ export const OwnerDashboard: React.FC = () => {
               <div className="min-w-0">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Operator Portal</span>
                 <h2 className="text-xs font-bold text-slate-900 truncate">{currentPump.name}</h2>
+                {storedUser?.email && (
+                  <span className="text-[10px] text-slate-500 truncate block">{storedUser.email}</span>
+                )}
               </div>
             </div>
             {pumps.length > 1 && (
@@ -363,12 +383,20 @@ export const OwnerDashboard: React.FC = () => {
 
         {/* Approval Status Banner */}
         {currentPump.approvalStatus === 'PENDING' && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl flex items-start gap-3 text-xs">
-            <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <strong className="block">Application Under Platform Review (PENDING)</strong>
-              <span>Your station is not publicly listed and customer bookings remain disabled until approval is granted.</span>
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl flex items-start justify-between gap-3 text-xs">
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block">Application Under Platform Review (PENDING) — {currentPump.name}</strong>
+                <span>
+                  Your station ({currentPump.id}) is not publicly listed and customer bookings remain disabled until approval is granted.
+                  {storedUser?.email ? ` Signed in as: ${storedUser.email}.` : ''}
+                </span>
+              </div>
             </div>
+            <button onClick={loadDashboard} className="text-amber-800 hover:underline font-semibold flex items-center gap-1 shrink-0 cursor-pointer">
+              <RefreshCw className="w-3 h-3" /> Refresh
+            </button>
           </div>
         )}
         {currentPump.approvalStatus === 'REJECTED' && (
@@ -501,7 +529,7 @@ export const OwnerDashboard: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h1 className="text-xl font-bold text-slate-900">Forecourt Slot Schedule</h1>
-                <p className="text-xs text-slate-500">Live database slot capacity ({currentPump.slotCapacity || 4} concurrent bays per window)</p>
+                <p className="text-xs text-slate-500">Live database slot capacity ({currentPump.slotCapacity ?? '—'} concurrent bays per window)</p>
               </div>
 
               <div className="flex items-center gap-2">
@@ -692,13 +720,23 @@ export const OwnerDashboard: React.FC = () => {
                       <option value="Dispenser Master">Dispenser Master</option>
                     </select>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="text-slate-600 block mb-1">Assigned Dispenser Bay</label>
                     <input
                       type="text"
                       value={newStaffBay}
                       onChange={(e) => setNewStaffBay(e.target.value)}
-                      placeholder="e.g. Bay 1 (Express)"
+                      placeholder="Optional bay or dispenser assignment"
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-600 block mb-1">Shift Schedule <span className="text-slate-400">(optional)</span></label>
+                    <input
+                      type="text"
+                      value={newStaffShift}
+                      onChange={(e) => setNewStaffShift(e.target.value)}
+                      placeholder="e.g. Morning / Evening / Night"
                       className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900"
                     />
                   </div>
@@ -904,7 +942,7 @@ export const OwnerDashboard: React.FC = () => {
               <div>
                 <label className="text-slate-600 font-medium block mb-1">Concurrent Bay Capacity</label>
                 <div className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono-nums">
-                  {currentPump.slotCapacity || 4} bays / window
+                  {currentPump.slotCapacity != null ? `${currentPump.slotCapacity} bays / window` : 'Not configured'}
                 </div>
               </div>
 

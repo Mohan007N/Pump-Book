@@ -4,6 +4,8 @@ import time
 from typing import Any, Optional
 
 from server.database.repositories.booking_repository import booking_repository
+from server.database.repositories.fuel_price_repository import fuel_price_repository
+from server.database.repositories.pump_repository import pump_repository
 from server.database.repositories.staff_repository import staff_repository
 from server.modules.bookings.booking_service import booking_service
 from server.websocket.channels import ws_broadcast
@@ -11,45 +13,40 @@ from server.utils.logger import create_logger
 
 log = create_logger("ForecourtService")
 
-# Default bay configurations per station
-DEFAULT_BAYS = [
-    {
-        "id": "bay-1",
-        "bayNumber": 1,
-        "name": "Bay 1 · Express Dedicated",
-        "category": "EXPRESS",
-        "products": ["Petrol (MS)", "Speed/Power 95"],
-        "nozzleCount": 2,
-        "flowRateNominal": 18.5,
-    },
-    {
-        "id": "bay-2",
-        "bayNumber": 2,
-        "name": "Bay 2 · Multi-Product Dispenser",
-        "category": "REGULAR",
-        "products": ["Petrol (MS)", "Diesel (HSD)"],
-        "nozzleCount": 4,
-        "flowRateNominal": 22.0,
-    },
-    {
-        "id": "bay-3",
-        "bayNumber": 3,
-        "name": "Bay 3 · High-Pressure CNG & XP95",
-        "category": "SPECIALTY",
-        "products": ["CNG Cascades", "XP95 Premium"],
-        "nozzleCount": 2,
-        "flowRateNominal": 14.0,
-    },
-    {
-        "id": "bay-4",
-        "bayNumber": 4,
-        "name": "Bay 4 · Rapid Express Reserve",
-        "category": "EXPRESS",
-        "products": ["Petrol (MS)", "Diesel (HSD)"],
-        "nozzleCount": 2,
-        "flowRateNominal": 20.0,
-    },
-]
+TARGET_SLA_SECONDS = 360
+
+
+def _resolve_station_products(pump_id: str, pump: Optional[dict[str, Any]]) -> list[str]:
+    """Resolve fuel product display labels from DB fuel prices or station fuel types."""
+    try:
+        prices = fuel_price_repository.get_pump_prices(pump_id)
+        names = [p.get("productName") for p in prices if p.get("productName")]
+        if names:
+            return names
+    except Exception:
+        pass
+    fuels = (pump or {}).get("fuels") or []
+    return [str(f).replace("_", " ").title() for f in fuels if f]
+
+
+def _resolve_bay_attendant(staff_rows: list[dict[str, Any]], bay_number: int) -> dict[str, str]:
+    """Find an assigned attendant from the real station staff roster, or return unassigned."""
+    for st in staff_rows:
+        dispenser = str(st.get("assignedDispenser") or "").lower()
+        if f"bay {bay_number}" in dispenser or f"bay-{bay_number}" in dispenser:
+            return {
+                "name": st.get("name") or "Unassigned",
+                "role": st.get("role") or "—",
+                "phone": st.get("phone") or "—",
+            }
+    if staff_rows and bay_number <= len(staff_rows):
+        st = staff_rows[bay_number - 1]
+        return {
+            "name": st.get("name") or "Unassigned",
+            "role": st.get("role") or "—",
+            "phone": st.get("phone") or "—",
+        }
+    return {"name": "Unassigned", "role": "—", "phone": "—"}
 
 
 class ForecourtService:
@@ -58,25 +55,29 @@ class ForecourtService:
         self._stations_state: dict[str, dict[str, dict[str, Any]]] = {}
 
     def _ensure_station_initialized(self, pump_id: str) -> dict[str, dict[str, Any]]:
+        pump = pump_repository.find_by_id(pump_id)
+        bay_count = max(1, int((pump or {}).get("slotCapacity") or 4))
+        products = _resolve_station_products(pump_id, pump)
+        staff_rows = staff_repository.find_all(pump_id)
+
         if pump_id not in self._stations_state:
             bays: dict[str, dict[str, Any]] = {}
-            for config in DEFAULT_BAYS:
-                bay_id = config["id"]
+            for idx in range(1, bay_count + 1):
+                bay_id = f"bay-{idx}"
+                category = "EXPRESS" if idx == 1 else "REGULAR"
+                if any("cng" in p.lower() or "ev" in p.lower() for p in products) and idx == bay_count and bay_count >= 3:
+                    category = "SPECIALTY"
                 bays[bay_id] = {
                     "id": bay_id,
                     "pumpId": pump_id,
-                    "bayNumber": config["bayNumber"],
-                    "name": config["name"],
-                    "category": config["category"],
-                    "products": config["products"],
-                    "nozzleCount": config["nozzleCount"],
+                    "bayNumber": idx,
+                    "name": f"Bay {idx}",
+                    "category": category,
+                    "products": products,
+                    "nozzleCount": max(1, len(products)),
                     "status": "AVAILABLE",  # AVAILABLE | RESERVED | OCCUPIED | DISPENSING | MAINTENANCE | EMERGENCY_STOP
                     "currentBooking": None,
-                    "assignedAttendant": {
-                        "name": "Ramesh Babu" if config["bayNumber"] == 1 else "Sunil Raj" if config["bayNumber"] == 2 else "Muthu K.",
-                        "role": "Senior Attendant" if config["bayNumber"] == 1 else "Dispenser Master",
-                        "phone": "+91 98400 12001",
-                    },
+                    "assignedAttendant": _resolve_bay_attendant(staff_rows, idx),
                     "telemetry": {
                         "flowRate": 0.0,
                         "dispensedLitres": 0.0,
@@ -84,18 +85,24 @@ class ForecourtService:
                         "dispensedAmount": 0.0,
                         "targetAmount": 0.0,
                         "nozzleStatus": "DOCKED",  # DOCKED | LIFTED | DISPENSING
-                        "pressureBar": 200.0 if config["category"] == "SPECIALTY" else 1.0,
+                        "pressureBar": 0.0,
                     },
                     "turnaround": {
                         "occupiedAt": None,
                         "dispenseStartedAt": None,
-                        "targetDurationSeconds": 360,  # 6.0 minutes SLA target
+                        "targetDurationSeconds": TARGET_SLA_SECONDS,
                         "elapsedSeconds": 0,
                         "slaStatus": "ON_TRACK",  # ON_TRACK | WARNING | BREACHED
                     },
                     "updatedAt": datetime.now(timezone.utc).isoformat(),
                 }
             self._stations_state[pump_id] = bays
+        else:
+            # Refresh dynamic staff assignments and fuel products on existing state
+            for idx, bay in enumerate(self._stations_state[pump_id].values(), start=1):
+                bay["products"] = products
+                bay["nozzleCount"] = max(1, len(products))
+                bay["assignedAttendant"] = _resolve_bay_attendant(staff_rows, bay.get("bayNumber", idx))
         return self._stations_state[pump_id]
 
     def get_station_bays(self, pump_id: str) -> list[dict[str, Any]]:
@@ -140,31 +147,27 @@ class ForecourtService:
                 b_status = assigned_booking.get("bookingStatus")
                 bay["currentBooking"] = {
                     "id": assigned_booking["id"],
-                    "customerName": assigned_booking.get("customerName", "Express Customer"),
-                    "vehicleNumber": assigned_booking.get("vehicleNumber", "TN 09 BX 4589"),
-                    "vehicleType": assigned_booking.get("vehicleType", "Car / SUV"),
-                    "fuelType": assigned_booking.get("fuelType", "Petrol (MS)"),
-                    "litres": assigned_booking.get("litres", 20.0),
-                    "estimatedAmount": assigned_booking.get("estimatedAmount", 2000),
+                    "customerName": assigned_booking.get("customerName") or "—",
+                    "vehicleNumber": assigned_booking.get("vehicleNumber") or "—",
+                    "vehicleType": assigned_booking.get("vehicleType") or "—",
+                    "fuelType": assigned_booking.get("fuelType") or "—",
+                    "litres": float(assigned_booking.get("litres") or 0.0),
+                    "estimatedAmount": float(assigned_booking.get("estimatedAmount") or 0.0),
                     "actualAmount": assigned_booking.get("actualAmount"),
-                    "timeSlot": assigned_booking.get("timeSlot", "Live Now"),
+                    "timeSlot": assigned_booking.get("timeSlot") or "—",
                     "bookingStatus": b_status,
                 }
 
                 # Update operational status & telemetry based on booking state
-                target_litres = float(assigned_booking.get("litres") or 20.0)
-                target_amount = float(assigned_booking.get("actualAmount") or assigned_booking.get("estimatedAmount") or 2000.0)
+                target_litres = float(assigned_booking.get("litres") or 0.0)
+                target_amount = float(assigned_booking.get("actualAmount") or assigned_booking.get("estimatedAmount") or 0.0)
 
                 if b_status == "FUELING":
                     bay["status"] = "DISPENSING"
-                    nominal_rate = 18.5 if bay["bayNumber"] == 1 else 22.0
-                    bay["telemetry"]["flowRate"] = bay["telemetry"]["flowRate"] or nominal_rate
+                    bay["telemetry"]["flowRate"] = bay["telemetry"]["flowRate"] or 0.0
                     bay["telemetry"]["nozzleStatus"] = "DISPENSING"
                     bay["telemetry"]["targetLitres"] = target_litres
                     bay["telemetry"]["targetAmount"] = target_amount
-                    if bay["telemetry"]["dispensedLitres"] == 0:
-                        bay["telemetry"]["dispensedLitres"] = round(target_litres * 0.72, 2)
-                        bay["telemetry"]["dispensedAmount"] = round(target_amount * 0.72, 2)
                 elif b_status in ("ARRIVING", "CONFIRMED"):
                     bay["status"] = "OCCUPIED" if b_status == "ARRIVING" else "RESERVED"
                     bay["telemetry"]["flowRate"] = 0.0
@@ -183,7 +186,7 @@ class ForecourtService:
                     occ_dt = datetime.fromisoformat(bay["turnaround"]["occupiedAt"].replace("Z", "+00:00"))
                     elapsed = max(0, int(now_ts - occ_dt.timestamp()))
                 except Exception:
-                    elapsed = 185  # ~3 minutes default simulation
+                    elapsed = 0
 
                 bay["turnaround"]["elapsedSeconds"] = elapsed
                 target_sla = bay["turnaround"]["targetDurationSeconds"]
@@ -299,7 +302,7 @@ class ForecourtService:
 
         elif action == "START_FUELING":
             bay["status"] = "DISPENSING"
-            bay["telemetry"]["flowRate"] = 18.5
+            bay["telemetry"]["flowRate"] = bay["telemetry"].get("flowRate") or 0.0
             bay["telemetry"]["nozzleStatus"] = "DISPENSING"
             bay["turnaround"]["dispenseStartedAt"] = datetime.now(timezone.utc).isoformat()
             if not bay["turnaround"]["occupiedAt"]:
@@ -310,8 +313,8 @@ class ForecourtService:
             if bay["currentBooking"] and bay["currentBooking"].get("id"):
                 b_id = bay["currentBooking"]["id"]
                 try:
-                    dispensed_vol = bay["telemetry"]["dispensedLitres"] or bay["currentBooking"].get("litres", 20.0)
-                    dispensed_val = bay["telemetry"]["dispensedAmount"] or bay["currentBooking"].get("estimatedAmount", 2000.0)
+                    dispensed_vol = bay["telemetry"]["dispensedLitres"] or float(bay["currentBooking"].get("litres") or 0.0)
+                    dispensed_val = bay["telemetry"]["dispensedAmount"] or float(bay["currentBooking"].get("estimatedAmount") or 0.0)
                     booking_service.complete_fueling(
                         booking_id=b_id,
                         actual_litres=dispensed_vol,
@@ -337,14 +340,14 @@ class ForecourtService:
                 if b:
                     bay["currentBooking"] = {
                         "id": b["id"],
-                        "customerName": b.get("customerName", "Express Driver"),
-                        "vehicleNumber": b.get("vehicleNumber", "TN 09 BX 4589"),
-                        "vehicleType": b.get("vehicleType", "Car"),
-                        "fuelType": b.get("fuelType", "Petrol (MS)"),
-                        "litres": b.get("litres", 20.0),
-                        "estimatedAmount": b.get("estimatedAmount", 2000),
+                        "customerName": b.get("customerName") or "—",
+                        "vehicleNumber": b.get("vehicleNumber") or "—",
+                        "vehicleType": b.get("vehicleType") or "—",
+                        "fuelType": b.get("fuelType") or "—",
+                        "litres": float(b.get("litres") or 0.0),
+                        "estimatedAmount": float(b.get("estimatedAmount") or 0.0),
                         "actualAmount": b.get("actualAmount"),
-                        "timeSlot": b.get("timeSlot", "Express"),
+                        "timeSlot": b.get("timeSlot") or "—",
                         "bookingStatus": "ARRIVING",
                     }
                     bay["status"] = "OCCUPIED"
@@ -383,7 +386,13 @@ class ForecourtService:
         dispensing_bays = [b for b in bays if b["status"] == "DISPENSING"]
 
         total_flow = sum(b["telemetry"].get("flowRate", 0.0) for b in dispensing_bays)
-        avg_turnaround_sec = sum(b["turnaround"].get("elapsedSeconds", 0) for b in occupied_bays) / max(1, len(occupied_bays))
+        avg_turnaround_sec = (
+            sum(b["turnaround"].get("elapsedSeconds", 0) for b in occupied_bays) / len(occupied_bays)
+            if occupied_bays
+            else 0.0
+        )
+        within_sla = sum(1 for b in occupied_bays if b["turnaround"].get("slaStatus") != "BREACHED")
+        sla_compliance_pct = round((within_sla / len(occupied_bays)) * 100.0, 1) if occupied_bays else 100.0
 
         return {
             "pumpId": pump_id,
@@ -392,7 +401,9 @@ class ForecourtService:
             "dispensingBays": len(dispensing_bays),
             "availableBays": sum(1 for b in bays if b["status"] == "AVAILABLE"),
             "currentFlowRateLitresPerMin": round(total_flow, 1),
-            "avgTurnaroundMinutes": round(avg_turnaround_sec / 60.0, 1) or 5.6,
+            "avgTurnaroundMinutes": round(avg_turnaround_sec / 60.0, 1),
+            "slaCompliancePercent": sla_compliance_pct,
+            "targetSlaMinutes": round(TARGET_SLA_SECONDS / 60.0, 1),
             "queueWaitingCount": max(0, len(active_bookings) - len(occupied_bays)),
             "timestamp": datetime.now(timezone.utc).isoformat()
         }

@@ -193,7 +193,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                       type="text"
                       value={pumpName}
                       onChange={(e) => setPumpName(e.target.value)}
-                      placeholder="e.g. Apex Fuel Station — Anna Salai"
+                      placeholder="Enter commercial station name"
                       className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                       required
                     />
@@ -224,7 +224,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                       type="text"
                       value={ownerName}
                       onChange={(e) => setOwnerName(e.target.value)}
-                      placeholder="e.g. R. Subramanian"
+                      placeholder="Enter owner or manager name"
                       className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -245,7 +245,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                         type="text"
                         value={ownerPhone}
                         onChange={(e) => setOwnerPhone(e.target.value)}
-                        placeholder="+91 98401 23456"
+                        placeholder="Enter phone number"
                         className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 font-mono-nums placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
                       />
                     </div>
@@ -413,7 +413,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                       type="text"
                       value={bankAccount}
                       onChange={(e) => setBankAccount(e.target.value)}
-                      placeholder="50200012345678"
+                      placeholder="Enter account number"
                       className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 font-mono-nums focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -424,7 +424,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                         type="text"
                         value={ifscCode}
                         onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                        placeholder="HDFC0001234"
+                        placeholder="IFSC code"
                         className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 font-mono-nums uppercase focus:outline-none focus:border-blue-600"
                       />
                     </div>
@@ -452,7 +452,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                       type="text"
                       value={licenseNumber}
                       onChange={(e) => setLicenseNumber(e.target.value)}
-                      placeholder="PESO/SC/TN/2024/0921"
+                      placeholder="Enter PESO license number"
                       className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 font-mono-nums focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -462,7 +462,7 @@ export const PumpRegistrationModal: React.FC<PumpRegistrationModalProps> = ({
                       type="text"
                       value={gstNumber}
                       onChange={(e) => setGstNumber(e.target.value.toUpperCase())}
-                      placeholder="33AAACH1234F1Z5"
+                      placeholder="Enter 15-character GSTIN"
                       className="w-full bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 font-mono-nums uppercase focus:outline-none focus:border-blue-600"
                     />
                   </div>

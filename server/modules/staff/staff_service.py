@@ -63,16 +63,17 @@ class StaffService:
             invite_code = f"FSI-{secrets.token_hex(4).upper()}"
             invite_code_hash = hashlib.sha256(invite_code.encode("utf-8")).hexdigest()
 
+        raw_ratings = data.get("ratings")
         staff = {
             "id": generate_id("staff"),
             "name": name,
             "email": email,
             "phone": phone,
-            "role": data.get("role", "Senior Attendant"),
-            "assignedDispenser": data.get("assignedDispenser", "Bay 1 (Express)"),
-            "shift": data.get("shift", "Morning (06:00 AM – 02:00 PM)"),
+            "role": (data.get("role") or "").strip() or "Attendant",
+            "assignedDispenser": (data.get("assignedDispenser") or "").strip() or "Unassigned",
+            "shift": (data.get("shift") or "").strip() or "Unassigned",
             "status": data.get("status", "ACTIVE"),
-            "ratings": float(data.get("ratings", 4.5)),
+            "ratings": float(raw_ratings) if raw_ratings is not None else 0.0,
             "pumpId": pump_id,
             "invitedBy": data.get("invitedBy"),
             "userId": created_user_id,

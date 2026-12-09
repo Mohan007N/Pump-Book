@@ -34,6 +34,21 @@ _load_local_env_files()
 _DEV_FALLBACK_JWT_SECRET = "fuelslot-local-dev-only-jwt-secret-change-in-prod"
 
 
+_IS_TEST_RUNNER = any(
+    mod in sys.modules for mod in ("pytest", "unittest", "fastapi.testclient", "starlette.testclient", "locust")
+) or os.getenv("TESTING") == "1"
+
+
+def _default_db_path() -> str:
+    env_db = os.getenv("DB_PATH", "").strip()
+    if env_db:
+        return env_db
+    if _IS_TEST_RUNNER and not os.getenv("DATABASE_URL", "").strip():
+        import tempfile
+        return os.path.join(tempfile.gettempdir(), f"fuelslot_test_{os.getpid()}.db")
+    return "server/fuelslot.db"
+
+
 class Settings:
     # ─── Server & Environment ───────────────────────────────────
     PORT: int = int(os.getenv("PORT", "8000"))
@@ -74,8 +89,8 @@ class Settings:
             return False
         return True
 
-    # Demo Mode (strictly locked out in production)
-    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true").lower() not in ("false", "0", "no")
+    # Demo Mode (off by default in normal runtime so fake sample data is never auto-seeded; strictly disabled in production)
+    DEMO_MODE: bool = os.getenv("DEMO_MODE", "true" if _IS_TEST_RUNNER else "false").lower() not in ("false", "0", "no")
 
     @property
     def demo_mode_allowed(self) -> bool:
@@ -86,7 +101,7 @@ class Settings:
     # ─── Database Configuration ─────────────────────────────────
     # Supports SQLite (default local) or PostgreSQL (production) via DATABASE_URL
     DATABASE_URL: str = os.getenv("DATABASE_URL", "").strip()
-    DB_PATH: str = os.getenv("DB_PATH", "server/fuelslot.db")
+    DB_PATH: str = _default_db_path()
 
     # Connection Pool Settings
     DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "10"))

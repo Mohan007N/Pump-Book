@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 
 from server.main import app
 from server.database.connection import get_db
+from server.database.migrations import run_all_migrations
+from server.database.seed import seed_database
 from server.infrastructure.outbox_service import outbox_service
 from server.modules.auth.auth_service import create_active_session, generate_access_token
 
@@ -12,6 +14,8 @@ class TestPhaseEForecourtOutbox(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
         self.db = get_db()
+        run_all_migrations(self.db)
+        seed_database(self.db)
         self.pump_id = "pump-hp-annanagar"
         owner_row = self.db.execute("SELECT * FROM users WHERE id = 'user-owner-demo'").fetchone()
         if owner_row:

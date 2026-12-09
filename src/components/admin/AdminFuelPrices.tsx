@@ -42,11 +42,38 @@ export const AdminFuelPrices: React.FC = () => {
 
   const getPriceId = (item: any): string => String(item?.priceId || item?.id || '');
 
+  // Dynamic filter options discovered from live DB records & product catalog
+  const [cityOptions, setCityOptions] = useState<string[]>([]);
+  const [brandOptions, setBrandOptions] = useState<string[]>([]);
+  const [categoryOptions, setCategoryOptions] = useState<string[]>([]);
+  const [sourceOptions, setSourceOptions] = useState<string[]>([]);
+
+  const syncFilterOptions = useCallback((rows: any[], products: any[] = []) => {
+    setCityOptions((prev) =>
+      Array.from(new Set([...prev, ...rows.map((p) => p.city).filter(Boolean)])).sort()
+    );
+    setBrandOptions((prev) =>
+      Array.from(new Set([...prev, ...rows.map((p) => p.pumpBrand || p.brand).filter(Boolean)])).sort()
+    );
+    setCategoryOptions((prev) =>
+      Array.from(
+        new Set([
+          ...prev,
+          ...rows.map((p) => p.fuelCategory).filter(Boolean),
+          ...products.map((prod) => prod.category).filter(Boolean),
+        ])
+      ).sort()
+    );
+    setSourceOptions((prev) =>
+      Array.from(new Set([...prev, ...rows.map((p) => p.source).filter(Boolean)])).sort()
+    );
+  }, []);
+
   const loadData = useCallback(async (showLoading = true) => {
     if (showLoading) setIsLoading(true);
     setErrorMsg(null);
     try {
-      const [pricesRes, logsRes] = await Promise.all([
+      const [pricesRes, logsRes, productsRes] = await Promise.all([
         api.adminGetFuelPrices({
           city: selectedCity || undefined,
           brand: selectedBrand || undefined,
@@ -54,11 +81,14 @@ export const AdminFuelPrices: React.FC = () => {
           source: selectedSource || undefined,
         }),
         api.adminGetPriceAuditLogs(),
+        api.getFuelProducts().catch(() => []),
       ]);
       if (Array.isArray(pricesRes)) {
         setPrices(pricesRes);
+        syncFilterOptions(pricesRes, Array.isArray(productsRes) ? productsRes : []);
       } else {
         setPrices([]);
+        syncFilterOptions([], Array.isArray(productsRes) ? productsRes : []);
       }
       if (Array.isArray(logsRes)) {
         setAuditLogs(logsRes);
@@ -68,13 +98,13 @@ export const AdminFuelPrices: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedCity, selectedBrand, selectedCategory, selectedSource]);
+  }, [selectedCity, selectedBrand, selectedCategory, selectedSource, syncFilterOptions]);
 
   useEffect(() => {
     let isMounted = true;
     const fetchInitial = async () => {
       try {
-        const [pricesRes, logsRes] = await Promise.all([
+        const [pricesRes, logsRes, productsRes] = await Promise.all([
           api.adminGetFuelPrices({
             city: selectedCity || undefined,
             brand: selectedBrand || undefined,
@@ -82,10 +112,12 @@ export const AdminFuelPrices: React.FC = () => {
             source: selectedSource || undefined,
           }),
           api.adminGetPriceAuditLogs(),
+          api.getFuelProducts().catch(() => []),
         ]);
         if (isMounted) {
-          if (Array.isArray(pricesRes)) setPrices(pricesRes);
-          else setPrices([]);
+          const rows = Array.isArray(pricesRes) ? pricesRes : [];
+          setPrices(rows);
+          syncFilterOptions(rows, Array.isArray(productsRes) ? productsRes : []);
           if (Array.isArray(logsRes)) setAuditLogs(logsRes);
         }
       } catch (err: any) {
@@ -106,7 +138,7 @@ export const AdminFuelPrices: React.FC = () => {
       isMounted = false;
       unsub();
     };
-  }, [loadData, selectedCity, selectedBrand, selectedCategory, selectedSource]);
+  }, [loadData, selectedCity, selectedBrand, selectedCategory, selectedSource, syncFilterOptions]);
 
   const handleVerify = async (priceId: string) => {
     if (!priceId) return;
@@ -146,7 +178,7 @@ export const AdminFuelPrices: React.FC = () => {
   const handleOpenOverride = (item: any) => {
     setSelectedPriceForOverride(item);
     setOverridePriceInput(item.pricePerUnit?.toString() || '');
-    setOverrideReason('Official State Ministry Retail Benchmark Reconciliation');
+    setOverrideReason('');
     setShowOverrideModal(true);
   };
 
@@ -180,13 +212,8 @@ export const AdminFuelPrices: React.FC = () => {
     }
   };
 
-  const availableCities = Array.from(
-    new Set(['Chennai', 'Bangalore', 'Hyderabad', 'Mumbai', 'Delhi', ...prices.map((p) => p.city).filter(Boolean)])
-  ).sort();
-
-  const availableBrands = Array.from(
-    new Set(['HP', 'IndianOil', 'Bharat Petroleum', 'Shell', ...prices.map((p) => p.pumpBrand || p.brand).filter(Boolean)])
-  ).sort();
+  const availableCities = cityOptions;
+  const availableBrands = brandOptions;
 
   const filteredPrices = prices.filter((p) => {
     if (!searchQuery) return true;
@@ -334,15 +361,18 @@ export const AdminFuelPrices: React.FC = () => {
             <div>
               <select
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
+                onChange={(e) => {
+                  setSelectedCategory(e.target.value);
+                  setPage(1);
+                }}
                 className="w-full py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-600"
               >
                 <option value="">All Fuel Types</option>
-                <option value="PETROL">Petrol</option>
-                <option value="DIESEL">Diesel</option>
-                <option value="PREMIUM_PETROL">Premium Petrol</option>
-                <option value="CNG">CNG</option>
-                <option value="EV_CHARGING">EV Charging</option>
+                {categoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat.replace(/_/g, ' ')}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -350,15 +380,18 @@ export const AdminFuelPrices: React.FC = () => {
             <div>
               <select
                 value={selectedSource}
-                onChange={(e) => setSelectedSource(e.target.value)}
+                onChange={(e) => {
+                  setSelectedSource(e.target.value);
+                  setPage(1);
+                }}
                 className="w-full py-2 px-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 font-medium focus:outline-none focus:border-blue-600"
               >
                 <option value="">All Sources</option>
-                <option value="PUMP_VERIFIED">Pump Verified</option>
-                <option value="ADMIN_VERIFIED">Admin Verified</option>
-                <option value="OMC_API">Authorized OMC</option>
-                <option value="THIRD_PARTY_API">Third-Party</option>
-                <option value="AREA_INDICATIVE">Indicative</option>
+                {sourceOptions.map((src) => (
+                  <option key={src} value={src}>
+                    {formatPriceSource(src)}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -574,7 +607,7 @@ export const AdminFuelPrices: React.FC = () => {
                       <td className="py-3 px-3 text-slate-400 font-mono-nums">{log.oldValue || '—'}</td>
                       <td className="py-3 px-3 text-slate-900 font-bold font-mono-nums">{log.newValue || '—'}</td>
                       <td className="py-3 px-3 text-slate-600">
-                        {log.userId || log.source || 'Admin Service'}
+                        {log.userId || log.source || '—'}
                       </td>
                     </tr>
                   ))
@@ -647,6 +680,7 @@ export const AdminFuelPrices: React.FC = () => {
                   rows={2}
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
+                  placeholder="Enter regulatory or verification reason for this price override..."
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-purple-600"
                 />
               </div>

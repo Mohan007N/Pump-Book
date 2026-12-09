@@ -352,6 +352,7 @@ class StationDiscoveryService:
                 "places.displayName",
                 "places.formattedAddress",
                 "places.shortFormattedAddress",
+                "places.addressComponents",
                 "places.location",
                 "places.rating",
                 "places.userRatingCount",
@@ -408,6 +409,26 @@ class StationDiscoveryService:
 
             formatted_addr = r.get("formattedAddress") or r.get("shortFormattedAddress") or ""
             short_addr = r.get("shortFormattedAddress") or (formatted_addr.split(",")[0].strip() if formatted_addr else "Nearby")
+            city_val = ""
+            district_val = ""
+            state_val = ""
+            pincode_val = ""
+            for comp in (r.get("addressComponents") or []):
+                types = set(comp.get("types") or [])
+                text = str(comp.get("longText") or comp.get("shortText") or "").strip()
+                if not text:
+                    continue
+                if "locality" in types and not city_val:
+                    city_val = text
+                elif "administrative_area_level_3" in types and not city_val:
+                    city_val = text
+                elif "administrative_area_level_2" in types and not district_val:
+                    district_val = text
+                elif "administrative_area_level_1" in types and not state_val:
+                    state_val = text
+                elif "postal_code" in types and not pincode_val:
+                    pincode_val = text
+
             open_now = (r.get("currentOpeningHours") or {}).get("openNow")
             weekday_desc = (r.get("regularOpeningHours") or {}).get("weekdayDescriptions") or []
             if weekday_desc and isinstance(weekday_desc, list):
@@ -425,6 +446,10 @@ class StationDiscoveryService:
                 "brand": brand,
                 "area": short_addr,
                 "address": formatted_addr,
+                "city": city_val or None,
+                "district": district_val or None,
+                "state": state_val or None,
+                "pincode": pincode_val or None,
                 "latitude": float(plat),
                 "longitude": float(plng),
                 "isOpen": open_now if isinstance(open_now, bool) else None,

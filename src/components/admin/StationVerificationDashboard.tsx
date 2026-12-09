@@ -84,7 +84,7 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
   } | null>(null);
   const [actionBusy, setActionBusy] = React.useState(false);
   const [actionModal, setActionModal] = React.useState<{
-    type: 'approve' | 'reject' | 'request_info' | 'suspend' | 'reinstate';
+    type: 'approve' | 'reject' | 'request_info' | 'suspend' | 'reinstate' | 'approve_pump' | 'reject_pump';
     targetId: string;
     targetName: string;
   } | null>(null);
@@ -178,7 +178,7 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const updated = await api.startApplicationReview(appId, 'Super Admin initiated document verification.');
+      const updated = await api.startApplicationReview(appId);
       setSelectedApp(updated);
       setSuccessMsg(`Review started for ${updated.stationName} (${appId}).`);
       await loadData();
@@ -195,7 +195,7 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
     setActionModalError(null);
 
     if (
-      (actionModal.type === 'reject' || actionModal.type === 'request_info' || actionModal.type === 'suspend') &&
+      (actionModal.type === 'reject' || actionModal.type === 'request_info' || actionModal.type === 'suspend' || actionModal.type === 'reject_pump') &&
       actionNote.trim().length < 5
     ) {
       setActionModalError('Please enter a detailed reason or verification note (at least 5 characters).');
@@ -223,6 +223,12 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
       } else if (actionModal.type === 'reinstate') {
         await api.reinstateStation(actionModal.targetId, actionNote.trim() || undefined);
         setSuccessMsg(`Reinstated partner station ${actionModal.targetName}.`);
+      } else if (actionModal.type === 'approve_pump') {
+        await api.updatePumpStatus(actionModal.targetId, 'APPROVED', actionNote.trim() || undefined);
+        setSuccessMsg(`Approved direct station ${actionModal.targetName}.`);
+      } else if (actionModal.type === 'reject_pump') {
+        await api.updatePumpStatus(actionModal.targetId, 'REJECTED', actionNote.trim());
+        setSuccessMsg(`Rejected direct station ${actionModal.targetName}.`);
       }
       setActionModal(null);
       setActionNote('');
@@ -257,6 +263,9 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
 
   const approvedStations = stations.filter(s => s.approvalStatus === 'APPROVED' && stationMatchesSearch(s));
   const suspendedStations = stations.filter(s => s.approvalStatus === 'SUSPENDED' && stationMatchesSearch(s));
+  const pendingDirectStations = stations.filter(
+    s => s.approvalStatus === 'PENDING' && !s.applicationId && stationMatchesSearch(s)
+  );
 
   const rawAppsList =
     activeTab === 'new_registrations'
@@ -540,6 +549,57 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
             {/* Applications Tabs */}
             {isVerificationAppsTab && (
               <div className="space-y-4">
+                {activeTab === 'new_registrations' && pendingDirectStations.length > 0 && (
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                          Direct Pending Stations ({pendingDirectStations.length})
+                        </h3>
+                        <p className="text-[11px] text-amber-800">
+                          Stations registered directly without a verification document application.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="space-y-2.5">
+                      {pendingDirectStations.map(st => (
+                        <div key={st.id} className="bg-white rounded-xl border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] font-mono-nums font-bold px-2 py-0.5 rounded bg-slate-100 border border-slate-200">{st.id}</span>
+                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">PENDING</span>
+                            </div>
+                            <h4 className="text-sm font-extrabold text-slate-900 mt-1">{st.name} · <span className="text-xs text-slate-500 font-semibold">{st.brand}</span></h4>
+                            <p className="text-xs text-slate-500">{st.address}, {st.city}</p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                setActionNote('');
+                                setActionModalError(null);
+                                setActionModal({ type: 'approve_pump', targetId: st.id, targetName: st.name });
+                              }}
+                            >
+                              Approve Station
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setActionNote('');
+                                setActionModalError(null);
+                                setActionModal({ type: 'reject_pump', targetId: st.id, targetName: st.name });
+                              }}
+                            >
+                              Reject
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {isLoading && applications.length === 0 ? (
                   <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-400">
                     Loading station verification applications...
@@ -924,9 +984,9 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
         <div className="fixed inset-0 z-[60] bg-slate-900/70 flex items-center justify-center p-4">
           <form onSubmit={handleConfirmAction} className="bg-white rounded-2xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4">
             <h4 className="text-base font-extrabold text-slate-900">
-              {actionModal.type === 'approve'
+              {actionModal.type === 'approve' || actionModal.type === 'approve_pump'
                 ? 'Confirm Partner Station Approval'
-                : actionModal.type === 'reject'
+                : actionModal.type === 'reject' || actionModal.type === 'reject_pump'
                 ? 'Confirm Application Rejection'
                 : actionModal.type === 'request_info'
                 ? 'Request Additional Documents / Info'
@@ -936,12 +996,12 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
             </h4>
             <p className="text-xs text-slate-600">
               Station: <strong>{actionModal.targetName}</strong>
-              {actionModal.type === 'approve' && ' — This activates booking eligibility and links the verified owner.'}
+              {(actionModal.type === 'approve' || actionModal.type === 'approve_pump') && ' — This activates booking eligibility and links the verified owner.'}
               {actionModal.type === 'suspend' && ' — New customer bookings will be blocked immediately while preserving historical bookings.'}
             </p>
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-1">
-                {actionModal.type === 'approve' || actionModal.type === 'reinstate'
+                {actionModal.type === 'approve' || actionModal.type === 'approve_pump' || actionModal.type === 'reinstate'
                   ? 'Review Note (optional)'
                   : 'Reason / Requested Information *'}
               </label>
@@ -949,7 +1009,7 @@ export const StationVerificationDashboard: React.FC<StationVerificationDashboard
                 rows={3}
                 value={actionNote}
                 onChange={e => setActionNote(e.target.value)}
-                required={actionModal.type !== 'approve' && actionModal.type !== 'reinstate'}
+                required={actionModal.type !== 'approve' && actionModal.type !== 'approve_pump' && actionModal.type !== 'reinstate'}
                 placeholder="Enter detailed verification note or reason..."
                 className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-indigo-600"
               />

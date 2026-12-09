@@ -16,6 +16,7 @@ class AdminService:
         booking_stats = booking_repository.count_by_status()
         pump_stats = pump_repository.count_by_status()
         total_bookings = booking_repository.count()
+        paid_bookings_count = booking_repository.paid_order_count()
         total_gmv = booking_repository.total_gmv()
         total_pumps = pump_repository.count()
         total_staff = staff_repository.count()
@@ -28,6 +29,7 @@ class AdminService:
         return {
             "platform": {
                 "totalBookings": total_bookings,
+                "paidBookings": paid_bookings_count,
                 "totalGMV": total_gmv,
                 "platformRevenue": platform_revenue,
                 "totalPumps": total_pumps,
@@ -40,7 +42,7 @@ class AdminService:
             "users": user_counts,
             "payments": payment_stats,
             "refunds": refund_stats,
-            "averageOrderValue": round(total_gmv / total_bookings) if total_bookings > 0 else 0,
+            "averageOrderValue": round(total_gmv / paid_bookings_count) if paid_bookings_count > 0 else 0,
         }
 
     @staticmethod

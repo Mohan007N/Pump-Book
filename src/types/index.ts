@@ -177,11 +177,11 @@ export interface StaffMember {
   id: string;
   name: string;
   phone: string;
-  role: 'Senior Attendant' | 'Forecourt Cashier' | 'Dispenser Master';
-  assignedDispenser: string;
-  shift: string;
+  role: string;
+  assignedDispenser?: string;
+  shift?: string;
   status: 'ACTIVE' | 'OFF_DUTY';
-  ratings: number;
+  ratings?: number;
 }
 
 export interface NotificationItem {
@@ -284,6 +284,8 @@ export interface ForecourtKPIs {
   availableBays: number;
   currentFlowRateLitresPerMin: number;
   avgTurnaroundMinutes: number;
+  slaCompliancePercent?: number;
+  targetSlaMinutes?: number;
   queueWaitingCount: number;
   timestamp: string;
 }

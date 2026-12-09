@@ -132,20 +132,26 @@ def seed_database(db: sqlite3.Connection) -> None:
     ]
 
     for p in pumps:
+        owner_id = "user-owner-demo" if p["id"] == "pump-hp-annanagar" else p.get("ownerId")
         db.execute("""
             INSERT OR IGNORE INTO pumps (
               id, name, brand, area, address, city, distanceKm, rating, totalReviews,
               isOpen, openHours, availableSlotsCount, approxServiceTime, fuels, prices,
-              amenities, imageUrl, phone, approvalStatus, latitude, longitude, state, country, timezone
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?)
+              amenities, imageUrl, phone, approvalStatus, ownerId, latitude, longitude, state, country, timezone
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, ?, ?, ?, ?, ?)
         """, (
             p["id"], p["name"], p["brand"], p["area"], p["address"], p["city"],
             p["distanceKm"], p["rating"], p["totalReviews"], p["isOpen"], p["openHours"],
             p["availableSlotsCount"], p["approxServiceTime"], json.dumps(p["fuels"]),
             json.dumps(p["prices"]), json.dumps(p["amenities"]), p["imageUrl"], p["phone"],
+            owner_id,
             p.get("latitude", 13.0827), p.get("longitude", 80.2707),
             p.get("state", "Tamil Nadu"), p.get("country", "India"), p.get("timezone", "Asia/Kolkata")
         ))
+
+    db.execute(
+        "UPDATE users SET pumpId = 'pump-hp-annanagar' WHERE id IN ('user-owner-demo', 'user-attendant-demo') AND (pumpId IS NULL OR pumpId = '')"
+    )
 
     # ─── Fuel Products Catalog ─────────────────────────────────
     fuel_products = [
