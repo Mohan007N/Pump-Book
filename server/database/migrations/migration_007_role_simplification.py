@@ -41,42 +41,39 @@ def up(db: Any) -> None:
     except Exception as e:
         log.warn(f"Note during index creation: {e}")
 
-    # 4. Link seeded owner to HP Anna Nagar station
+    # 4–6. Link seeded demo accounts ONLY when demo data actually exists (never inject demo staff in clean prod DBs)
     try:
-        db.execute("""
-            UPDATE pumps
-            SET ownerId = 'user-owner-demo'
-            WHERE id = 'pump-hp-annanagar' AND (ownerId IS NULL OR ownerId = '')
-        """)
-        db.execute("""
-            UPDATE users
-            SET pumpId = 'pump-hp-annanagar'
-            WHERE id = 'user-owner-demo'
-        """)
-    except Exception as e:
-        log.warn(f"Note linking demo owner: {e}")
+        has_demo_pump = db.execute("SELECT 1 FROM pumps WHERE id = 'pump-hp-annanagar'").fetchone()
+        has_demo_owner = db.execute("SELECT 1 FROM users WHERE id = 'user-owner-demo'").fetchone()
+        has_demo_attendant = db.execute("SELECT 1 FROM users WHERE id = 'user-attendant-demo'").fetchone()
 
-    # 5. Link seeded attendant to HP Anna Nagar station
-    try:
-        db.execute("""
-            UPDATE users
-            SET pumpId = 'pump-hp-annanagar'
-            WHERE id = 'user-attendant-demo'
-        """)
-    except Exception as e:
-        log.warn(f"Note linking demo attendant: {e}")
-
-    # 6. Ensure attendant demo phone exists in staff table for HP Anna Nagar
-    try:
-        cursor = db.execute("SELECT id FROM staff WHERE phone = '+91 98400 12345'")
-        if not cursor.fetchone():
+        if has_demo_pump and has_demo_owner:
             db.execute("""
-                INSERT INTO staff (id, name, phone, role, assignedDispenser, shift, status, ratings, pumpId, invitedBy, userId)
-                VALUES ('staff-demo-attendant', 'Ramesh Babu', '+91 98400 12345', 'Senior Attendant', 'Bay 1 (Express)', 'Morning (06:00 AM – 02:00 PM)', 'ACTIVE', 4.9, 'pump-hp-annanagar', 'user-owner-demo', 'user-attendant-demo')
+                UPDATE pumps
+                SET ownerId = 'user-owner-demo'
+                WHERE id = 'pump-hp-annanagar' AND (ownerId IS NULL OR ownerId = '')
             """)
-            log.info("Seeded staff invitation for demo attendant (+91 98400 12345)")
+            db.execute("""
+                UPDATE users
+                SET pumpId = 'pump-hp-annanagar'
+                WHERE id = 'user-owner-demo'
+            """)
+
+        if has_demo_pump and has_demo_attendant:
+            db.execute("""
+                UPDATE users
+                SET pumpId = 'pump-hp-annanagar'
+                WHERE id = 'user-attendant-demo'
+            """)
+            cursor = db.execute("SELECT id FROM staff WHERE phone = '+91 98400 12345'")
+            if not cursor.fetchone():
+                db.execute("""
+                    INSERT INTO staff (id, name, phone, role, assignedDispenser, shift, status, ratings, pumpId, invitedBy, userId)
+                    VALUES ('staff-demo-attendant', 'Ramesh Babu', '+91 98400 12345', 'Senior Attendant', 'Bay 1 (Express)', 'Morning (06:00 AM – 02:00 PM)', 'ACTIVE', 4.9, 'pump-hp-annanagar', 'user-owner-demo', 'user-attendant-demo')
+                """)
+                log.info("Seeded staff invitation for demo attendant (+91 98400 12345)")
     except Exception as e:
-        log.warn(f"Note ensuring demo attendant staff entry: {e}")
+        log.warn(f"Note linking demo owner/attendant staff entry: {e}")
 
     db.commit()
     log.info("migration_007_role_simplification applied successfully")

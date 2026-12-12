@@ -275,6 +275,7 @@ def seed_database(db: sqlite3.Connection) -> None:
 
     # ─── Staff ─────────────────────────────────────────────────
     staff_data = [
+        ("staff-demo-attendant", "Ramesh Babu", "+91 98400 12345", "Senior Attendant", "Bay 1 (Express)", "Morning (06:00 AM – 02:00 PM)", "ACTIVE", 4.9, "pump-hp-annanagar"),
         ("staff-001", "Ramesh Babu", "+91 98400 12001", "Senior Attendant", "Bay 1 (Express)", "Morning (06:00 AM – 02:00 PM)", "ACTIVE", 4.9, "pump-hp-annanagar"),
         ("staff-002", "Sunil Raj", "+91 98400 12002", "Dispenser Master", "Bay 2 (Regular)", "Morning (06:00 AM – 02:00 PM)", "ACTIVE", 4.7, "pump-hp-annanagar"),
         ("staff-003", "Kavitha M.", "+91 98400 12003", "Forecourt Cashier", "Payment Counter", "Afternoon (02:00 PM – 10:00 PM)", "ACTIVE", 4.8, "pump-hp-annanagar"),

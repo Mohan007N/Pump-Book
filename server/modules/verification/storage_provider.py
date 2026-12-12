@@ -121,10 +121,14 @@ class S3PrivateStorage(PrivateStorageBackend):
             raise ServiceUnavailableError("Private S3 storage is selected, but S3_BUCKET_NAME is not configured.")
         try:
             import boto3
+            from botocore.config import Config as BotoConfig
         except ImportError as exc:
             raise ServiceUnavailableError("boto3 is required when DOCUMENT_STORAGE_BACKEND=s3.") from exc
 
-        kwargs: dict[str, Any] = {"region_name": config.S3_REGION}
+        kwargs: dict[str, Any] = {
+            "region_name": config.S3_REGION,
+            "config": BotoConfig(signature_version="s3v4"),
+        }
         if config.S3_ENDPOINT_URL:
             kwargs["endpoint_url"] = config.S3_ENDPOINT_URL
         if config.S3_ACCESS_KEY_ID and config.S3_SECRET_ACCESS_KEY:

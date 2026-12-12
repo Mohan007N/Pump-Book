@@ -193,7 +193,7 @@ class Settings:
     @property
     def allowed_origins(self) -> list[str]:
         if self.CORS_ALLOWED_ORIGINS:
-            return [o.strip() for o in self.CORS_ALLOWED_ORIGINS.split(",") if o.strip()]
+            return [o.strip().rstrip("/") for o in self.CORS_ALLOWED_ORIGINS.split(",") if o.strip()]
         if self.is_production:
             return ["https://fuelslot.app", "https://api.fuelslot.app"]
         return [
