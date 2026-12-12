@@ -1,5 +1,6 @@
 # server/tests/test_booking_engine.py — Phase 5 Station Pricing & Booking Concurrency Tests
 import concurrent.futures
+from datetime import timedelta
 import os
 import sys
 import unittest
@@ -21,7 +22,7 @@ from server.modules.auth.auth_service import (
 from server.modules.bookings.booking_service import booking_service
 from server.modules.fuel_prices.fuel_price_sync_service import fuel_price_sync_service
 from server.utils.errors import ConflictError, ValidationError
-from server.utils.helpers import generate_id
+from server.utils.helpers import generate_id, now_in_timezone
 
 
 class TestPhase5PricingAndBookingEngine(unittest.TestCase):
@@ -61,6 +62,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
         db = get_db()
         pending_pump = "pump-phase5-pending"
         approved_pump = "pump-phase5-approved"
+        booking_date = (now_in_timezone("Asia/Kolkata") + timedelta(days=1)).strftime("%Y-%m-%d")
         cust_id, cust_token = self._create_user_token("customer", "9300000011")
 
         db.execute("DELETE FROM bookings WHERE pumpId IN (?, ?)", (pending_pump, approved_pump))
@@ -89,7 +91,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
             "/api/bookings",
             json={
                 "pump": {"id": pending_pump, "approvalStatus": "APPROVED", "prices": {"petrol": 1.0}},
-                "date": "2026-12-10",
+                "date": booking_date,
                 "timeSlot": "09:00 AM - 09:30 AM",
                 "fuelType": "petrol",
                 "estimatedAmount": 500,
@@ -104,7 +106,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
             "/api/bookings",
             json={
                 "pump": {"id": approved_pump, "prices": {"petrol": 50.0}},
-                "date": "2026-12-10",
+                "date": booking_date,
                 "timeSlot": "09:00 AM - 09:30 AM",
                 "fuelType": "petrol",
                 "estimatedAmount": 500,
@@ -125,7 +127,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
             "/api/bookings",
             json={
                 "pump": {"id": approved_pump, "prices": {"petrol": 10.0}},  # frontend attempts tamper
-                "date": "2026-12-10",
+                "date": booking_date,
                 "timeSlot": "09:00 AM - 09:30 AM",
                 "fuelType": "petrol",
                 "estimatedAmount": 1047.50,
@@ -145,7 +147,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
             "/api/bookings",
             json={
                 "pump": {"id": approved_pump},
-                "date": "2026-12-10",
+                "date": booking_date,
                 "timeSlot": "09:00 AM - 09:30 AM",
                 "fuelType": "petrol",
                 "estimatedAmount": 500,
@@ -165,6 +167,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
     def test_concurrent_slot_booking_never_overbooks(self):
         db = get_db()
         conc_pump = "pump-phase5-conc"
+        conc_date = (now_in_timezone("Asia/Kolkata") + timedelta(days=2)).strftime("%Y-%m-%d")
         db.execute("DELETE FROM bookings WHERE pumpId = ?", (conc_pump,))
         db.execute("DELETE FROM slots WHERE pumpId = ?", (conc_pump,))
         db.execute(
@@ -183,7 +186,7 @@ class TestPhase5PricingAndBookingEngine(unittest.TestCase):
                     "pump": {"id": conc_pump},
                     "customerId": f"conc-cust-{idx}",
                     "customerName": f"Driver {idx}",
-                    "date": "2026-12-11",
+                    "date": conc_date,
                     "timeSlot": "10:00 AM - 10:30 AM",
                     "fuelType": "petrol",
                     "estimatedAmount": 500,

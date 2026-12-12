@@ -175,6 +175,8 @@ services:
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
 
   # ─── Cron Job 1: Expire Unpaid Holds & Stale Bookings ──────────
   - type: cron
@@ -219,6 +221,8 @@ services:
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
 
   # ─── Cron Job 2: Daily T+1 Station Settlements (00:30 UTC / 06:00 IST) ─
@@ -265,6 +269,8 @@ services:
         sync: false
       - key: RAZORPAY_KEY_SECRET
         sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
 
   # ─── Cron Job 3: Daily Fuel Price Sync (01:00 UTC / 06:30 IST) ─
   - type: cron
@@ -309,4 +315,6 @@ services:
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
